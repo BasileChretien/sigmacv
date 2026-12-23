@@ -512,13 +512,15 @@ test.describe("a path with no page behind it", () => {
       // Counted. The analytics scripts are inserted once React has hydrated.
       await expectAnalyticsRan(page, events);
 
-      // Its one job is to lead home, and it does so in the same document: the
-      // link is React's, and the next page's scripts load under this policy.
-      await page.evaluate(() => Reflect.set(window, "__sameDocument", true));
+      expect(await violations()).toEqual([]);
+
+      // Its one job is to lead home. Since Next.js 16.5 leaving the root 404 is
+      // always a full page load (vercel/next.js#100592: a link could stay stuck
+      // on the 404), so home arrives with its own policy and runs its own scripts.
       await page.getByRole("main").getByRole("link").click();
       await expect(page).toHaveURL(new URL(home, BASE_URL).href);
       await expect(page.getByTestId("see-it-first")).toBeVisible();
-      expect(await page.evaluate(() => Reflect.get(window, "__sameDocument"))).toBe(true);
+      await expectHydrated(page);
       expect(await violations()).toEqual([]);
     });
   }
