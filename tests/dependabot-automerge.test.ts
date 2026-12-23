@@ -403,3 +403,16 @@ describe("the wiring the automatic path depends on", () => {
     }
   });
 });
+
+// Nothing on the server pulls a floating tag again: PostgreSQL and Caddy sat
+// releases behind until they were pinned, which is what Dependabot can move.
+describe("the compose images", () => {
+  it.each(["docker-compose.yml", "docker-compose.prod.yml", "docker-compose.e2e.yml"])(
+    "%s names an exact version for every image",
+    (file) => {
+      const images = [...read(file).matchAll(/^\s*image:\s*(\S+)/gm)].map((m) => m[1] as string);
+      expect(images.length).toBeGreaterThan(0);
+      expect(images.filter((i) => !/:v?\d+\.\d+/.test(i))).toEqual([]);
+    },
+  );
+});
