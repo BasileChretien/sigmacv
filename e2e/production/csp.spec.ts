@@ -170,8 +170,13 @@ async function open(page: Page, path: string): Promise<Opened> {
 async function expectHydrated(page: Page): Promise<void> {
   // The inline theme bootstrap ran (Playwright's default colour scheme is light)…
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  // …and the toggle, a client component, responds. Retried: a click that lands
-  // before hydration does nothing.
+  // …and React hydrated the page.
+  await expectToggleResponds(page);
+}
+
+/** The theme toggle, a client component, responds. */
+async function expectToggleResponds(page: Page): Promise<void> {
+  // Retried: a click that lands before hydration does nothing.
   await expect(async () => {
     await page.locator(".theme-toggle-btn").nth(1).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark", { timeout: 500 });
@@ -514,13 +519,15 @@ test.describe("a path with no page behind it", () => {
 
       expect(await violations()).toEqual([]);
 
-      // Its one job is to lead home. Since Next.js 16.5 leaving the root 404 is
-      // always a full page load (vercel/next.js#100592: a link could stay stuck
-      // on the 404), so home arrives with its own policy and runs its own scripts.
+      // Its one job is to lead home, where the scripts run. Since Next.js 16.5
+      // leaving the root 404 is a full page load (vercel/next.js#100592: a link
+      // could stay stuck on it), so home arrives with its own policy. From an
+      // unknown first segment (/foo) it is still the same document, whose theme
+      // bootstrap never ran: hence the toggle here, not `expectHydrated`.
       await page.getByRole("main").getByRole("link").click();
       await expect(page).toHaveURL(new URL(home, BASE_URL).href);
       await expect(page.getByTestId("see-it-first")).toBeVisible();
-      await expectHydrated(page);
+      await expectToggleResponds(page);
       expect(await violations()).toEqual([]);
     });
   }
