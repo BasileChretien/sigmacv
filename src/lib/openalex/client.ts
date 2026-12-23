@@ -59,6 +59,22 @@ const WORK_SELECT = [
   "primary_topic",
 ].join(",");
 
+/** How long a key OpenAlex refused is left out before it is tried again. */
+const REFUSED_KEY_MS = 10 * 60_000;
+let refusedKey: { key: string; until: number } | null = null;
+
+/** The key to send, or null: none set, one no header can carry, or one just refused. */
+function usableKey(): string | null {
+  const key = getEnv().OPENALEX_API_KEY?.trim();
+  if (!key) return null;
+  // Printable ASCII only. `fetch` throws on anything else, quoting the value.
+  if (!/^[\x21-\x7e]+$/.test(key)) {
+    logger.error("openalex.key_malformed");
+    return null;
+  }
+  return refusedKey?.key === key && Date.now() < refusedKey.until ? null : key;
+}
+
 /**
  * One GET against OpenAlex (key when there is one, mailto + User-Agent, the shared
  * timeout and retry), returning the raw Response so a caller can treat a status itself
@@ -93,11 +109,12 @@ export async function openAlexResponse(
     });
 
   // In a header, not `?api_key=`: Next logs the URL of a fetch it cannot cache.
-  const key = getEnv().OPENALEX_API_KEY?.trim();
+  const key = usableKey();
   if (!key) return get({});
   const res = await get({ Authorization: `Bearer ${key}` });
   if (res.status !== 401) return res;
   // A revoked or mistyped key must not take every CV down with it.
+  refusedKey = { key, until: Date.now() + REFUSED_KEY_MS };
   logger.error("openalex.key_refused", { path });
   return get({});
 }
@@ -107,8 +124,12 @@ export function openAlexError(res: Response, path: string): Error {
   return new Error(`OpenAlex request failed (${res.status} ${res.statusText}) for ${path}`);
 }
 
-export async function openAlexGet<T>(path: string, params: Record<string, string>): Promise<T> {
-  const res = await openAlexResponse(path, params);
+export async function openAlexGet<T>(
+  path: string,
+  params: Record<string, string>,
+  opts: Parameters<typeof openAlexResponse>[2] = {},
+): Promise<T> {
+  const res = await openAlexResponse(path, params, opts);
   if (!res.ok) throw openAlexError(res, path);
   return (await res.json()) as T;
 }
@@ -124,11 +145,46 @@ export async function fetchAuthorsByOrcid(orcid: string): Promise<OpenAlexAuthor
 }
 
 /**
- * Fetch every work attributed to any of the given OpenAlex author ids.
- * Uses OR (`|`) filtering plus numbered pages: OpenAlex refuses a cursor past the
- * first page without an API key, and serves pages up to 10,000 results to anyone.
- * `maxPages` guards against pathological accounts (and stays under that limit); we
- * log if we hit it rather than silently truncating.
+ * One read of the works matching `filter`, by numbered pages, into `found`.
+ * Returns how many OpenAlex says there are, and whether `maxPages` cut it short.
+ *
+ * Numbered pages because OpenAlex refuses a cursor past the first page without an
+ * API key, and serves pages up to 10,000 results to anyone. They are offsets, so
+ * the order is fixed and no page comes from the cache: pages of different ages
+ * put together would leave a work out.
+ */
+async function readWorks(
+  filter: string,
+  maxPages: number,
+  found: Map<string, OpenAlexWork>,
+): Promise<{ count: number; truncated: boolean }> {
+  let read = 0;
+  for (let page = 1; page <= maxPages; page += 1) {
+    const data = await openAlexGet<OpenAlexListResponse<OpenAlexWork>>(
+      "/works",
+      {
+        filter,
+        "per-page": "200",
+        page: String(page),
+        sort: "publication_date:desc",
+        select: WORK_SELECT,
+      },
+      { cache: "no-store", next: undefined },
+    );
+    const results = data.results ?? [];
+    for (const work of results) if (!found.has(work.id)) found.set(work.id, work);
+    read += results.length;
+    const count = data.meta?.count ?? read;
+    if (results.length === 0 || read >= count) return { count, truncated: false };
+  }
+  return { count: found.size, truncated: true };
+}
+
+/**
+ * Fetch every work attributed to any of the given OpenAlex author ids (OR, `|`).
+ * A read that comes back short of OpenAlex's own count is done once more: the list
+ * can move between two pages. `maxPages` guards against pathological accounts (and
+ * stays under the 10,000 limit). Both shortfalls are logged, never silent.
  */
 export async function fetchWorksByAuthorIds(
   authorIds: string[],
@@ -138,32 +194,23 @@ export async function fetchWorksByAuthorIds(
   if (ids.length === 0) return [];
 
   const filter = `author.id:${ids.join("|")}`;
-  // Author names repaired and a deposited-twice byline collapsed (authorNames.ts);
-  // of two copies, the one carrying the account holder's id is kept.
-  const owner: OwnerIdentity = { authorIds: ids };
-  const out: OpenAlexWork[] = [];
-  let more = true;
+  const found = new Map<string, OpenAlexWork>();
+  let read = await readWorks(filter, maxPages, found);
+  if (!read.truncated && found.size < read.count) read = await readWorks(filter, maxPages, found);
 
-  for (let page = 1; more && page <= maxPages; page += 1) {
-    const data = await openAlexGet<OpenAlexListResponse<OpenAlexWork>>("/works", {
-      filter,
-      "per-page": "200",
-      page: String(page),
-      select: WORK_SELECT,
-    });
-    const results = data.results ?? [];
-    out.push(...results.map((w) => normalizeWorkAuthors(w, owner)));
-    more = results.length > 0 && out.length < (data.meta?.count ?? 0);
-  }
-
-  if (more) {
+  if (read.truncated) {
     logger.warn("openalex.works_truncated", {
       maxPages,
       authorCount: ids.length,
-      fetched: out.length,
+      fetched: found.size,
     });
+  } else if (found.size < read.count) {
+    logger.warn("openalex.works_incomplete", { expected: read.count, fetched: found.size });
   }
-  return out;
+  // Author names repaired and a deposited-twice byline collapsed (authorNames.ts);
+  // of two copies, the one carrying the account holder's id is kept.
+  const owner: OwnerIdentity = { authorIds: ids };
+  return [...found.values()].map((w) => normalizeWorkAuthors(w, owner));
 }
 
 /** Normalize a user-supplied DOI to its bare form ("10.xxxx/yyyy"): strip a

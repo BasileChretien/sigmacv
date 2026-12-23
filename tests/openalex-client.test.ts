@@ -69,6 +69,36 @@ describe("the OpenAlex API key", () => {
     expect(JSON.stringify(error.mock.calls)).not.toContain("revoked-key");
   });
 
+  it("stops sending a refused key for a while", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    env.OPENALEX_API_KEY = "revoked-key-2";
+    fetchMock.mockImplementation((_url, init) =>
+      Promise.resolve(
+        new Headers(init.headers).has("authorization")
+          ? jsonResponse({}, 401)
+          : jsonResponse({ results: [] }),
+      ),
+    );
+    await fetchAuthorsByOrcid("0000-0002-7483-2489");
+    await fetchAuthorsByOrcid("0000-0002-7483-2489");
+    expect(fetchMock).toHaveBeenCalledTimes(3); // refused, without, without
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11 * 60_000);
+    await fetchAuthorsByOrcid("0000-0002-7483-2489");
+    expect(fetchMock).toHaveBeenCalledTimes(5); // tried again, then without
+  });
+
+  it("ignores a key no header can carry, and never logs it", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    fetchMock.mockImplementation(() => Promise.resolve(jsonResponse({ results: [] })));
+    for (const bad of ["abc\u201d", "abc\ndef", "two words"]) {
+      env.OPENALEX_API_KEY = bad;
+      await fetchAuthorsByOrcid("0000-0002-7483-2489");
+      expect(headersOf(fetchMock.mock.calls.length - 1).has("authorization")).toBe(false);
+      expect(JSON.stringify(error.mock.calls)).not.toContain(JSON.stringify(bad).slice(1, -1));
+    }
+    expect(JSON.stringify(error.mock.calls)).toContain("openalex.key_malformed");
+  });
+
   it("does not ask twice when a request without a key is refused", async () => {
     fetchMock.mockResolvedValue(jsonResponse({}, 401));
     await expect(fetchAuthorsByOrcid("0000-0002-7483-2489")).rejects.toThrow(/401/);
@@ -97,12 +127,38 @@ describe("fetchWorksByAuthorIds", () => {
     expect(pages.some((p) => p.has("cursor"))).toBe(false);
   });
 
-  it("stops at an empty page even when the count promised more", async () => {
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse({ results: [{ id: "W1" }], meta: { count: 3 } }))
-      .mockResolvedValueOnce(jsonResponse({ results: [], meta: { count: 3 } }));
-    expect(await fetchWorksByAuthorIds(["A1"])).toHaveLength(1);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+  // Numbered pages are offsets: one served from a cache, or a list that moved
+  // between two of them, would drop a work from the CV without a word.
+  it("reads the pages in a fixed order, and never from the cache", async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ results: [{ id: "W1" }], meta: { count: 1 } }));
+    await fetchWorksByAuthorIds(["A1"]);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(new URL(url.toString()).searchParams.get("sort")).toBe("publication_date:desc");
+    expect(init.cache).toBe("no-store");
+    expect(init.next).toBeUndefined();
+  });
+
+  const pages = (...reads: string[][]) => {
+    for (const ids of reads) {
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({ results: ids.map((id) => ({ id })), meta: { count: 4 } }),
+      );
+    }
+  };
+
+  it("reads the list again when it moved under it, and keeps each work once", async () => {
+    // W0 arrived between the two pages, pushing W1 onto the second one.
+    pages(["W1", "W2"], ["W2", "W3"], ["W0", "W1"], ["W2", "W3"]);
+    const works = await fetchWorksByAuthorIds(["A1"]);
+    expect(works.map((w) => w.id).sort()).toEqual(["W0", "W1", "W2", "W3"]);
+  });
+
+  it("warns when a second read still misses works", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    pages(["W1", "W2"], [], ["W1", "W2"], []);
+    expect(await fetchWorksByAuthorIds(["A1"])).toHaveLength(2);
+    expect(JSON.stringify(warn.mock.calls)).toContain("openalex.works_incomplete");
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
   it("reads one page when the answer carries no count", async () => {
