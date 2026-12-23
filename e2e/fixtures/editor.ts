@@ -92,3 +92,21 @@ export async function sectionTitles(page: Page): Promise<string[]> {
     .locator(".section-card input.section-title")
     .evaluateAll((els) => els.map((el) => (el as HTMLInputElement).value));
 }
+
+/**
+ * Save the edit just made, by the Save button or by the autosave.
+ *
+ * The editor saves by itself 1.5 s after an edit, and the button then reads
+ * "Saved" and is disabled. On a slow runner that happens before the click, so a
+ * test that insists on "Save" waits for a button that is no longer there. Any
+ * other reason for the click to fail still fails the test.
+ */
+export async function saveCv(page: Page): Promise<void> {
+  try {
+    await page.getByRole("button", { name: /^Save$/ }).click({ timeout: 1_000 });
+  } catch (error) {
+    if (!(await page.getByRole("button", { name: /^Sav(ed|ing)/ }).isVisible())) throw error;
+  }
+  await expect(page.getByRole("button", { name: /^Saved$/ })).toBeVisible();
+  await expect(page.getByText("Saved.")).toBeVisible();
+}
