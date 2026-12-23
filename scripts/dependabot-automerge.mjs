@@ -49,8 +49,12 @@ export const AUTO_MERGE_UPDATE_TYPES = {
   docker_compose: new Set([PATCH, MINOR]),
 };
 
-/** Images over live data: moving one can be a migration, so a person does it. */
-const DATA_IMAGE = /(^|\/)(postgres|clickhouse-server)$/;
+/**
+ * ClickHouse moves only with Plausible, and cannot be moved back. (Postgres does
+ * merge within its major, 16.16 to 16.17: same data directory. Its majors are a
+ * dump and restore, which dependabot.yml ignores and "major" below refuses.)
+ */
+const DATA_IMAGE = /(^|\/)clickhouse-server$/;
 
 /**
  * Plausible pins its ClickHouse per release line, so only a patch is safe alone.
@@ -58,12 +62,6 @@ const DATA_IMAGE = /(^|\/)(postgres|clickhouse-server)$/;
  * than it deploys would block every later deploy.
  */
 const PLAUSIBLE_IMAGE = /(^|\/)plausible\/community-edition$/;
-
-/**
- * Metabase's releases are v0.63, v0.64: Dependabot calls that a minor, but it is
- * a major that migrates metabase_db, with no way back but a restore.
- */
-const METABASE_IMAGE = /(^|\/)metabase\/metabase$/;
 
 /** One PR carries both, or neither merges: they must be the same version. */
 export const PLAYWRIGHT_PAIR = ["playwright", "@playwright/test"];
@@ -102,9 +100,6 @@ export function autoMergeDecision({ ecosystem = "", updateType = "", dependencyN
   }
   if (updateType !== PATCH && names.some((name) => PLAUSIBLE_IMAGE.test(name))) {
     return { merge: false, reason: "plausible beyond a patch can need another ClickHouse" };
-  }
-  if (updateType !== PATCH && names.some((name) => METABASE_IMAGE.test(name))) {
-    return { merge: false, reason: "metabase beyond a patch migrates its database" };
   }
   const pair = PLAYWRIGHT_PAIR.filter((name) => names.includes(name));
   if (pair.length === 1) {
