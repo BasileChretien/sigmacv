@@ -60,10 +60,18 @@ describe("autoMergeDecision", () => {
     expect(image("major", "node", "docker").merge).toBe(false);
   });
 
-  it("never merges an image over live data, whatever the level or the group", () => {
-    for (const name of ["postgres", "docker.io/library/postgres", "clickhouse/clickhouse-server"]) {
-      const d = image("patch", `curlimages/curl, ${name}`);
-      expect(d, name).toEqual({ merge: false, reason: `${name} can be a data migration` });
+  it("never merges ClickHouse, whatever the level or the group", () => {
+    const name = "clickhouse/clickhouse-server";
+    for (const level of ["patch", "minor", "major"]) {
+      expect(image(level, `curlimages/curl, ${name}`).merge, level).toBe(false);
+    }
+    expect(image("patch", name).reason).toBe(`${name} can be a data migration`);
+  });
+
+  it("merges a postgres release of the same major (16.16 to 16.17), never a major", () => {
+    for (const name of ["postgres", "docker.io/library/postgres"]) {
+      expect(image("minor", name).merge, name).toBe(true);
+      expect(image("major", name).merge, name).toBe(false);
     }
   });
 
@@ -74,10 +82,10 @@ describe("autoMergeDecision", () => {
     }
   });
 
-  it("merges a metabase patch only: v0.63 to v0.64 is its major release, and migrates its database", () => {
+  it("merges metabase releases, v0.63 to v0.64 included: auto-deploy.sh dumps the databases first", () => {
     expect(image("patch", "metabase/metabase").merge).toBe(true);
-    expect(image("minor", "metabase/metabase").merge).toBe(false);
-    expect(image("minor", "curlimages/curl, metabase/metabase").merge).toBe(false);
+    expect(image("minor", "metabase/metabase").merge).toBe(true);
+    expect(image("major", "metabase/metabase").merge).toBe(false);
   });
 
   it("refuses an ecosystem it does not know, inherited object keys included", () => {

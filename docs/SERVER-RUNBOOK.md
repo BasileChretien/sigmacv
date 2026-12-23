@@ -538,8 +538,9 @@ cd ~/sigmacv
 docker images --format 'table {{.Repository}}:{{.Tag}}\t{{.CreatedSince}}' | head -10
 ```
 
-**Expect:** no image older than ~1 month (`postgres:16-alpine`,
-`caddy:2-alpine`, `curlimages/curl`, the playwright base, the built app).
+**Expect:** the running images are the tags in `docker-compose.yml`. They are
+exact versions, so Dependabot proposes each new release and it deploys by itself.
+Only the layers under the app image depend on the cadence below.
 
 **Monthly cadence (or after a relevant CVE):**
 
@@ -736,9 +737,14 @@ and it records what it shipped too.
 - the change touches a `postgres`, `clickhouse` or `plausible` image line in a
   compose file, with or without a registry prefix, or an image given by a
   variable. Any of those can be a data migration (see `.github/dependabot.yml`).
-  A Plausible patch alone (v3.2.1 to v3.2.2) is deployed.
+  Two are deployed: a Plausible patch (v3.2.1 to v3.2.2), and a newer PostgreSQL
+  of the same major (16.16 to 16.17), which restarts the databases for a few
+  seconds.
   Read the change, then run `./scripts/deploy.sh` by hand. When the compose files
   cannot be compared, it holds too;
+- it moves Metabase to an older release (see "Undo a Metabase upgrade" below);
+- it changes a PostgreSQL, Plausible or Metabase image and `scripts/pg-backup.sh`,
+  which runs before such a deploy, failed;
 - `main` is not a fast-forward of the server's checkout, the checkout has
   uncommitted changes to tracked files, or `.deploy-state/deployed` names a
   commit the checkout does not have;
@@ -790,5 +796,14 @@ down and that is too slow:
    deploy replaced), then `docker compose build app && docker compose up -d`.
 3. Once the revert is on `main`, run `git checkout main` and
    `rm .deploy-state/paused`. The next run deploys the revert.
+
+**Undo a Metabase upgrade.** Reverting its pull request is not enough: the older
+release cannot read the migrated database, so the revert is held. In order:
+
+1. `touch .deploy-state/paused`, then `docker compose stop metabase`.
+2. Drop and recreate the `metabase` database in `metabase_db`, and restore the
+   `metabase-*` dump taken just before the deploy (`/root/sigmacv-backups`).
+3. Revert the pull request, run `./scripts/deploy.sh`, then
+   `rm .deploy-state/paused`.
 
 **Uninstall:** `crontab -e`, delete the line. Nothing else depends on it.

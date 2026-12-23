@@ -154,6 +154,7 @@ updates:
         exclude-patterns:
           - "*plausible/community-edition"
           - "metabase/metabase"
+          - "postgres"
         update-types:
           - "minor"
           - "patch"
@@ -166,10 +167,9 @@ updates:
       # data directories; Postgres refuses to start against an older major's
       # data, and deploy.sh runs a bare `docker compose up -d`, so merging a
       # major means the next deploy takes all three down at once (#376 proposed
-      # exactly that). Postgres 16 is supported to Nov 2028 and `16-alpine` is a
-      # floating tag, so 16.x patches still arrive on image pull — nothing is
-      # lost by ignoring majors here. Do the eventual move deliberately: dump,
-      # restore onto the new major, verify, then edit these pins by hand.
+      # exactly that). Postgres 16 is supported to Nov 2028, and its own
+      # releases (16.16 to 16.17) still come as PRs and merge themselves. Do the
+      # eventual move deliberately: dump, restore onto the new major, verify, then edit these pins by hand.
       - dependency-name: "postgres"
         update-types: ["version-update:semver-major"]
 
