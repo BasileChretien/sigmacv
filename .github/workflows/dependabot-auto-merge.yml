@@ -1,15 +1,15 @@
 # Dependabot PRs that merge themselves.
 #
-# On each Dependabot PR this arms GitHub's auto-merge (squash) when the update is
-# a patch or minor bump of an npm or GitHub Actions dependency. GitHub then merges
+# On each Dependabot PR this arms GitHub's auto-merge (squash) when the rule allows
+# the update: any npm or GitHub Actions one, and patch/minor images. GitHub merges
 # it once the checks branch protection requires have passed, and the server's
 # auto-deploy (scripts/auto-deploy.sh) ships it. Security fixes come grouped into
 # one PR (.github/dependabot.yml), so they merge together. A PR the rule refuses
 # is disarmed, so a group Dependabot refreshes into a refused one does not merge.
 #
-# Left for a person: majors, Docker and Compose images (a postgres or clickhouse
-# major is a data migration), and playwright, which must move with the
-# Dockerfile's runtime image. The rule is `autoMergeDecision` in
+# Left for a person: postgres and clickhouse (a data migration), image majors, and
+# plausible or metabase beyond a patch. The playwright PR is armed at once but stays red until
+# dependabot-train.yml moves the Dockerfile's runtime image with it. The rule is `autoMergeDecision` in
 # scripts/dependabot-automerge.mjs, tested in tests/dependabot-automerge.test.ts.
 #
 # Two jobs, so that no action code runs with a write token. On `pull_request`
@@ -81,8 +81,7 @@ jobs:
         run: gh pr merge --auto --squash "$PR_URL"
 
       # Only an arming this workflow made. A person who armed a PR the rule
-      # refuses (the playwright PR once the Dockerfile tag is added, a reviewed
-      # major) keeps it through Dependabot's later pushes.
+      # refuses (a reviewed image major) keeps it through Dependabot's later pushes.
       - name: Disarm auto-merge if this workflow armed it
         if: needs.decide.outputs.merge != 'true'
         env:

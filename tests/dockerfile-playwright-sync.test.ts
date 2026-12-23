@@ -55,4 +55,14 @@ describe("Dockerfile Playwright base image", () => {
         `mcr.microsoft.com/playwright:v${playwrightVersion}-noble (PDF export 500s otherwise).`,
     ).toBe(playwrightVersion);
   });
+
+  it("installs the Prisma CLI of the client's major", () => {
+    // Majors merge themselves once CI passes, and CI never runs this CLI: the
+    // container does, at start (`migrate deploy`). A Prisma major stays red here
+    // until the Dockerfile's global install moves with it.
+    const cli = read("Dockerfile").match(/^RUN npm install -g .* prisma@(\d+) /m)?.[1];
+    for (const name of ["prisma", "@prisma/client", "@prisma/adapter-pg"]) {
+      expect(deps[name]?.match(/\d+/)?.[0], name).toBe(cli);
+    }
+  });
 });

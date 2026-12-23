@@ -19,6 +19,8 @@
 #   - the change touches a postgres, clickhouse or plausible image in a compose
 #     file (registry prefix or not), or an image given by a variable: those can
 #     be a data migration (see .github/dependabot.yml), so a person deploys them.
+#     A plausible PATCH (v3.2.1 to v3.2.2) alone is deployed: it keeps its
+#     ClickHouse, and one of them fixed a remote code execution.
 #     When the compose files cannot be compared, it holds too;
 #   - the deploy of that same commit already failed, or ran past
 #     AUTO_DEPLOY_TIMEOUT (an hour). It tries again when main moves, or after
@@ -46,6 +48,17 @@ RUNBOOK='docs/SERVER-RUNBOOK.md, "Automatic deploys"'
 # the three database-owning images, behind any registry path, or one given by a
 # variable, whose value the diff cannot show.
 DB_IMAGE_RE='^[+-][[:space:]]*image:[[:space:]]*(([^[:space:]]*/)?(postgres|clickhouse|plausible)|\$\{)'
+
+PLAUSIBLE_LINE_RE='^[+-][[:space:]]*image:[[:space:]]*ghcr\.io/plausible/community-edition:v[0-9]+\.[0-9]+\.[0-9]+$'
+
+# Whether the image lines $1 only move plausible within one major.minor.
+only_plausible_patch() {
+  local removed added
+  ! grep -Evq "$PLAUSIBLE_LINE_RE" <<<"$1" || return 1
+  removed="$(sed -nE 's/^-.*:v([0-9]+\.[0-9]+)\.[0-9]+$/\1/p' <<<"$1" | sort -u)"
+  added="$(sed -nE 's/^\+.*:v([0-9]+\.[0-9]+)\.[0-9]+$/\1/p' <<<"$1" | sort -u)"
+  [ -n "$removed" ] && [ "$removed" = "$added" ] && [ "$(wc -l <<<"$removed")" -eq 1 ]
+}
 
 log() { printf '%s [auto-deploy] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 
@@ -134,7 +147,8 @@ git merge-base --is-ancestor HEAD "$target" ||
 if ! image_diff="$(git diff "$deployed" "$target" -- 'docker-compose*.yml')"; then
   hold "the compose files of $was and $short could not be compared."
 fi
-if grep -Eq "$DB_IMAGE_RE" <<<"$(tr -d "\"'" <<<"$image_diff")"; then
+db_lines="$(tr -d "\"'" <<<"$image_diff" | grep -E "$DB_IMAGE_RE" || true)"
+if [ -n "$db_lines" ] && ! only_plausible_patch "$db_lines"; then
   hold "it changes a postgres, clickhouse or plausible image in a compose file (or one given by a variable), which can be a data migration. Read the change, then deploy by hand."
 fi
 

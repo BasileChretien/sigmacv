@@ -74,11 +74,11 @@ Full checklist: [`docs/GO-LIVE-CHECKLIST.md`](docs/GO-LIVE-CHECKLIST.md); ration
 What Dependabot covers, the exclusions and why: [`docs/DEPENDENCY-HYGIENE.md`](docs/DEPENDENCY-HYGIENE.md).
 
 - **Merging is deploying**: the server deploys main within about 15 minutes (`scripts/auto-deploy.sh`, `docs/SERVER-RUNBOOK.md` §10). A change that needs a server-side step first (a new `.env` value, a data import) takes that step before the merge, or pauses the auto-deployer (`touch .deploy-state/paused`).
-- Patch and minor npm and GitHub Actions PRs merge themselves; majors, Docker and Compose images, and `playwright` stay manual. CI builds no image, so read image-bump diffs yourself: `deploy.sh` runs a bare `docker compose up -d`, which recreates every service whose image changed.
+- Dependabot PRs merge themselves once the required checks pass: npm and GitHub Actions with their majors, images for patch and minor. Left for a person: `postgres`, `clickhouse`, image majors, Plausible or Metabase beyond a patch (`autoMergeDecision` in `scripts/dependabot-automerge.mjs`; keep it in step with what `scripts/auto-deploy.sh` holds). `deploy.sh` runs a bare `docker compose up -d`, which recreates every service whose image changed.
 - Never merge a `postgres` major casually (the app DB, `plausible_db` and `metabase_db` hold v16 data), and move `clickhouse/clickhouse-server` only with Plausible.
-- The `playwright` npm version and the Dockerfile's Playwright image tag move together (`tests/dockerfile-playwright-sync.test.ts`); the builder's Node major follows that image.
+- The `playwright` npm version and the Dockerfile's Playwright image tag move together, by `dependabot-train.yml` (`tests/dockerfile-playwright-sync.test.ts`); the builder's Node major follows that image.
 - `allowScripts` in `package.json` (npm 12) approves `esbuild`, `prisma` and `@prisma/engines`, by name only. When an install reports blocked scripts, review the package, then `npm install-scripts approve <pkg> --no-allow-scripts-pin`, never `--all`.
-- `overrides` pin transitive dependencies past advisories; `npm audit` should report 0 vulnerabilities. Drop an override once its parent catches up.
+- `overrides` pin transitive dependencies past advisories; `npm audit` should report 0 vulnerabilities. `audit-fix.yml` raises them daily by PR. Drop an override once its parent catches up.
 
 ## Commands
 

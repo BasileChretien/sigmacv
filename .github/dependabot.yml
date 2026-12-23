@@ -2,10 +2,11 @@
 # Best Practices dependency-monitoring criterion). Dependabot opens PRs for
 # security and version updates; CI (typecheck + ~800 tests + build) gates them.
 #
-# Patch and minor npm and GitHub Actions PRs merge themselves once the required
-# checks pass (.github/workflows/dependabot-auto-merge.yml), and the server
-# deploys main by itself (scripts/auto-deploy.sh). Everything else here waits for
-# a person: majors, Docker and Compose images, and the playwright pair.
+# npm and GitHub Actions PRs, majors included, and patch/minor image PRs merge
+# themselves once the required checks pass (dependabot-auto-merge.yml), and the
+# server deploys main by itself (scripts/auto-deploy.sh). Left for a person:
+# postgres and clickhouse, image majors, and plausible or metabase beyond a patch. The rule is
+# `autoMergeDecision` in scripts/dependabot-automerge.mjs.
 version: 2
 updates:
   # npm runtime + dev dependencies.
@@ -14,6 +15,10 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
+    # Majors merge themselves too, so let others find a bad release first.
+    # Security updates ignore this.
+    cooldown:
+      semver-major-days: 14
     groups:
       # Every patch/minor SECURITY fix in one PR. One PR per package left each
       # of them red on the others' advisories (the Audit check), and in October
@@ -21,8 +26,8 @@ updates:
       # vulnerable Next.js. A fix that needs a major still comes on its own.
       #
       # Both groups leave the playwright pair out. It must move with the
-      # Dockerfile's runtime image tag, so it is never merged automatically, and
-      # inside a group it would hold every other update back with it.
+      # Dockerfile's runtime image tag, which dependabot-train.yml commits to the
+      # pair's own PR; inside a group it would hold every other update back.
       security:
         applies-to: security-updates
         patterns:
@@ -44,6 +49,15 @@ updates:
         update-types:
           - "minor"
           - "patch"
+      playwright-security:
+        applies-to: security-updates
+        patterns:
+          - "playwright"
+          - "@playwright/test"
+      playwright:
+        patterns:
+          - "playwright"
+          - "@playwright/test"
     labels:
       - "dependencies"
 
@@ -115,7 +129,8 @@ updates:
   # entry the internet-facing Caddy plus Postgres, ClickHouse, Plausible and
   # Metabase are watched by nothing at all.
   #
-  # Read these PRs before merging. `scripts/deploy.sh` runs a bare
+  # Patch and minor merge themselves, plausible's and
+  # metabase's patches only. `scripts/deploy.sh` runs a bare
   # `docker compose up -d` with NO service filter, so a merged image bump is
   # applied on the very next deploy — Compose recreates every service whose
   # image changed, not just `app`. That makes a `postgres` or
@@ -135,6 +150,10 @@ updates:
     open-pull-requests-limit: 5
     groups:
       compose-minor-and-patch:
+        # Each alone, so that one that may not merge does not hold the others back.
+        exclude-patterns:
+          - "*plausible/community-edition"
+          - "metabase/metabase"
         update-types:
           - "minor"
           - "patch"

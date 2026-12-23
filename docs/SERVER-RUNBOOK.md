@@ -736,6 +736,7 @@ and it records what it shipped too.
 - the change touches a `postgres`, `clickhouse` or `plausible` image line in a
   compose file, with or without a registry prefix, or an image given by a
   variable. Any of those can be a data migration (see `.github/dependabot.yml`).
+  A Plausible patch alone (v3.2.1 to v3.2.2) is deployed.
   Read the change, then run `./scripts/deploy.sh` by hand. When the compose files
   cannot be compared, it holds too;
 - `main` is not a fast-forward of the server's checkout, the checkout has
