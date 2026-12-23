@@ -64,6 +64,7 @@ services:
       ORCID_CLIENT_SECRET: ${ORCID_CLIENT_SECRET}
       ORCID_ENVIRONMENT: ${ORCID_ENVIRONMENT:-sandbox}
       OPENALEX_MAILTO: ${OPENALEX_MAILTO}
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
       RESYNC_SECRET: ${RESYNC_SECRET:-}
       # SMTP for the opt-in re-sync digest emails (and, only with the explicit
       # flag below, magic-link sign-in). Leave blank to keep mail dormant.
@@ -200,7 +201,7 @@ services:
   # the app's own DATABASE_URL. Dashboard guarded by Plausible's own login; the
   # tracking endpoints (/js/script.js, /api/event) are intentionally public.
   plausible:
-    image: ghcr.io/plausible/community-edition:v3.2.1
+    image: ghcr.io/plausible/community-edition:v3.2.2
     restart: unless-stopped
     profiles: ["analytics"]
     command: sh -c "/entrypoint.sh db createdb && /entrypoint.sh db migrate && /entrypoint.sh run"
@@ -260,7 +261,7 @@ services:
   # Metabase BI. Connect it (in its UI) to the SigmaCV DB using the READ-ONLY
   # role `metabase_ro` (host: postgres, db: sigmacv) — see docs/ANALYTICS.md.
   metabase:
-    image: metabase/metabase:v0.63.19.1
+    image: metabase/metabase:v0.66.3.1
     restart: unless-stopped
     profiles: ["analytics"]
     depends_on:

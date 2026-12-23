@@ -4,7 +4,7 @@ Every open source SigmaCV reads, how it matches outputs to the account holder, a
 
 All external clients live under `src/lib/<source>/`, send a polite-pool `mailto`/User-Agent, go through `http.ts`, and are **fail-soft** (a hiccup never breaks a sync). The matching rule is load-bearing: **identifier-matched** outputs (ORCID/DOI) auto-include; **name+org-matched** outputs (registries/funders with no ORCID) are **review candidates** — built `included:false` with `meta.reviewFlag="name-matched"`, surfaced with a review badge, never auto-included (`src/lib/grants/match.ts` `matchesNameAndOrg` returns false with no org → never name-only).
 
-- **OpenAlex API** — free; `mailto` polite pool; publications, metrics, grant fields. The primary works source.
+- **OpenAlex API** — free; optional `OPENALEX_API_KEY` ($1 a day of requests instead of $0.10; one app, one key); publications, metrics, grant fields. The primary works source.
 - **ORCID public API** — free, non-commercial; OAuth for authenticated iD + public data. _(Member API / write = deferred, paid.)_
 - **Crossref** — bibliographic gap-fill by DOI **and** grants via the Grant Linking System (`fetchCrossrefGrantsByOrcid`, ORCID-matched).
 - **Open Editors Plus** — editorial roles (owner's dataset, Postgres table).
