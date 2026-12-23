@@ -16,6 +16,9 @@ const EnvSchema = z
     ORCID_CLIENT_SECRET: z.string().min(1),
     ORCID_ENVIRONMENT: z.enum(["sandbox", "production"]).default("sandbox"),
     OPENALEX_MAILTO: z.email(),
+    // OpenAlex API key (free, https://openalex.org/settings/api-key), sent as a
+    // Bearer header. Optional: it raises the free daily allowance tenfold.
+    OPENALEX_API_KEY: z.string().optional(),
     // Optional alternate logins (enabled only when present).
     GOOGLE_CLIENT_ID: z.string().optional(),
     GOOGLE_CLIENT_SECRET: z.string().optional(),

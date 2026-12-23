@@ -60,8 +60,8 @@ const WORK_SELECT = [
 ].join(",");
 
 /**
- * One polite-pool GET against OpenAlex (mailto + User-Agent, the shared timeout
- * and retry), returning the raw Response so a caller can treat a status itself
+ * One GET against OpenAlex (key when there is one, mailto + User-Agent, the shared
+ * timeout and retry), returning the raw Response so a caller can treat a status itself
  * — the institution fetchers (`institutions.ts`) need 404 as "no entity", not
  * an error. A caller on an interactive, time-budgeted path may tighten the
  * timeout / retry (`opts`); the defaults are the shared ones. Everything else
@@ -78,17 +78,28 @@ export async function openAlexResponse(
   url.searchParams.set("mailto", mailto);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
 
-  return resilientFetch(url, {
-    headers: {
-      Accept: "application/json",
-      // Polite-pool identification (in addition to the mailto query param).
-      "User-Agent": `SigmaCV (mailto:${mailto})`,
-    },
-    // OpenAlex data changes slowly; let Next cache for an hour.
-    next: { revalidate: 3600 },
-    timeoutMs: 15_000,
-    ...opts,
-  });
+  const get = (auth: Record<string, string>) =>
+    resilientFetch(url, {
+      headers: {
+        Accept: "application/json",
+        // Polite-pool identification (in addition to the mailto query param).
+        "User-Agent": `SigmaCV (mailto:${mailto})`,
+        ...auth,
+      },
+      // OpenAlex data changes slowly; let Next cache for an hour.
+      next: { revalidate: 3600 },
+      timeoutMs: 15_000,
+      ...opts,
+    });
+
+  // In a header, not `?api_key=`: Next logs the URL of a fetch it cannot cache.
+  const key = getEnv().OPENALEX_API_KEY?.trim();
+  if (!key) return get({});
+  const res = await get({ Authorization: `Bearer ${key}` });
+  if (res.status !== 401) return res;
+  // A revoked or mistyped key must not take every CV down with it.
+  logger.error("openalex.key_refused", { path });
+  return get({});
 }
 
 /** The error a non-OK OpenAlex response is surfaced as. */
@@ -114,8 +125,10 @@ export async function fetchAuthorsByOrcid(orcid: string): Promise<OpenAlexAuthor
 
 /**
  * Fetch every work attributed to any of the given OpenAlex author ids.
- * Uses OR (`|`) filtering plus cursor pagination. `maxPages` guards against
- * pathological accounts; we log if we hit it rather than silently truncating.
+ * Uses OR (`|`) filtering plus numbered pages: OpenAlex refuses a cursor past the
+ * first page without an API key, and serves pages up to 10,000 results to anyone.
+ * `maxPages` guards against pathological accounts (and stays under that limit); we
+ * log if we hit it rather than silently truncating.
  */
 export async function fetchWorksByAuthorIds(
   authorIds: string[],
@@ -129,25 +142,21 @@ export async function fetchWorksByAuthorIds(
   // of two copies, the one carrying the account holder's id is kept.
   const owner: OwnerIdentity = { authorIds: ids };
   const out: OpenAlexWork[] = [];
-  let cursor: string | null = "*";
-  let pages = 0;
+  let more = true;
 
-  while (cursor && pages < maxPages) {
-    const data: OpenAlexListResponse<OpenAlexWork> = await openAlexGet<
-      OpenAlexListResponse<OpenAlexWork>
-    >("/works", {
+  for (let page = 1; more && page <= maxPages; page += 1) {
+    const data = await openAlexGet<OpenAlexListResponse<OpenAlexWork>>("/works", {
       filter,
       "per-page": "200",
-      cursor,
+      page: String(page),
       select: WORK_SELECT,
     });
-    out.push(...(data.results ?? []).map((w) => normalizeWorkAuthors(w, owner)));
-    cursor = data.meta?.next_cursor ?? null;
-    pages += 1;
-    if (!data.results || data.results.length === 0) break;
+    const results = data.results ?? [];
+    out.push(...results.map((w) => normalizeWorkAuthors(w, owner)));
+    more = results.length > 0 && out.length < (data.meta?.count ?? 0);
   }
 
-  if (cursor && pages >= maxPages) {
+  if (more) {
     logger.warn("openalex.works_truncated", {
       maxPages,
       authorCount: ids.length,
