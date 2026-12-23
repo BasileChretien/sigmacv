@@ -60,10 +60,18 @@ describe("autoMergeDecision", () => {
     expect(image("major", "node", "docker").merge).toBe(false);
   });
 
-  it("never merges an image over live data, whatever the level or the group", () => {
-    for (const name of ["postgres", "docker.io/library/postgres", "clickhouse/clickhouse-server"]) {
-      const d = image("patch", `curlimages/curl, ${name}`);
-      expect(d, name).toEqual({ merge: false, reason: `${name} can be a data migration` });
+  it("never merges ClickHouse, whatever the level or the group", () => {
+    const name = "clickhouse/clickhouse-server";
+    for (const level of ["patch", "minor", "major"]) {
+      expect(image(level, `curlimages/curl, ${name}`).merge, level).toBe(false);
+    }
+    expect(image("patch", name).reason).toBe(`${name} can be a data migration`);
+  });
+
+  it("merges a postgres release of the same major (16.16 to 16.17), never a major", () => {
+    for (const name of ["postgres", "docker.io/library/postgres"]) {
+      expect(image("minor", name).merge, name).toBe(true);
+      expect(image("major", name).merge, name).toBe(false);
     }
   });
 
@@ -74,10 +82,10 @@ describe("autoMergeDecision", () => {
     }
   });
 
-  it("merges a metabase patch only: v0.63 to v0.64 is its major release, and migrates its database", () => {
+  it("merges metabase releases, v0.63 to v0.64 included: auto-deploy.sh dumps the databases first", () => {
     expect(image("patch", "metabase/metabase").merge).toBe(true);
-    expect(image("minor", "metabase/metabase").merge).toBe(false);
-    expect(image("minor", "curlimages/curl, metabase/metabase").merge).toBe(false);
+    expect(image("minor", "metabase/metabase").merge).toBe(true);
+    expect(image("major", "metabase/metabase").merge).toBe(false);
   });
 
   it("refuses an ecosystem it does not know, inherited object keys included", () => {
@@ -394,4 +402,34 @@ describe("the wiring the automatic path depends on", () => {
       for (const ref of uses) expect(ref, `${wf}: ${ref}`).toMatch(/@[0-9a-f]{40}$/);
     }
   });
+});
+
+// Nothing on the server pulls a floating tag again: PostgreSQL and Caddy sat
+// releases behind until they were pinned, which is what Dependabot can move.
+describe("the compose images", () => {
+  // Two numbers are a full PostgreSQL release; elsewhere they are a floating line.
+  const exact = (image: string): boolean =>
+    /(^|\/)postgres:\d+\.\d+(-|$)/.test(image) || /:v?\d+\.\d+\.\d+/.test(image);
+  // The line Plausible names for its release; it moves only with Plausible.
+  const EXCEPTIONS = [/^clickhouse\/clickhouse-server:/];
+
+  it.each([
+    ["caddy:2.11.9-alpine", true],
+    ["postgres:16.16-alpine", true],
+    ["caddy:2.11-alpine", false],
+    ["ghcr.io/plausible/community-edition:v3.2", false],
+    ["postgres:16-alpine", false],
+    ["caddy:latest", false],
+  ])("%s is an exact version: %s", (image, expected) => {
+    expect(exact(image)).toBe(expected);
+  });
+
+  it.each(["docker-compose.yml", "docker-compose.prod.yml", "docker-compose.e2e.yml"])(
+    "%s names an exact version for every image",
+    (file) => {
+      const images = [...read(file).matchAll(/^\s*image:\s*(\S+)/gm)].map((m) => m[1] as string);
+      expect(images.length).toBeGreaterThan(0);
+      expect(images.filter((i) => !exact(i) && !EXCEPTIONS.some((e) => e.test(i)))).toEqual([]);
+    },
+  );
 });
