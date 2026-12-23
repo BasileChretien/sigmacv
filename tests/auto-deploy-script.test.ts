@@ -264,6 +264,24 @@ describe.skipIf(bash === null)("scripts/auto-deploy.sh", { timeout: 120_000 }, (
     expect(w.notifications()).toHaveLength(1);
   });
 
+  const plausible = (version: string, clickhouse = "24.12-alpine") =>
+    `services:\n  events:\n    image: clickhouse/clickhouse-server:${clickhouse}\n  plausible:\n    image: ghcr.io/plausible/community-edition:${version}\n`;
+  it.each([
+    ["a patch", "v3.2.2", "24.12-alpine", true],
+    ["a minor", "v3.3.0", "24.12-alpine", false],
+    ["a major", "v4.2.1", "24.12-alpine", false],
+    ["an unversioned tag", "latest", "24.12-alpine", false],
+    ["a patch along with another ClickHouse", "v3.2.2", "25.3-alpine", false],
+  ])("plausible: deploys by itself only within its release line (%s)", (_l, version, ch, ships) => {
+    const w = world();
+    w.push("docker-compose.yml", plausible("v3.2.1"), "chore: plausible");
+    git(w.server, "pull", "--quiet", "--ff-only");
+    w.run();
+    const target = w.push("docker-compose.yml", plausible(version, ch), "chore: bump plausible");
+    w.run();
+    expect(w.deploys()).toEqual(ships ? [target] : []);
+  });
+
   it("still deploys a compose change that leaves the database images alone", () => {
     const w = world();
     w.run();

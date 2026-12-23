@@ -10,6 +10,10 @@
 # When GitHub refuses an update, it logs a warning and tries the next PR, so a
 # refusal that will recur every hour does not turn every run red.
 #
+# Before that it completes the Playwright PR: it commits the matching runtime image
+# tag (and the builder's Node major) to the Dockerfile, which Dependabot cannot.
+# It carries the Audit fix workflow's PR along as well.
+#
 # The logic is `pickNextToUpdate` in scripts/dependabot-automerge.mjs. Started by
 # hand from the Actions tab too.
 name: Dependabot train

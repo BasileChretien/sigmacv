@@ -22,7 +22,7 @@ jobs:
   verify:
     name: Format · Typecheck · Test · Build
     runs-on: ubuntu-latest
-    timeout-minutes: 15 # slowest healthy run ~5 min
+    timeout-minutes: 30 # ~5 min, plus the image build when a PR changes images
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -76,6 +76,33 @@ jobs:
         run: npm run e2e:prod
         env:
           E2E_PROD_REUSE_BUILD: "1"
+
+      # Image PRs merge themselves, so something has to build them first. Inside this
+      # job because it is the required check. The Chromium launch is what a runtime
+      # image that does not match the npm package breaks (every PDF export).
+      - name: Which image files changed against main
+        id: images
+        run: |
+          git fetch --quiet --depth=1 origin main
+          changed="$(git diff --name-only FETCH_HEAD HEAD)"
+          for f in Dockerfile docker-compose; do
+            if grep -q "^$f" <<<"$changed"; then echo "$f=true" >> "$GITHUB_OUTPUT"; fi
+          done
+
+      - name: Build the app image and launch its Chromium
+        if: steps.images.outputs.Dockerfile == 'true'
+        run: |
+          docker build -t sigmacv-ci .
+          docker run --rm --entrypoint node sigmacv-ci -e '
+            require("/app/node_modules/playwright").chromium.launch({ args: ["--no-sandbox"] })
+              .then(async (b) => { console.log("Chromium", b.version()); await b.close(); })
+              .catch((e) => { console.error(e); process.exit(1); })'
+
+      - name: Every compose image exists
+        if: steps.images.outputs.docker-compose == 'true'
+        run: |
+          sed -nE 's/^ *image: *([^ #$]+) *$/\1/p' docker-compose*.yml | sort -u |
+            while read -r image; do echo "$image"; docker manifest inspect "$image" > /dev/null; done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}

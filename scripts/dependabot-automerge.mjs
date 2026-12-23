@@ -13,7 +13,8 @@
  *   train   (.github/workflows/dependabot-train.yml, hourly)
  *           brings ONE armed PR that has fallen behind main up to date, then
  *           starts the required checks on it; or restarts the checks of an
- *           armed PR an earlier update left without any.
+ *           armed PR an earlier update left without any. First it completes the
+ *           Playwright PR, whose Dockerfile tag Dependabot cannot move.
  *
  * What the train cannot fix waits for a person, with a warning in its log: an
  * update GitHub refuses (the workflow token may not touch workflow files), and
@@ -32,23 +33,40 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-/** Dependabot's names for the ecosystems whose patch/minor updates merge themselves. */
-export const AUTO_MERGE_ECOSYSTEMS = new Set(["npm_and_yarn", "github_actions"]);
-
-export const AUTO_MERGE_UPDATE_TYPES = new Set([
-  "version-update:semver-patch",
-  "version-update:semver-minor",
-]);
+const PATCH = "version-update:semver-patch";
+const MINOR = "version-update:semver-minor";
+const MAJOR = "version-update:semver-major";
 
 /**
- * Never merged alone: the npm `playwright` version must match the Dockerfile's
- * runtime image tag (tests/dockerfile-playwright-sync.test.ts), so its PR is red
- * by itself and needs a hand to move both.
+ * Dependabot's name for each ecosystem, and the updates that merge themselves in
+ * it. The required checks are the gate, majors included. An image's major is not
+ * something they can judge (its data and its configuration live on the server).
  */
-export const NEVER_AUTO_MERGE = new Set(["playwright", "@playwright/test"]);
+export const AUTO_MERGE_UPDATE_TYPES = {
+  npm_and_yarn: new Set([PATCH, MINOR, MAJOR]),
+  github_actions: new Set([PATCH, MINOR, MAJOR]),
+  docker: new Set([PATCH, MINOR]),
+  docker_compose: new Set([PATCH, MINOR]),
+};
+
+/** Images over live data: moving one can be a migration, so a person does it. */
+const DATA_IMAGE = /(^|\/)(postgres|clickhouse-server)$/;
+
+/**
+ * Plausible pins its ClickHouse per release line, so only a patch is safe alone.
+ * scripts/auto-deploy.sh deploys exactly that and holds the rest: merging more
+ * than it deploys would block every later deploy.
+ */
+const PLAUSIBLE_IMAGE = /(^|\/)plausible\/community-edition$/;
+
+/** One PR carries both, or neither merges: they must be the same version. */
+export const PLAYWRIGHT_PAIR = ["playwright", "@playwright/test"];
 
 /** The checks branch protection requires on main (ci.yml and e2e.yml job names). */
 export const REQUIRED_CHECKS = ["Format · Typecheck · Test · Build", "Playwright journeys"];
+
+/** The branch .github/workflows/audit-fix.yml opens its PR from. */
+export const AUDIT_FIX_BRANCH = "auto/audit-fix";
 
 /** The workflows that produce REQUIRED_CHECKS, started on a branch the train updated. */
 export const REQUIRED_WORKFLOWS = ["ci.yml", "e2e.yml"];
@@ -60,25 +78,55 @@ export const REQUIRED_WORKFLOWS = ["ci.yml", "e2e.yml"];
  * @returns {{ merge: boolean, reason: string }}
  */
 export function autoMergeDecision({ ecosystem = "", updateType = "", dependencyNames = "" }) {
-  if (!AUTO_MERGE_ECOSYSTEMS.has(ecosystem)) {
-    return { merge: false, reason: `ecosystem "${ecosystem}" is merged by hand` };
-  }
-  if (!AUTO_MERGE_UPDATE_TYPES.has(updateType)) {
-    return { merge: false, reason: `update type "${updateType}" is merged by hand` };
+  const allowed = Object.hasOwn(AUTO_MERGE_UPDATE_TYPES, ecosystem)
+    ? AUTO_MERGE_UPDATE_TYPES[ecosystem]
+    : null;
+  if (!allowed) return { merge: false, reason: `ecosystem "${ecosystem}" is merged by hand` };
+  if (!allowed.has(updateType)) {
+    return { merge: false, reason: `${ecosystem} update type "${updateType}" is merged by hand` };
   }
   const names = dependencyNames
     .split(",")
     .map((name) => name.trim())
     .filter(Boolean);
   if (names.length === 0) return { merge: false, reason: "no dependency names in the metadata" };
-  const coupled = names.filter((name) => NEVER_AUTO_MERGE.has(name));
-  if (coupled.length > 0) {
-    return { merge: false, reason: `${coupled.join(", ")} must move with the Dockerfile` };
+  const data = names.filter((name) => DATA_IMAGE.test(name));
+  if (data.length > 0) {
+    return { merge: false, reason: `${data.join(", ")} can be a data migration` };
+  }
+  if (updateType !== PATCH && names.some((name) => PLAUSIBLE_IMAGE.test(name))) {
+    return { merge: false, reason: "plausible beyond a patch can need another ClickHouse" };
+  }
+  const pair = PLAYWRIGHT_PAIR.filter((name) => names.includes(name));
+  if (pair.length === 1) {
+    return { merge: false, reason: `${pair[0]} must move with the other Playwright package` };
   }
   return {
     merge: true,
     reason: `${updateType.replace("version-update:", "")} of ${names.join(", ")}`,
   };
+}
+
+/**
+ * The Dockerfile with its Playwright runtime image at `version` and its builder on
+ * the Node major that image ships, or null when it already is.
+ *
+ * @param {string} dockerfile
+ * @param {string} version
+ * @param {string} nodeMajor
+ */
+export function coupleDockerfile(dockerfile, version, nodeMajor) {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`not an exact version: "${version}"`);
+  if (!/^\d+$/.test(nodeMajor)) throw new Error(`not a Node major: "${nodeMajor}"`);
+  const runner = /^(FROM mcr\.microsoft\.com\/playwright:v)\d+\.\d+\.\d+(-\S+ AS runner)$/m;
+  const builder = /^(FROM node:)\d+(-\S+ AS builder)$/m;
+  if (!runner.test(dockerfile) || !builder.test(dockerfile)) {
+    throw new Error("the Dockerfile's builder or runner FROM line was not found");
+  }
+  const next = dockerfile
+    .replace(runner, (_, a, b) => `${a}${version}${b}`)
+    .replace(builder, (_, a, b) => `${a}${nodeMajor}${b}`);
+  return next === dockerfile ? null : next;
 }
 
 const FAILED = new Set([
@@ -168,27 +216,96 @@ function decide() {
   }
 }
 
+const REGISTRY = "https://mcr.microsoft.com/v2/playwright";
+const MANIFESTS = [
+  "application/vnd.oci.image.index.v1+json",
+  "application/vnd.oci.image.manifest.v1+json",
+  "application/vnd.docker.distribution.manifest.list.v2+json",
+  "application/vnd.docker.distribution.manifest.v2+json",
+].join(",");
+
+async function registryJson(path) {
+  const res = await fetch(`${REGISTRY}/${path}`, { headers: { accept: MANIFESTS } });
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+  return res.json();
+}
+
+/** The Node major the runtime image was built with, from its build history. */
+async function playwrightNodeMajor(version) {
+  const index = await registryJson(`manifests/v${version}-noble`);
+  const amd64 = index.manifests?.find((m) => m.platform?.architecture === "amd64");
+  if (!amd64) throw new Error(`no amd64 image for v${version}`);
+  const manifest = await registryJson(`manifests/${amd64.digest}`);
+  const config = JSON.stringify(await registryJson(`blobs/${manifest.config.digest}`));
+  const major = config.match(/NODE_VERSION=(\d+)/)?.[1];
+  if (!major) throw new Error(`v${version} does not say which Node it ships`);
+  return major;
+}
+
+/**
+ * Dependabot cannot touch the Dockerfile from an npm PR, so its Playwright PR is
+ * red until the image tag follows. Commits that to its branch and starts the
+ * checks. True when it did.
+ */
+async function couplePlaywright(repo, prs) {
+  const pr = prs.find(
+    (p) => p.autoMergeRequest && p.headRefName.startsWith("dependabot/npm_and_yarn/playwright"),
+  );
+  if (!pr) return false;
+  const file = (path) =>
+    JSON.parse(gh(["api", `repos/${repo}/contents/${path}?ref=${pr.headRefOid}`]));
+  const text = (f) => Buffer.from(f.content, "base64").toString("utf8");
+  const version = JSON.parse(text(file("package.json"))).dependencies.playwright;
+  const dockerfile = file("Dockerfile");
+  if (text(dockerfile).includes(`/playwright:v${version}-`)) return false;
+  const next = coupleDockerfile(text(dockerfile), version, await playwrightNodeMajor(version));
+  if (!next) return false;
+  gh([
+    "api",
+    "-X",
+    "PUT",
+    `repos/${repo}/contents/Dockerfile`,
+    "-f",
+    `message=chore(deps): move the Playwright runtime image to v${version}`,
+    "-f",
+    `branch=${pr.headRefName}`,
+    "-f",
+    `sha=${dockerfile.sha}`,
+    "-f",
+    `content=${Buffer.from(next).toString("base64")}`,
+  ]);
+  console.log(`#${pr.number}: Dockerfile moved to Playwright v${version}`);
+  startRequiredWorkflows(repo, pr.headRefName);
+  return true;
+}
+
+/** Open PRs by Dependabot, and the Audit fix workflow's own. */
+function listPrs(repo, fields) {
+  const list = (...filter) =>
+    JSON.parse(
+      gh([
+        ...["pr", "list", "--repo", repo, "--state", "open", "--limit", "50"],
+        ...["--json", fields],
+        ...filter,
+      ]),
+    );
+  return [
+    ...list("--author", "app/dependabot"),
+    ...list("--author", "app/github-actions", "--head", AUDIT_FIX_BRANCH),
+  ];
+}
+
 async function train() {
   const repo = process.env.REPO;
   if (!repo) throw new Error("REPO (owner/name) is not set");
   const fields =
     "number,headRefName,headRefOid,mergeStateStatus,autoMergeRequest,statusCheckRollup,createdAt";
-  const prs = JSON.parse(
-    gh([
-      "pr",
-      "list",
-      "--repo",
-      repo,
-      "--author",
-      "app/dependabot",
-      "--state",
-      "open",
-      "--limit",
-      "50",
-      "--json",
-      fields,
-    ]),
-  );
+  const prs = listPrs(repo, fields);
+  try {
+    if (await couplePlaywright(repo, prs)) return;
+  } catch (error) {
+    console.log(`::warning::the Playwright PR was not completed (${error.message})`);
+  }
   const next = pickNextToUpdate(prs);
   console.log(`${next.action}: ${next.reason}`);
   if (next.action === "dispatch") {

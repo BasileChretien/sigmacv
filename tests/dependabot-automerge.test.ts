@@ -4,9 +4,11 @@ import { delimiter, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { bash, runScript } from "./helpers/bashScript";
 import {
+  AUDIT_FIX_BRANCH,
   REQUIRED_CHECKS,
   REQUIRED_WORKFLOWS,
   autoMergeDecision,
+  coupleDockerfile,
   pickNextToUpdate,
 } from "../scripts/dependabot-automerge.mjs";
 
@@ -38,34 +40,82 @@ describe("autoMergeDecision", () => {
     expect(d).toEqual({ merge: true, reason: "semver-minor of github/codeql-action" });
   });
 
-  it("leaves majors for a person, security fixes included", () => {
-    expect(npm("version-update:semver-major", "nodemailer").merge).toBe(false);
+  it("merges npm and GitHub Actions majors: the required checks are the gate", () => {
+    expect(npm("version-update:semver-major", "motion").merge).toBe(true);
+    const actions = autoMergeDecision({
+      ecosystem: "github_actions",
+      updateType: "version-update:semver-major",
+      dependencyNames: "actions/checkout",
+    });
+    expect(actions.merge).toBe(true);
   });
 
-  it("leaves Docker and Compose images for a person (a postgres major is a data migration)", () => {
-    for (const ecosystem of ["docker", "docker_compose"]) {
-      const d = autoMergeDecision({
-        ecosystem,
-        updateType: "version-update:semver-patch",
-        dependencyNames: "postgres",
-      });
-      expect(d.merge).toBe(false);
-      expect(d.reason).toContain(ecosystem);
+  const image = (level: string, dependencyNames: string, ecosystem = "docker_compose") =>
+    autoMergeDecision({ ecosystem, updateType: `version-update:semver-${level}`, dependencyNames });
+
+  it("merges patch and minor images, and leaves their majors for a person", () => {
+    expect(image("minor", "curlimages/curl, metabase/metabase").merge).toBe(true);
+    expect(image("patch", "node", "docker").merge).toBe(true);
+    expect(image("major", "caddy").merge).toBe(false);
+    expect(image("major", "node", "docker").merge).toBe(false);
+  });
+
+  it("never merges an image over live data, whatever the level or the group", () => {
+    for (const name of ["postgres", "docker.io/library/postgres", "clickhouse/clickhouse-server"]) {
+      const d = image("patch", `curlimages/curl, ${name}`);
+      expect(d, name).toEqual({ merge: false, reason: `${name} can be a data migration` });
     }
   });
 
-  it("never merges playwright alone: it must move with the Dockerfile's image tag", () => {
-    const d = npm("version-update:semver-minor", "next, playwright, zod");
-    expect(d).toEqual({ merge: false, reason: "playwright must move with the Dockerfile" });
+  it("merges a plausible patch only, which is what auto-deploy.sh deploys", () => {
+    for (const name of ["plausible/community-edition", "ghcr.io/plausible/community-edition"]) {
+      expect(image("patch", name).merge, name).toBe(true);
+      expect(image("minor", name).merge, name).toBe(false);
+    }
+  });
+
+  it("refuses an ecosystem it does not know, inherited object keys included", () => {
+    expect(image("patch", "x", "pip").merge).toBe(false);
+    expect(image("patch", "x", "constructor").merge).toBe(false);
+  });
+
+  it("merges the playwright pair together, never one of them alone", () => {
+    expect(npm("version-update:semver-minor", "playwright, @playwright/test").merge).toBe(true);
+    expect(npm("version-update:semver-minor", "next, playwright, zod")).toEqual({
+      merge: false,
+      reason: "playwright must move with the other Playwright package",
+    });
     expect(npm("version-update:semver-patch", "@playwright/test").merge).toBe(false);
-    // A name that only contains the word is not the coupled package.
-    expect(npm("version-update:semver-patch", "playwright-core-ish").merge).toBe(true);
   });
 
   it("merges nothing when the metadata is missing", () => {
     expect(autoMergeDecision({}).merge).toBe(false);
     expect(npm("", "zod").merge).toBe(false);
     expect(npm("version-update:semver-patch", " , ").merge).toBe(false);
+  });
+});
+
+describe("coupleDockerfile", () => {
+  const dockerfile = read("Dockerfile");
+
+  it("moves the real Dockerfile's runtime tag and builder Node major, and nothing else", () => {
+    const next = coupleDockerfile(dockerfile, "9.8.7", "99") as string;
+    const changed = next.split("\n").filter((l, i) => l !== dockerfile.split("\n")[i]);
+    expect(changed).toEqual([
+      "FROM node:99-bookworm-slim AS builder",
+      "FROM mcr.microsoft.com/playwright:v9.8.7-noble AS runner",
+    ]);
+  });
+
+  it("answers null when it already matches", () => {
+    const once = coupleDockerfile(dockerfile, "9.8.7", "99") as string;
+    expect(coupleDockerfile(once, "9.8.7", "99")).toBeNull();
+  });
+
+  it("refuses a range, a bad Node major, and a Dockerfile it does not recognise", () => {
+    expect(() => coupleDockerfile(dockerfile, "^9.8.7", "99")).toThrow("not an exact version");
+    expect(() => coupleDockerfile(dockerfile, "9.8.7", "")).toThrow("not a Node major");
+    expect(() => coupleDockerfile("FROM scratch\n", "9.8.7", "99")).toThrow("was not found");
   });
 });
 
@@ -190,17 +240,42 @@ describe("the wiring the automatic path depends on", () => {
     );
   });
 
-  it("both npm groups leave the playwright pair out, so it cannot hold a group back", () => {
+  it("the playwright pair has its own groups, and the others leave it out", () => {
     const yml = read(".github/dependabot.yml");
     const npmEntry = yml.slice(
       yml.indexOf('package-ecosystem: "npm"'),
       yml.indexOf('package-ecosystem: "github-actions"'),
     );
     const groups = npmEntry.split(/^ {6}(?=[a-z-]+:$)/m).slice(1);
-    expect(groups.map((g) => g.split(":")[0])).toEqual(["security", "minor-and-patch"]);
-    for (const group of groups) {
-      expect(group).toMatch(/exclude-patterns:\n {10}- "playwright"\n {10}- "@playwright\/test"/);
-    }
+    expect(groups.map((g) => g.split(":")[0])).toEqual([
+      "security",
+      "minor-and-patch",
+      "playwright-security",
+      "playwright",
+    ]);
+    const pair = /patterns:\n {10}- "playwright"\n {10}- "@playwright\/test"/;
+    for (const group of groups.slice(0, 2))
+      expect(group).toMatch(new RegExp(`exclude-${pair.source}`));
+    for (const group of groups.slice(2))
+      expect(group).toMatch(new RegExp(`^ {8}${pair.source}`, "m"));
+  });
+
+  it("plausible comes alone, so one that may not merge holds no other image back", () => {
+    expect(read(".github/dependabot.yml")).toMatch(
+      /compose-minor-and-patch:\n(?: {8}#.*\n)* {8}exclude-patterns:\n {10}- "\*plausible\/community-edition"/,
+    );
+  });
+
+  it("the required check builds the image when the Dockerfile changed", () => {
+    const yml = read(".github/workflows/ci.yml");
+    expect(yml).toContain("if: steps.images.outputs.Dockerfile == 'true'");
+    expect(yml).toContain("docker build -t sigmacv-ci .");
+  });
+
+  it("the audit fix pushes the branch the train looks for, and starts the required workflows", () => {
+    const yml = read(".github/workflows/audit-fix.yml");
+    expect(yml).toContain(`BRANCH: ${AUDIT_FIX_BRANCH}\n`);
+    for (const wf of REQUIRED_WORKFLOWS) expect(yml).toContain(`gh workflow run ${wf} --ref`);
   });
 
   describe("dependabot-auto-merge.yml", () => {
@@ -306,8 +381,8 @@ describe("the wiring the automatic path depends on", () => {
     expect(yml).toContain("node scripts/dependabot-automerge.mjs train");
   });
 
-  it("both new workflows pin every action to a full commit SHA", () => {
-    for (const wf of ["dependabot-auto-merge.yml", "dependabot-train.yml"]) {
+  it("the workflows that hold a write token pin every action to a full commit SHA", () => {
+    for (const wf of ["dependabot-auto-merge.yml", "dependabot-train.yml", "audit-fix.yml"]) {
       const uses = [...read(`.github/workflows/${wf}`).matchAll(/uses: (\S+)/g)].map((m) => m[1]);
       expect(uses.length, wf).toBeGreaterThan(0);
       for (const ref of uses) expect(ref, `${wf}: ${ref}`).toMatch(/@[0-9a-f]{40}$/);

@@ -1,0 +1,70 @@
+# Opens, and lets merge, a PR for the npm advisories Dependabot cannot fix: a
+# vulnerable package deep in the tree that needs an `overrides` entry. See
+# scripts/audit-fix.mjs.
+#
+# A push or PR made with this workflow's token starts no workflow, so the two
+# required ones are dispatched on the branch; dependabot-train.yml then keeps the
+# PR up to date with main like Dependabot's own. No dependency code runs here: npm
+# resolves the lockfile only, with scripts off.
+#
+# Needs "Allow GitHub Actions to create and approve pull requests" on in the
+# repository settings (Actions > General).
+name: Audit fix
+
+on:
+  schedule:
+    - cron: "23 5 * * *" # daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-fix
+  cancel-in-progress: false
+
+jobs:
+  fix:
+    name: Fix npm advisories
+    if: github.repository == 'BasileChretien/sigmacv' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the branch, merge
+      pull-requests: write # open the PR and arm auto-merge
+      actions: write # start ci.yml and e2e.yml on it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Fix what npm audit reports
+        id: fix
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/audit-fix.mjs
+
+      - name: Open the PR, arm auto-merge and start the required checks
+        if: steps.fix.outputs.fixed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: auto/audit-fix
+        run: |
+          gh auth setup-git
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit -m "fix(deps): close npm advisories in indirect dependencies" -- package.json package-lock.json
+          git push --force origin "$BRANCH"
+          if [ -z "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --head "$BRANCH" --base main \
+              --title "fix(deps): close npm advisories in indirect dependencies" \
+              --body "Opened by the Audit fix workflow (scripts/audit-fix.mjs). It merges itself once the required checks pass."
+          fi
+          gh pr merge --auto --squash "$BRANCH"
+          gh workflow run ci.yml --ref "$BRANCH"
+          gh workflow run e2e.yml --ref "$BRANCH"
