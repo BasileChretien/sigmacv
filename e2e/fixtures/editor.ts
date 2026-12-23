@@ -98,15 +98,15 @@ export async function sectionTitles(page: Page): Promise<string[]> {
  *
  * The editor saves by itself 1.5 s after an edit, and the button then reads
  * "Saved" and is disabled. On a slow runner that happens before the click, so a
- * test that insists on "Save" waits for a button that is no longer there. Any
- * other reason for the click to fail still fails the test.
+ * test that insists on "Save" waits for a button that is no longer there. Hence
+ * the loop: click Save whenever it is offered (again, when a save already running
+ * left the edit out), and be done once the button reads "Saved".
  */
 export async function saveCv(page: Page): Promise<void> {
-  try {
-    await page.getByRole("button", { name: /^Save$/ }).click({ timeout: 1_000 });
-  } catch (error) {
-    if (!(await page.getByRole("button", { name: /^Sav(ed|ing)/ }).isVisible())) throw error;
-  }
-  await expect(page.getByRole("button", { name: /^Saved$/ })).toBeVisible();
+  const save = page.getByRole("button", { name: /^Save$/ });
+  await expect(async () => {
+    if (await save.isVisible()) await save.click({ timeout: 2_000 });
+    await expect(page.getByRole("button", { name: /^Saved$/ })).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 15_000 });
   await expect(page.getByText("Saved.")).toBeVisible();
 }
