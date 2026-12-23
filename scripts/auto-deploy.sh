@@ -296,7 +296,8 @@ Commits in this deploy:
 $changes
 
 To undo a change, revert its pull request on GitHub: the revert deploys like any
-other merge, except a Metabase upgrade ("Undo a Metabase upgrade" in the runbook).
+other merge, except a PostgreSQL or Metabase upgrade: moving either back is held
+(for Metabase, see "Undo a Metabase upgrade" in the runbook).
 To stop automatic deploys meanwhile: touch $PWD/$STATE_DIR/paused
 (then deploy by hand). See $RUNBOOK.
 EOF

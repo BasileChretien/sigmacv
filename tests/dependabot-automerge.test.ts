@@ -403,3 +403,33 @@ describe("the wiring the automatic path depends on", () => {
     }
   });
 });
+
+// Nothing on the server pulls a floating tag again: PostgreSQL and Caddy sat
+// releases behind until they were pinned, which is what Dependabot can move.
+describe("the compose images", () => {
+  // Two numbers are a full PostgreSQL release; elsewhere they are a floating line.
+  const exact = (image: string): boolean =>
+    /(^|\/)postgres:\d+\.\d+(-|$)/.test(image) || /:v?\d+\.\d+\.\d+/.test(image);
+  // The line Plausible names for its release; it moves only with Plausible.
+  const EXCEPTIONS = [/^clickhouse\/clickhouse-server:/];
+
+  it.each([
+    ["caddy:2.11.9-alpine", true],
+    ["postgres:16.16-alpine", true],
+    ["caddy:2.11-alpine", false],
+    ["ghcr.io/plausible/community-edition:v3.2", false],
+    ["postgres:16-alpine", false],
+    ["caddy:latest", false],
+  ])("%s is an exact version: %s", (image, expected) => {
+    expect(exact(image)).toBe(expected);
+  });
+
+  it.each(["docker-compose.yml", "docker-compose.prod.yml", "docker-compose.e2e.yml"])(
+    "%s names an exact version for every image",
+    (file) => {
+      const images = [...read(file).matchAll(/^\s*image:\s*(\S+)/gm)].map((m) => m[1] as string);
+      expect(images.length).toBeGreaterThan(0);
+      expect(images.filter((i) => !exact(i) && !EXCEPTIONS.some((e) => e.test(i)))).toEqual([]);
+    },
+  );
+});

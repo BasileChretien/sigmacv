@@ -787,7 +787,8 @@ Pause before merging a change that needs a server-side step first (a new `.env`
 value or a data import), do the step, then resume. Otherwise the change is live
 before its step is done.
 
-**Undo a bad deploy.** Revert the pull request on GitHub. The revert lands on
+**Undo a bad deploy.** Revert the pull request on GitHub (a PostgreSQL or Metabase
+upgrade is the exception: moving either back is held). The revert lands on
 `main` and deploys like any other change, within 15 minutes. If the site is
 down and that is too slow:
 
