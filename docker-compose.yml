@@ -200,7 +200,7 @@ services:
   # the app's own DATABASE_URL. Dashboard guarded by Plausible's own login; the
   # tracking endpoints (/js/script.js, /api/event) are intentionally public.
   plausible:
-    image: ghcr.io/plausible/community-edition:v3.2.1
+    image: ghcr.io/plausible/community-edition:v3.2.2
     restart: unless-stopped
     profiles: ["analytics"]
     command: sh -c "/entrypoint.sh db createdb && /entrypoint.sh db migrate && /entrypoint.sh run"
