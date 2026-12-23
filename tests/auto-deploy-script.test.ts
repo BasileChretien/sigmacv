@@ -100,6 +100,7 @@ function world(): World {
       `[ -z "\${STUB_DEPLOY_SLEEP:-}" ] || sleep "$STUB_DEPLOY_SLEEP"`,
       `[ "\${STUB_DEPLOY_EXIT:-0}" = 0 ] || { echo "build exploded"; exit "$STUB_DEPLOY_EXIT"; }`,
       `git merge --ff-only --quiet "$DEPLOY_SHA"`,
+      `exit "\${STUB_DEPLOY_EXIT_AFTER:-0}"`,
     ].join("\n"),
   );
   writeStub(
@@ -122,6 +123,7 @@ function world(): World {
     [
       // How many deploys had run when the dump was taken: it has to come first.
       `echo "after $(cat "${logs}/deploy.calls" 2>/dev/null | wc -l | tr -d ' ') deploys" >> "${logs}/backup.calls"`,
+      `[ -z "\${STUB_BACKUP_SLEEP:-}" ] || sleep "$STUB_BACKUP_SLEEP"`,
       `exit "\${STUB_BACKUP_EXIT:-0}"`,
     ].join("\n"),
   );
@@ -296,9 +298,12 @@ describe.skipIf(bash === null)("scripts/auto-deploy.sh", { timeout: 120_000 }, (
     expect(w.deploys()).toEqual(ships ? [target] : []);
   });
 
-  const postgres = (tag: string) => `services:\n  postgres:\n    image: postgres:${tag}\n`;
+  const postgres = (tag: string) =>
+    `# pinned\nservices:\n  postgres:\n    image: postgres:${tag}\n`;
   it.each([
     ["a release of the same major", "16.16-alpine", "16.17-alpine", true],
+    ["pinning the floating tag", "16-alpine", "16.16-alpine", true],
+    ["pinning it to another major", "16-alpine", "17.1-alpine", false],
     ["another major", "16.16-alpine", "17.1-alpine", false],
     ["another base system", "16.16-alpine", "16.17-bookworm", false],
     ["a floating tag", "16.16-alpine", "16-alpine", false],
@@ -336,6 +341,43 @@ describe.skipIf(bash === null)("scripts/auto-deploy.sh", { timeout: 120_000 }, (
     expect(w.deploys()).toEqual([]);
   });
 
+  it("ships a postgres release named with its registry, which the merge rule accepts too", () => {
+    const w = world();
+    const at = (v: string) =>
+      `services:\n  postgres:\n    image: docker.io/library/postgres:${v}-alpine\n`;
+    w.push("docker-compose.yml", at("16.16"), "chore: pin");
+    git(w.server, "pull", "--quiet", "--ff-only");
+    w.run();
+    const target = w.push("docker-compose.yml", at("16.17"), "chore: bump postgres");
+    w.run();
+    expect(w.deploys()).toEqual([target]);
+  });
+
+  // deploy.sh starts the new containers, then writes the deployed commit last.
+  it("holds a metabase downgrade after a deploy that failed once the upgrade was running", () => {
+    const w = world();
+    w.push("docker-compose.yml", metabase("v0.66.3.1"), "chore: metabase");
+    git(w.server, "pull", "--quiet", "--ff-only");
+    w.run();
+    const upgrade = w.push("docker-compose.yml", metabase("v0.67.1"), "chore: bump metabase");
+    w.run({ STUB_DEPLOY_EXIT_AFTER: "1" });
+    expect(w.state("deployed")).not.toBe(upgrade);
+    w.push("docker-compose.yml", metabase("v0.66.3.1"), "revert: metabase");
+    expect(w.run().out).toContain("older metabase");
+    expect(w.deploys()).toEqual([upgrade]);
+  });
+
+  it("does not wait forever for a dump that hangs", () => {
+    const w = world();
+    w.push("docker-compose.yml", metabase("v0.66.3.1"), "chore: metabase");
+    git(w.server, "pull", "--quiet", "--ff-only");
+    w.run();
+    w.push("docker-compose.yml", metabase("v0.67.1"), "chore: bump metabase");
+    const r = w.run({ STUB_BACKUP_SLEEP: "60", AUTO_DEPLOY_TIMEOUT: "1" });
+    expect(r.out).toContain("could not be backed up");
+    expect(w.deploys()).toEqual([]);
+  });
+
   it("holds a database image change whose dump failed", () => {
     const w = world();
     w.push("docker-compose.yml", metabase("v0.66.3.1"), "chore: metabase");
@@ -346,6 +388,8 @@ describe.skipIf(bash === null)("scripts/auto-deploy.sh", { timeout: 120_000 }, (
     expect(r.out).toContain("could not be backed up");
     expect(w.deploys()).toEqual([]);
     expect(w.notifications()).toHaveLength(1);
+    // deploy.sh takes no dump itself, so the email must not offer it alone.
+    expect(w.bodies()).toContain("./scripts/pg-backup.sh && ./scripts/deploy.sh");
   });
 
   it("takes no dump for a deploy that leaves the database images alone", () => {

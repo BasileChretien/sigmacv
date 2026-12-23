@@ -5,7 +5,7 @@
 # npm and GitHub Actions PRs, majors included, and patch/minor image PRs merge
 # themselves once the required checks pass (dependabot-auto-merge.yml), and the
 # server deploys main by itself (scripts/auto-deploy.sh). Left for a person:
-# postgres and clickhouse, image majors, and plausible or metabase beyond a patch. The rule is
+# clickhouse, image majors (postgres included), and plausible beyond a patch. The rule is
 # `autoMergeDecision` in scripts/dependabot-automerge.mjs.
 version: 2
 updates:
@@ -129,8 +129,7 @@ updates:
   # entry the internet-facing Caddy plus Postgres, ClickHouse, Plausible and
   # Metabase are watched by nothing at all.
   #
-  # Patch and minor merge themselves, plausible's and
-  # metabase's patches only. `scripts/deploy.sh` runs a bare
+  # Patch and minor merge themselves, plausible's patches only. `scripts/deploy.sh` runs a bare
   # `docker compose up -d` with NO service filter, so a merged image bump is
   # applied on the very next deploy — Compose recreates every service whose
   # image changed, not just `app`. That makes a `postgres` or
@@ -169,7 +168,8 @@ updates:
       # major means the next deploy takes all three down at once (#376 proposed
       # exactly that). Postgres 16 is supported to Nov 2028, and its own
       # releases (16.16 to 16.17) still come as PRs and merge themselves. Do the
-      # eventual move deliberately: dump, restore onto the new major, verify, then edit these pins by hand.
+      # eventual move deliberately: dump, restore onto the new major, verify, then
+      # edit these pins by hand.
       - dependency-name: "postgres"
         update-types: ["version-update:semver-major"]
 

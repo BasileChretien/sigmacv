@@ -554,8 +554,8 @@ docker image prune -f                        # drop the superseded layers
 curl -fsS -o /dev/null -w '%{http_code}\n' https://sigmacv.org/   # expect 200
 ```
 
-Postgres stays on the `16-alpine` line (minor bumps auto-apply on pull; a major
-16→17 jump is a deliberate migration — don't change the tag casually).
+Postgres stays on major 16: its own releases deploy by themselves (§10), and a
+16→17 jump is a deliberate migration — don't change the tag casually.
 
 ---
 
@@ -791,6 +791,7 @@ before its step is done.
 `main` and deploys like any other change, within 15 minutes. If the site is
 down and that is too slow:
 
+0. Not for a deploy that upgraded Metabase: see "Undo a Metabase upgrade" below.
 1. `touch .deploy-state/paused`.
 2. `git checkout --detach <previous sha>` (the email names it as the commit the
    deploy replaced), then `docker compose build app && docker compose up -d`.

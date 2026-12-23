@@ -57,7 +57,8 @@ RUNBOOK='docs/SERVER-RUNBOOK.md, "Automatic deploys"'
 DB_IMAGE_RE='^[+-][[:space:]]*image:[[:space:]]*(([^[:space:]]*/)?(postgres|clickhouse|plausible)|\$\{)'
 
 METABASE_LINE_RE='^[+-][[:space:]]*image:[[:space:]]*([^[:space:]]*/)?metabase/metabase:'
-POSTGRES_LINE_RE='^[+-][[:space:]]*image:[[:space:]]*postgres:[0-9]+\.[0-9]+-alpine$'
+# An exact release, or on a removed line the floating tag it replaces.
+POSTGRES_LINE_RE='^(-[[:space:]]*image:[[:space:]]*([^[:space:]]*/)?postgres:[0-9]+|[+-][[:space:]]*image:[[:space:]]*([^[:space:]]*/)?postgres:[0-9]+\.[0-9]+)-alpine$'
 PLAUSIBLE_LINE_RE='^[+-][[:space:]]*image:[[:space:]]*ghcr\.io/plausible/community-edition:v[0-9]+\.[0-9]+\.[0-9]+$'
 
 # Whether the image lines $1 only move plausible within one major.minor.
@@ -69,16 +70,17 @@ only_plausible_patch() {
   [ -n "$removed" ] && [ "$removed" = "$added" ] && [ "$(wc -l <<<"$removed")" -eq 1 ]
 }
 
-# Whether the image lines $1 only move postgres forward within one major: every
-# line an exact release (no floating tag), one version before, one after.
+# Whether the image lines $1 only move postgres forward within one major, to one
+# exact release. From a floating tag (16-alpine) only the major can be compared.
 only_postgres_minor() {
   local removed added
   ! grep -Evq "$POSTGRES_LINE_RE" <<<"$1" || return 1
-  removed="$(sed -nE 's/^-.*:([0-9]+\.[0-9]+)-alpine$/\1/p' <<<"$1" | sort -u)"
+  removed="$(sed -nE 's/^-.*:([0-9]+(\.[0-9]+)?)-alpine$/\1/p' <<<"$1" | sort -u)"
   added="$(sed -nE 's/^\+.*:([0-9]+\.[0-9]+)-alpine$/\1/p' <<<"$1" | sort -u)"
   [ -n "$removed" ] && [ -n "$added" ] || return 1
   [ "$(wc -l <<<"$removed")" -eq 1 ] && [ "$(wc -l <<<"$added")" -eq 1 ] || return 1
-  [ "${removed%.*}" = "${added%.*}" ] && [ "${added#*.}" -gt "${removed#*.}" ]
+  [ "${removed%.*}" = "${added%.*}" ] || return 1
+  [ "${removed#*.}" = "$removed" ] || [ "${added#*.}" -gt "${removed#*.}" ]
 }
 
 # Whether every database image line in $1 is one of the two safe moves.
@@ -155,8 +157,10 @@ short="${target:0:7}"
 was="${deployed:0:7}"
 changes="$(git log --no-decorate --format='  %h %s' "$deployed..$target" 2>/dev/null | head -n 30 || true)"
 
-# Leave the site as it is, say why once, and stop.
+# Leave the site as it is, say why once, and stop. $2: how to deploy by hand, when
+# deploy.sh alone is not enough.
 hold() {
+  local by_hand="${2:-cd $PWD && ./scripts/deploy.sh}"
   echo "$target" >"$STATE_DIR/failed"
   log "not deploying $short: $1"
   notify "SigmaCV: $short needs a hand-run deploy" "$(
@@ -169,7 +173,7 @@ Commits waiting:
 $changes
 
 To deploy by hand, on the server:
-  cd $PWD && ./scripts/deploy.sh
+  $by_hand
 
 See $RUNBOOK.
 EOF
@@ -183,31 +187,40 @@ git merge-base --is-ancestor HEAD "$target" ||
   hold "main is not a fast-forward of the server's checkout (a commit made on the server, or main rewritten)."
 [ -z "$(git status --porcelain --untracked-files=no)" ] ||
   hold "the server's checkout has uncommitted changes to tracked files."
-if ! image_diff="$(git diff "$deployed" "$target" -- 'docker-compose*.yml')"; then
-  hold "the compose files of $was and $short could not be compared."
-fi
-image_lines="$(tr -d "\"'" <<<"$image_diff" | tr -d '\r')"
-db_lines="$(grep -E "$DB_IMAGE_RE" <<<"$image_lines" || true)"
-if [ -n "$db_lines" ] && ! safe_db_change "$db_lines"; then
-  hold "it changes a postgres, clickhouse or plausible image in a compose file (or one given by a variable), which can be a data migration. Read the change, then deploy by hand."
-fi
+# Compared with the recorded commit AND with the checkout: a deploy that failed
+# after starting its containers moved the checkout and recorded nothing, so what
+# runs may be either.
+backup_first=no
+for base in $(printf '%s\n' "$deployed" "$(git rev-parse HEAD)" | sort -u); do
+  if ! image_diff="$(git diff "$base" "$target" -- 'docker-compose*.yml')"; then
+    hold "the compose files of ${base:0:7} and $short could not be compared."
+  fi
+  image_lines="$(tr -d "\"'" <<<"$image_diff" | tr -d '\r')"
+  db_lines="$(grep -E "$DB_IMAGE_RE" <<<"$image_lines" || true)"
+  if [ -n "$db_lines" ] && ! safe_db_change "$db_lines"; then
+    hold "it changes a postgres, clickhouse or plausible image in a compose file (or one given by a variable), which can be a data migration. Read the change, then deploy by hand."
+  fi
+  if metabase_downgrade "$image_lines"; then
+    hold "it moves to an older metabase, which cannot read the database the newer one migrated." \
+      "restore the dump first, in the order of \"Undo a Metabase upgrade\" in the runbook"
+  fi
+  if [ -n "$db_lines" ] || grep -Eq "$METABASE_LINE_RE" <<<"$image_lines"; then backup_first=yes; fi
+done
 
-if metabase_downgrade "$image_lines"; then
-  hold "it moves to an older metabase, which cannot read the database the newer one migrated. Restore the dump first: $RUNBOOK."
-fi
-
-if [ -n "$db_lines" ] || grep -Eq "$METABASE_LINE_RE" <<<"$image_lines"; then
-  log "backing up the databases before $short"
-  "$BACKUP_CMD" || hold "it changes a database's image, and the databases could not be backed up first (output in the auto-deploy log)."
-fi
-
-# deploy.sh under a time limit: a hung build would otherwise hold the lock, and
-# every later run would exit without a word.
+# The dump and deploy.sh under a time limit: a hung one would otherwise hold the
+# lock, and every later run would exit without a word.
 limit=()
 if command -v timeout >/dev/null 2>&1; then
   limit=(timeout --kill-after=60 "$DEPLOY_TIMEOUT")
 else
   log "timeout not found: the deploy runs without a time limit"
+fi
+
+if [ "$backup_first" = yes ]; then
+  log "backing up the databases before $short"
+  "${limit[@]}" "$BACKUP_CMD" ||
+    hold "it changes a database's image, and the databases could not be backed up first (output in the auto-deploy log)." \
+      "cd $PWD && ./scripts/pg-backup.sh && ./scripts/deploy.sh"
 fi
 
 log "deploying $short (was $was)"
@@ -283,7 +296,8 @@ Commits in this deploy:
 $changes
 
 To undo a change, revert its pull request on GitHub: the revert deploys like any
-other merge. To stop automatic deploys meanwhile: touch $PWD/$STATE_DIR/paused
+other merge, except a Metabase upgrade ("Undo a Metabase upgrade" in the runbook).
+To stop automatic deploys meanwhile: touch $PWD/$STATE_DIR/paused
 (then deploy by hand). See $RUNBOOK.
 EOF
 )"
