@@ -59,6 +59,12 @@ const DATA_IMAGE = /(^|\/)(postgres|clickhouse-server)$/;
  */
 const PLAUSIBLE_IMAGE = /(^|\/)plausible\/community-edition$/;
 
+/**
+ * Metabase's releases are v0.63, v0.64: Dependabot calls that a minor, but it is
+ * a major that migrates metabase_db, with no way back but a restore.
+ */
+const METABASE_IMAGE = /(^|\/)metabase\/metabase$/;
+
 /** One PR carries both, or neither merges: they must be the same version. */
 export const PLAYWRIGHT_PAIR = ["playwright", "@playwright/test"];
 
@@ -96,6 +102,9 @@ export function autoMergeDecision({ ecosystem = "", updateType = "", dependencyN
   }
   if (updateType !== PATCH && names.some((name) => PLAUSIBLE_IMAGE.test(name))) {
     return { merge: false, reason: "plausible beyond a patch can need another ClickHouse" };
+  }
+  if (updateType !== PATCH && names.some((name) => METABASE_IMAGE.test(name))) {
+    return { merge: false, reason: "metabase beyond a patch migrates its database" };
   }
   const pair = PLAYWRIGHT_PAIR.filter((name) => names.includes(name));
   if (pair.length === 1) {

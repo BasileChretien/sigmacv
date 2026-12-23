@@ -54,7 +54,7 @@ describe("autoMergeDecision", () => {
     autoMergeDecision({ ecosystem, updateType: `version-update:semver-${level}`, dependencyNames });
 
   it("merges patch and minor images, and leaves their majors for a person", () => {
-    expect(image("minor", "curlimages/curl, metabase/metabase").merge).toBe(true);
+    expect(image("minor", "curlimages/curl").merge).toBe(true);
     expect(image("patch", "node", "docker").merge).toBe(true);
     expect(image("major", "caddy").merge).toBe(false);
     expect(image("major", "node", "docker").merge).toBe(false);
@@ -72,6 +72,12 @@ describe("autoMergeDecision", () => {
       expect(image("patch", name).merge, name).toBe(true);
       expect(image("minor", name).merge, name).toBe(false);
     }
+  });
+
+  it("merges a metabase patch only: v0.63 to v0.64 is its major release, and migrates its database", () => {
+    expect(image("patch", "metabase/metabase").merge).toBe(true);
+    expect(image("minor", "metabase/metabase").merge).toBe(false);
+    expect(image("minor", "curlimages/curl, metabase/metabase").merge).toBe(false);
   });
 
   it("refuses an ecosystem it does not know, inherited object keys included", () => {
@@ -260,9 +266,9 @@ describe("the wiring the automatic path depends on", () => {
       expect(group).toMatch(new RegExp(`^ {8}${pair.source}`, "m"));
   });
 
-  it("plausible comes alone, so one that may not merge holds no other image back", () => {
+  it("plausible and metabase come alone, so one that may not merge holds no other image back", () => {
     expect(read(".github/dependabot.yml")).toMatch(
-      /compose-minor-and-patch:\n(?: {8}#.*\n)* {8}exclude-patterns:\n {10}- "\*plausible\/community-edition"/,
+      /compose-minor-and-patch:\n(?: {8}#.*\n)* {8}exclude-patterns:\n {10}- "\*plausible\/community-edition"\n {10}- "metabase\/metabase"/,
     );
   });
 

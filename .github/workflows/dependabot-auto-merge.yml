@@ -8,7 +8,7 @@
 # is disarmed, so a group Dependabot refreshes into a refused one does not merge.
 #
 # Left for a person: postgres and clickhouse (a data migration), image majors, and
-# plausible beyond a patch. The playwright PR is armed at once but stays red until
+# plausible or metabase beyond a patch. The playwright PR is armed at once but stays red until
 # dependabot-train.yml moves the Dockerfile's runtime image with it. The rule is `autoMergeDecision` in
 # scripts/dependabot-automerge.mjs, tested in tests/dependabot-automerge.test.ts.
 #
