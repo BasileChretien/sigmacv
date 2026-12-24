@@ -2,9 +2,9 @@
 # vulnerable package deep in the tree that needs an `overrides` entry. See
 # scripts/audit-fix.mjs.
 #
-# A push or PR made with this workflow's token starts no workflow, so the two
-# required ones are dispatched on the branch; dependabot-train.yml then keeps the
-# PR up to date with main like Dependabot's own. No dependency code runs here: npm
+# A push or PR made with this workflow's token starts no check, so at one of its next
+# hourly runs dependabot-train.yml, which holds a key that does, pushes to the
+# branch to start them. It then keeps the PR up to date with main like Dependabot's own. No dependency code runs here: npm
 # resolves the lockfile only, with scripts off.
 #
 # Needs "Allow GitHub Actions to create and approve pull requests" on in the
@@ -32,7 +32,6 @@ jobs:
     permissions:
       contents: write # push the branch, merge
       pull-requests: write # open the PR and arm auto-merge
-      actions: write # start ci.yml and e2e.yml on it
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,7 +47,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/audit-fix.mjs
 
-      - name: Open the PR, arm auto-merge and start the required checks
+      - name: Open the PR and arm auto-merge
         if: steps.fix.outputs.fixed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -66,5 +65,3 @@ jobs:
               --body "Opened by the Audit fix workflow (scripts/audit-fix.mjs). It merges itself once the required checks pass."
           fi
           gh pr merge --auto --squash "$BRANCH"
-          gh workflow run ci.yml --ref "$BRANCH"
-          gh workflow run e2e.yml --ref "$BRANCH"
