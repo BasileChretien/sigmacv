@@ -39,6 +39,7 @@ import { enrichCvWithRepositoryCopies } from "@/lib/archiving/repositoryCopiesPa
 import { enrichCvWithGuidelineCitations } from "@/lib/pubmed/guidelineCitationsPass";
 import {
   canonicalizeInstitutions,
+  crossrefTargetDois,
   enrichCvWithAbstracts,
   enrichCvWithCreditRoles,
   enrichCvWithCrossref,
@@ -76,6 +77,8 @@ import { fetchDataciteOutputs } from "@/lib/datacite/client";
 import { fetchEditorialRoleCandidates, fetchEditorialRoles } from "@/lib/oep/client";
 import { fetchOpenaireOutputs } from "@/lib/openaire/client";
 import { fetchDblpConferencePapers } from "@/lib/dblp/client";
+import { relationCandidateDois } from "@/lib/canonical/duplicates";
+import { createCrossrefLookup } from "@/lib/crossref/works";
 import { fetchCrossrefGrantsByOrcid, fetchCrossrefPeerReviewsByOrcid } from "@/lib/crossref/client";
 import { fetchWikidataIdentity } from "@/lib/wikidata/client";
 import { fetchUkriGrants } from "@/lib/ukri/client";
@@ -322,31 +325,18 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
   // rest of the fan-out; fails soft to `null`.
   const orcidWorksPromise = timed("orcid.works", fetchOrcidWorks(orcid));
 
-  const [
-    works,
-    editorialRoles,
-    employments,
-    fundings,
-    invitedPositions,
-    education,
-    distinctions,
-    service,
-    peerReviews,
-    dataciteOutputs,
-    openaireOutputs,
-    dblpConferencePapers,
-    crossrefGrants,
-    crossrefPeerReviews,
-    wikidataIdentity,
-    orcidWorkTypes,
-    orcidPatents,
-  ] = await Promise.all([
-    timed(
-      "openalex.works",
-      resolved ? fetchWorksByAuthorIds(resolved.authorIds) : Promise.resolve([]),
-    ),
+  // The two answers the second wave needs. Held as promises so that wave starts
+  // when THEY settle, not when the slowest source of the first one does.
+  const worksPromise = timed(
+    "openalex.works",
+    resolved ? fetchWorksByAuthorIds(resolved.authorIds) : Promise.resolve([]),
+  );
+  const employmentsPromise = timed("orcid.positions", fetchOrcidPositions(orcid));
+
+  const firstWave = Promise.all([
+    worksPromise,
     timed("oep", fetchEditorialRoles(orcid)),
-    timed("orcid.positions", fetchOrcidPositions(orcid)),
+    employmentsPromise,
     timed("orcid.fundings", fetchOrcidFundings(orcid)),
     timed("orcid.invited", fetchOrcidInvitedPositions(orcid)),
     timed("orcid.education", fetchOrcidEducation(orcid)),
@@ -378,58 +368,85 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
     ),
   ]);
 
-  // Registries with NO ORCID (national funders + trial registries) are matched by
-  // NAME + organization, so their results are REVIEW CANDIDATES. Orgs come from
-  // OpenAlex affiliations + ORCID employments (a clinician's hospital is often in
-  // ORCID but not OpenAlex). Every client fails soft and early-returns without
-  // orgs, so this is safe even when the name/org set is empty.
-  const displayName = resolved?.displayName || fallbackName || "";
-  const matchOrgs = [
-    ...new Set(
-      [
-        ...(resolved?.affiliations ?? []).map((a) => a.institution),
-        ...employments.map((e) => e.organization),
-      ].filter((o): o is string => Boolean(o)),
-    ),
-  ];
+  const secondWave = Promise.all([worksPromise, employmentsPromise]).then(
+    ([works, employments]) => {
+      // Registries with NO ORCID (national funders + trial registries) are matched by
+      // NAME + organization, so their results are REVIEW CANDIDATES. Orgs come from
+      // OpenAlex affiliations + ORCID employments (a clinician's hospital is often in
+      // ORCID but not OpenAlex). Every client fails soft and early-returns without
+      // orgs, so this is safe even when the name/org set is empty.
+      const displayName = resolved?.displayName || fallbackName || "";
+      const matchOrgs = [
+        ...new Set(
+          [
+            ...(resolved?.affiliations ?? []).map((a) => a.institution),
+            ...employments.map((e) => e.organization),
+          ].filter((o): o is string => Boolean(o)),
+        ),
+      ];
+      return Promise.all([
+        timed("clinicaltrials", fetchClinicalTrials(displayName, matchOrgs)),
+        timed("ctis", fetchCtisTrials(displayName, matchOrgs)),
+        timed("ictrp", fetchIctrpTrials(displayName, matchOrgs)),
+        timed("ukri", fetchUkriGrants(displayName, matchOrgs)),
+        timed("nih", fetchNihGrants(displayName, matchOrgs)),
+        timed("nsf", fetchNsfGrants(displayName, matchOrgs)),
+        timed("epo", fetchEpoPatents(displayName, matchOrgs)),
+        // Works the user lists in ORCID that OpenAlex didn't attribute to their
+        // author profile — surfaced as hidden review candidates. Reuses the shared
+        // /works payload (its DOI diff), so it adds no extra ORCID request. Only
+        // genuinely-new DOIs are fetched (already-known ones are carried over by the
+        // build), so a steady-state re-sync issues no extra OpenAlex calls.
+        timed(
+          "orcid.discovery",
+          orcidWorksPromise.then((w) =>
+            discoverOrcidOnlyWorks({ orcid, openAlexWorks: works, previous, orcidWorks: w }),
+          ),
+        ),
+        // OEP editorships attributed by inference rather than by a printed ORCID —
+        // an ORCID propagated from another row of the same unambiguous name, or an
+        // OpenAlex author ID resolved from name+institution. Keyed on the author IDs
+        // already resolved above, so no name string reaches the query.
+        timed(
+          "oep.candidates",
+          fetchEditorialRoleCandidates({ orcid, authorIds: resolved?.authorIds ?? [] }),
+        ),
+      ]);
+    },
+  );
+
   const [
-    ctgovTrials,
-    ctisTrials,
-    ictrpTrials,
-    ukriGrants,
-    nihGrants,
-    nsfGrants,
-    epoPatents,
-    orcidDiscoveredWorks,
-    editorialRoleCandidates,
-  ] = await Promise.all([
-    timed("clinicaltrials", fetchClinicalTrials(displayName, matchOrgs)),
-    timed("ctis", fetchCtisTrials(displayName, matchOrgs)),
-    timed("ictrp", fetchIctrpTrials(displayName, matchOrgs)),
-    timed("ukri", fetchUkriGrants(displayName, matchOrgs)),
-    timed("nih", fetchNihGrants(displayName, matchOrgs)),
-    timed("nsf", fetchNsfGrants(displayName, matchOrgs)),
-    timed("epo", fetchEpoPatents(displayName, matchOrgs)),
-    // Works the user lists in ORCID that OpenAlex didn't attribute to their
-    // author profile — surfaced as hidden review candidates. Reuses the shared
-    // /works payload (its DOI diff), so it adds no extra ORCID request. Only
-    // genuinely-new DOIs are fetched (already-known ones are carried over by the
-    // build), so a steady-state re-sync issues no extra OpenAlex calls.
-    timed(
-      "orcid.discovery",
-      orcidWorksPromise.then((w) =>
-        discoverOrcidOnlyWorks({ orcid, openAlexWorks: works, previous, orcidWorks: w }),
-      ),
-    ),
-    // OEP editorships attributed by inference rather than by a printed ORCID —
-    // an ORCID propagated from another row of the same unambiguous name, or an
-    // OpenAlex author ID resolved from name+institution. Keyed on the author IDs
-    // already resolved above, so no name string reaches the query.
-    timed(
-      "oep.candidates",
-      fetchEditorialRoleCandidates({ orcid, authorIds: resolved?.authorIds ?? [] }),
-    ),
-  ]);
+    [
+      works,
+      editorialRoles,
+      employments,
+      fundings,
+      invitedPositions,
+      education,
+      distinctions,
+      service,
+      peerReviews,
+      dataciteOutputs,
+      openaireOutputs,
+      dblpConferencePapers,
+      crossrefGrants,
+      crossrefPeerReviews,
+      wikidataIdentity,
+      orcidWorkTypes,
+      orcidPatents,
+    ],
+    [
+      ctgovTrials,
+      ctisTrials,
+      ictrpTrials,
+      ukriGrants,
+      nihGrants,
+      nsfGrants,
+      epoPatents,
+      orcidDiscoveredWorks,
+      editorialRoleCandidates,
+    ],
+  ] = await Promise.all([firstWave, secondWave]);
 
   // Peer reviews carry the journal ISSN but not its name (ORCID records the
   // publisher/Publons org). Resolve ISSNs → journal names so the section reads
@@ -519,44 +536,14 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
     };
   }
 
-  // Crossref: fill bibliographic gaps (journal, volume/issue, pages) on works
-  // that have a DOI but incomplete OpenAlex metadata. Bounded + fails soft.
-  cv = await timed("enrich.crossref", enrichCvWithCrossref(cv, getEnv().OPENALEX_MAILTO));
-
-  // Crossref: fill MISSING abstracts (OpenAlex carries none for many works), so the
-  // public page's expandable abstract appears on more entries. Bounded + fails soft;
-  // a filled abstract persists across re-sync (build.ts), so it isn't re-fetched.
-  cv = await timed("enrich.abstracts", enrichCvWithAbstracts(cv, getEnv().OPENALEX_MAILTO));
-
-  // Supervision records (owner-entered, carried over by the build): gap-fill a
-  // thesis DOI's title/year from Crossref → DataCite and the institution's ROR id.
-  // Bounded + fails soft; filled fields persist, so they aren't re-fetched.
-  cv = await timed("enrich.supervision", enrichCvWithSupervision(cv, getEnv().OPENALEX_MAILTO));
-
-  // Open data / code links per work: the owner's own DataCite deposits that declare
-  // the paper they supplement (pure, from the already-fetched records), then Europe
-  // PMC data links + Crossref supplement relations (network, bounded + fail-soft).
-  // Before iCite so a PMID Europe PMC back-fills can feed the RCR lookup.
-  cv = attachDataciteLinks(cv, dataciteOutputs);
-  cv = await timed("enrich.dataLinks", enrichCvWithDataLinks(cv, getEnv().OPENALEX_MAILTO, now));
-
-  // NIH iCite: fold the Relative Citation Ratio onto works with a PMID (opt-in
-  // biomedical field-normalized metric). Bounded + fails soft.
-  cv = await timed("enrich.icite", enrichCvWithIcite(cv, now));
-
-  // Crossref / Retraction Watch: flag retracted works (research-integrity signal).
-  // Bounded + fails soft.
-  cv = await timed(
-    "enrich.retractions",
-    enrichCvWithRetractions(cv, getEnv().OPENALEX_MAILTO, now),
-  );
-
-  // Crossref: the owner's CRediT contribution roles from the publisher's deposit
-  // (owner matched by ORCID on the contributor list). Bounded + fails soft; a
-  // self-declared set is never overwritten.
-  cv = await timed(
-    "enrich.credit",
-    enrichCvWithCreditRoles(cv, cv.owner.orcid, getEnv().OPENALEX_MAILTO),
+  // Every per-work question the Crossref passes below ask, put to Crossref once for
+  // all of them: each pass then reads its fields from the records already loaded.
+  // The passes that ask someone else, and change nothing this load or a later pass
+  // depends on, run meanwhile. The load never rejects (an outage loads nothing).
+  const crossref = createCrossrefLookup(mailto);
+  const crossrefLoaded = timed(
+    "enrich.crossrefWorks",
+    crossref.load([...crossrefTargetDois(cv), ...relationCandidateDois(cv)]),
   );
 
   // FORRT / FReD: fold replication evidence onto works (DOI-matched, auto-included).
@@ -582,13 +569,46 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
   // (404 = no evaluations recorded).
   cv = await timed("enrich.sciety", enrichCvWithSciety(cv, now));
 
+  await crossrefLoaded;
+
+  // Crossref: fill bibliographic gaps (journal, volume/issue, pages) on works
+  // that have a DOI but incomplete OpenAlex metadata. Bounded + fails soft.
+  cv = await timed("enrich.crossref", enrichCvWithCrossref(cv, crossref));
+
+  // Crossref: fill MISSING abstracts (OpenAlex carries none for many works), so the
+  // public page's expandable abstract appears on more entries. Bounded + fails soft;
+  // a filled abstract persists across re-sync (build.ts), so it isn't re-fetched.
+  cv = await timed("enrich.abstracts", enrichCvWithAbstracts(cv, crossref));
+
+  // Supervision records (owner-entered, carried over by the build): gap-fill a
+  // thesis DOI's title/year from Crossref → DataCite and the institution's ROR id.
+  // Bounded + fails soft; filled fields persist, so they aren't re-fetched.
+  cv = await timed("enrich.supervision", enrichCvWithSupervision(cv, getEnv().OPENALEX_MAILTO));
+
+  // Open data / code links per work: the owner's own DataCite deposits that declare
+  // the paper they supplement (pure, from the already-fetched records), then Europe
+  // PMC data links + Crossref supplement relations (network, bounded + fail-soft).
+  // Before iCite so a PMID Europe PMC back-fills can feed the RCR lookup.
+  cv = attachDataciteLinks(cv, dataciteOutputs);
+  cv = await timed("enrich.dataLinks", enrichCvWithDataLinks(cv, crossref, now));
+
+  // NIH iCite: fold the Relative Citation Ratio onto works with a PMID (opt-in
+  // biomedical field-normalized metric). Bounded + fails soft.
+  cv = await timed("enrich.icite", enrichCvWithIcite(cv, now));
+
+  // Crossref / Retraction Watch: flag retracted works (research-integrity signal).
+  // Bounded + fails soft.
+  cv = await timed("enrich.retractions", enrichCvWithRetractions(cv, crossref, now));
+
+  // Crossref: the owner's CRediT contribution roles from the publisher's deposit
+  // (owner matched by ORCID on the contributor list). Bounded + fails soft; a
+  // self-declared set is never overwritten.
+  cv = await timed("enrich.credit", enrichCvWithCreditRoles(cv, cv.owner.orcid, crossref));
+
   // Upgrade duplicate hints with Crossref's publisher-asserted preprint↔published
   // relationships (the build already ran the identifier + heuristic tiers). The
   // lookup is targeted at ambiguous pairs only and fails soft.
-  cv = await timed(
-    "enrich.duplicates",
-    annotateDuplicatesWithRelations(cv, getEnv().OPENALEX_MAILTO),
-  );
+  cv = await timed("enrich.duplicates", annotateDuplicatesWithRelations(cv, crossref));
 
   // "Review new works before they appear" (display.holdNewForReview): hold each
   // newly-found own work back as a review candidate instead of auto-including it.
