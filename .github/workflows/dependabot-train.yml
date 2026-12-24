@@ -46,28 +46,25 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      # Without the key the checkout below would fall back to the workflow token,
-      # and every PR it pushed to would be stuck in silence.
-      - name: Check that the deploy key is there
-        env:
-          HAS_KEY: ${{ secrets.UPDATE_TRAIN_DEPLOY_KEY != '' }}
-        run: |
-          [ "$HAS_KEY" = true ] && exit 0
-          echo "::error::UPDATE_TRAIN_DEPLOY_KEY is not set in the update-train environment"
-          exit 1
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: main
-          fetch-depth: 0 # it merges, so it needs the history
-          ssh-key: ${{ secrets.UPDATE_TRAIN_DEPLOY_KEY }}
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-
+      # No `uses:` in this job, ever: the key does not expire, and Dependabot's
+      # updates of an action merge before anyone has read them.
       - name: Update the oldest armed PR that is behind main
         env:
+          DEPLOY_KEY: ${{ secrets.UPDATE_TRAIN_DEPLOY_KEY }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-        run: node scripts/dependabot-automerge.mjs train
+        run: |
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "::error::UPDATE_TRAIN_DEPLOY_KEY is not set in the update-train environment"
+            exit 1
+          fi
+          umask 077
+          ssh="$RUNNER_TEMP/train-ssh"
+          mkdir "$ssh"
+          printf '%s\n' "$DEPLOY_KEY" > "$ssh/key"
+          unset DEPLOY_KEY
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$ssh/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $ssh/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$ssh/known_hosts"
+          git clone --quiet --branch main "git@github.com:$REPO.git" repo
+          cd repo
+          node scripts/dependabot-automerge.mjs train

@@ -13,6 +13,7 @@ import {
   coupleDockerfile,
   moveDockerfile,
   pickNextToUpdate,
+  pushNext,
   pushOnto,
   restartChecks,
   updateBranch,
@@ -224,6 +225,22 @@ describe("pickNextToUpdate", () => {
       ],
     });
     expect(numbers(pickNextToUpdate([auditRed]))).toEqual([1]);
+  });
+
+  it("sets a PR that refuses the push aside, so it does not hold the others back", () => {
+    const stranded = pr(3, { mergeStateStatus: "BLOCKED", statusCheckRollup: [] });
+    const tried: string[] = [];
+    const push = (kind: string, refused: number[]) => (p: { number: number }) => {
+      tried.push(`${kind} ${p.number}`);
+      if (refused.includes(p.number)) throw new Error("no");
+      return "0123456789";
+    };
+    const all = [pr(1), pr(2), stranded];
+    expect(pushNext(all, { restart: push("restart", [3]), update: push("update", [1]) })).toBe(2);
+    expect(tried).toEqual(["restart 3", "update 1", "update 2"]);
+    expect(
+      pushNext(all, { restart: push("restart", [3]), update: push("update", [1, 2]) }),
+    ).toBeNull();
   });
 
   it("does nothing with no Dependabot PRs open", () => {
@@ -514,14 +531,16 @@ describe("the wiring the automatic path depends on", () => {
   it("the train runs hourly and pushes with the deploy key, never the workflow token", () => {
     const yml = read(".github/workflows/dependabot-train.yml");
     expect(yml).toMatch(/cron: "\d+ \* \* \* \*"/);
-    expect(yml).toContain("ssh-key: ${{ secrets.UPDATE_TRAIN_DEPLOY_KEY }}");
+    expect(yml).toContain("DEPLOY_KEY: ${{ secrets.UPDATE_TRAIN_DEPLOY_KEY }}");
+    // The key does not expire, and an action's update merges before anyone reads it.
+    expect(yml).not.toMatch(/^\s*(- )?uses:/m);
     expect(yml).toMatch(/environment:\n {6}name: update-train\n/);
     expect(yml).not.toMatch(/^\s+[a-z-]+: write\b/m);
     expect(yml).toContain("node scripts/dependabot-automerge.mjs train");
   });
 
   it("the workflows that hold a write token pin every action to a full commit SHA", () => {
-    for (const wf of ["dependabot-auto-merge.yml", "dependabot-train.yml", "audit-fix.yml"]) {
+    for (const wf of ["dependabot-auto-merge.yml", "audit-fix.yml"]) {
       const uses = [...read(`.github/workflows/${wf}`).matchAll(/uses: (\S+)/g)].map((m) => m[1]);
       expect(uses.length, wf).toBeGreaterThan(0);
       for (const ref of uses) expect(ref, `${wf}: ${ref}`).toMatch(/@[0-9a-f]{40}$/);

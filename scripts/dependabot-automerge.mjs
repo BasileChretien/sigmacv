@@ -352,6 +352,33 @@ function listPrs(repo, fields) {
   ];
 }
 
+/**
+ * Pushes to the first PR that accepts it. One that refuses is set aside and the
+ * choice made again without it, so it cannot hold the others back.
+ *
+ * @param {Array<Record<string, any>>} prs
+ * @param {Record<"update" | "restart", (pr: any) => string>} push  returns the new head
+ * @returns {number | null} the PR pushed to
+ */
+export function pushNext(prs, push) {
+  let left = prs;
+  for (;;) {
+    const next = pickNextToUpdate(left);
+    console.log(`${next.action}: ${next.reason}`);
+    if (next.action !== "update" && next.action !== "restart") return null;
+    const [pr] = next.prs;
+    try {
+      console.log(`#${pr.number} is now at ${push[next.action](pr).slice(0, 7)}; its checks start`);
+      return pr.number;
+    } catch (error) {
+      // A warning, not a failure: a conflict lasts until a person acts, and a red
+      // run every hour would only bury it. The PR stays open for a person.
+      console.log(`::warning::#${pr.number} was not pushed to (${error.message})`);
+      left = left.filter((other) => other !== pr);
+    }
+  }
+}
+
 async function train() {
   const repo = process.env.REPO;
   if (!repo) throw new Error("REPO (owner/name) is not set");
@@ -364,21 +391,10 @@ async function train() {
   } catch (error) {
     console.log(`::warning::the Playwright PR was not completed (${error.message})`);
   }
-  const next = pickNextToUpdate(prs);
-  console.log(`${next.action}: ${next.reason}`);
-  if (next.action !== "update" && next.action !== "restart") return;
-  const push = next.action === "update" ? updateBranch : restartChecks;
-  for (const pr of next.prs) {
-    try {
-      console.log(`#${pr.number} is now at ${push(cwd, pr).slice(0, 7)}; its checks start`);
-      return;
-    } catch (error) {
-      // A warning, not a failure: a conflict lasts until a person acts, and a red
-      // run every hour would only bury it. The PR stays open for a person.
-      console.log(`::warning::#${pr.number} was not pushed to (${error.message})`);
-    }
-  }
-  console.log("::warning::no PR could be pushed to; they wait for a person");
+  pushNext(prs, {
+    update: (pr) => updateBranch(cwd, pr),
+    restart: (pr) => restartChecks(cwd, pr),
+  });
 }
 
 /* v8 ignore next 9 -- CLI entry point; the pure functions above are what the tests cover */

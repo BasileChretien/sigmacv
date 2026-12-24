@@ -2,9 +2,9 @@
 # vulnerable package deep in the tree that needs an `overrides` entry. See
 # scripts/audit-fix.mjs.
 #
-# A push or PR made with this workflow's token starts no check, so within the hour
-# dependabot-train.yml, which holds a key that does, pushes to the branch to start
-# them. It then keeps the PR up to date with main like Dependabot's own. No dependency code runs here: npm
+# A push or PR made with this workflow's token starts no check, so at one of its next
+# hourly runs dependabot-train.yml, which holds a key that does, pushes to the
+# branch to start them. It then keeps the PR up to date with main like Dependabot's own. No dependency code runs here: npm
 # resolves the lockfile only, with scripts off.
 #
 # Needs "Allow GitHub Actions to create and approve pull requests" on in the
