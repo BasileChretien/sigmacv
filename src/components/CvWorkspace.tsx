@@ -378,9 +378,10 @@ export default function CvWorkspace({
 
   // Auto-save: persist a short while after edits settle. Re-scheduled on every
   // edit (debounce), and when a save ends, so an edit made while it was in flight
-  // is saved in turn. A successful save clears `dirty` (which short-circuits this
-  // effect); a failed save leaves it dirty without auto-retrying in a loop — the
-  // next edit, or the Save button, re-triggers it.
+  // is saved in turn. A successful save clears `dirty` when nothing was edited
+  // meanwhile (which short-circuits this effect); a failed save, automatic or
+  // not, leaves it dirty without auto-retrying — the next edit, or the Save
+  // button, re-triggers it.
   useEffect(() => {
     if (!cv || !dirty || saving || cv === failedSaveRef.current) return;
     const handle = setTimeout(() => {

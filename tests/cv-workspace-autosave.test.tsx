@@ -134,6 +134,16 @@ describe("CvWorkspace — autosave", () => {
     expect(savedNames()).toEqual(["First edit", "Second edit"]);
   });
 
+  it("does not retry by itself after a click on Save that fails", async () => {
+    renderWorkspace();
+    edit("edit 1");
+    fireEvent.click(screen.getByRole("button", { name: t("en-US", "save") }));
+    await saves[0]!.fail();
+
+    await wait(10 * PAST_AUTOSAVE_MS);
+    expect(saves).toHaveLength(1);
+  });
+
   it("tries an edit made during a save that fails once, not in a loop", async () => {
     renderWorkspace();
     edit("edit 1");
