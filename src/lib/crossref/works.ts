@@ -132,12 +132,16 @@ async function fetchWorks(dois: readonly string[], mailto: string): Promise<Cros
     // One DOI Crossref will not parse refuses the whole batch: ask one by one.
     if (answer.status === "refused") singles.push(...batch);
     if (answer.status !== "ok" || !Array.isArray(answer.message.items)) return;
-    for (const doi of batch) out.set(doi, null);
+    const asked = new Set(batch);
     for (const item of answer.message.items) {
       const work = asRecord(item);
       const key = typeof work?.DOI === "string" ? normDoi(work.DOI) : undefined;
-      if (work && key && out.has(key)) out.set(key, work);
+      if (work && key && asked.has(key)) out.set(key, work);
     }
+    // The filter matches primary DOIs only, while /works/<doi> also answers for an
+    // alias (a journal that changed publisher). Taking a left-out DOI for "none"
+    // would miss that record, and with it a retraction.
+    singles.push(...batch.filter((doi) => !out.has(doi)));
   });
 
   await eachWithin(singles, SINGLE_CONCURRENCY, deadline, async (doi) => {

@@ -1,5 +1,6 @@
 import { resilientFetch } from "@/lib/http";
 import { logger } from "@/lib/log";
+import { stripInlineMarkup } from "@/lib/text/markup";
 import { normalizeOrcid } from "@/lib/openalex/types";
 import { normDoi } from "@/lib/canonical/duplicates";
 import { asRecord, findContributorByOrcid, firstString, relationDois } from "@/lib/crossref/record";
@@ -74,7 +75,7 @@ export async function fetchCrossrefTitleYear(
 
     const data = asRecord(asRecord(JSON.parse(body))?.message) ?? {};
     const out: DoiTitleYear = {};
-    const title = firstString(data.title);
+    const title = stripInlineMarkup(firstString(data.title) ?? "");
     if (title) out.title = title.slice(0, 300);
     const year =
       cslYear(data.issued) ??

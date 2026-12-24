@@ -48,6 +48,16 @@ describe("fetchCrossrefTitleYear", () => {
     expect(await fetchCrossrefTitleYear("10.5555/abc", MAILTO)).toEqual({ title: "Plain title" });
   });
 
+  it("cleans the markup and entities Crossref leaves in a title", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => work({ title: ["Role of <i>TP53</i> in growth &amp; repair"] })),
+    );
+    expect(await fetchCrossrefTitleYear("10.5555/abc", MAILTO)).toEqual({
+      title: "Role of TP53 in growth & repair",
+    });
+  });
+
   it("falls back through the CSL date fields, accepts a string year, caps the title", async () => {
     const long = "t".repeat(400);
     vi.stubGlobal(

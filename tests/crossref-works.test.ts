@@ -29,9 +29,13 @@ afterEach(() => {
 
 describe("createCrossrefLookup", () => {
   it("asks the list route for every DOI at once, with every field the readers use", async () => {
-    const { urls } = stubFetch(() => list([{ DOI: "10.1234/A", volume: "1" }, "junk", {}]));
+    const { urls } = stubFetch((url) =>
+      url.searchParams.has("filter")
+        ? list([{ DOI: "10.1234/A", volume: "1" }, "junk", {}])
+        : new Response("", { status: 404 }),
+    );
     const works = await load(["https://doi.org/10.1234/A", "10.1234/b", "10.1234/a"]);
-    expect(urls()).toHaveLength(1);
+    expect(urls().filter((u) => u.searchParams.has("filter"))).toHaveLength(1);
     const url = urls()[0]!;
     expect(url.pathname).toBe("/works");
     expect(url.searchParams.get("filter")).toBe("doi:10.1234/a,doi:10.1234/b");
@@ -54,7 +58,9 @@ describe("createCrossrefLookup", () => {
 
   it("requests a DOI once per build, even when Crossref did not answer for it", async () => {
     const { f } = stubFetch((_url, dois) =>
-      dois.includes("10.1234/down") ? new Response("", { status: 403 }) : list([]),
+      dois.includes("10.1234/down")
+        ? new Response("", { status: 403 })
+        : list(dois.map((DOI) => ({ DOI }))),
     );
     const lookup = createCrossrefLookup(MAILTO);
     expect(workFor(await lookup.load(["10.1234/down"]), "10.1234/down")).toBeUndefined();
@@ -82,6 +88,20 @@ describe("createCrossrefLookup", () => {
     // The single-record route refuses `select`.
     expect(single.searchParams.has("select")).toBe(false);
     expect(workFor(works, "10.1234/a,b")).toMatchObject({ volume: "9" });
+  });
+
+  it("asks on its own for a DOI the batch left out, which may be another record's alias", async () => {
+    const { urls } = stubFetch((url) => {
+      if (url.searchParams.has("filter")) return list([{ DOI: "10.1234/a" }]);
+      return url.pathname.endsWith("old")
+        ? new Response(JSON.stringify({ message: { DOI: "10.5678/new", volume: "9" } }))
+        : new Response("", { status: url.pathname.endsWith("none") ? 404 : 403 });
+    });
+    const works = await load(["10.1234/a", "10.1234/old", "10.1234/none", "10.1234/down"]);
+    expect(urls()).toHaveLength(4);
+    expect(workFor(works, "10.1234/old")).toMatchObject({ DOI: "10.5678/new", volume: "9" });
+    expect(workFor(works, "10.1234/none")).toBeNull();
+    expect(workFor(works, "10.1234/down")).toBeUndefined();
   });
 
   it("asks one by one when Crossref refuses a batch", async () => {

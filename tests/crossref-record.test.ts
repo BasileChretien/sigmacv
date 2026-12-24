@@ -32,6 +32,15 @@ describe("gapFieldsOf", () => {
     });
   });
 
+  it("decodes the HTML entities and drops the tags Crossref leaves in names", () => {
+    expect(
+      gapFieldsOf({
+        "container-title": ["Astronomy &amp; Astrophysics"],
+        publisher: "Wiley &amp; <b>Sons</b>",
+      }),
+    ).toEqual({ "container-title": "Astronomy & Astrophysics", publisher: "Wiley & Sons" });
+  });
+
   it("accepts plain strings where a list is usual", () => {
     expect(gapFieldsOf({ "container-title": " J ", ISSN: "1234-5678" })).toEqual({
       "container-title": "J",

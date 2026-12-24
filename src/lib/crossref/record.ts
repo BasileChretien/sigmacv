@@ -2,6 +2,7 @@ import { extractCreditRoles, type CreditRole } from "@/lib/canonical/credit";
 import { isDataRepositoryDoi, isRepositoryUrl, type RawDataLink } from "@/lib/canonical/dataLinks";
 import { normDoi, type DoiRelation } from "@/lib/canonical/duplicates";
 import { normalizeOrcid } from "@/lib/openalex/types";
+import { stripInlineMarkup, stripUnsupportedMarkup } from "@/lib/text/markup";
 import type { CslItem } from "@/types/csl";
 
 /**
@@ -45,10 +46,14 @@ export type CrossrefGapFields = Pick<
   "container-title" | "volume" | "issue" | "page" | "ISSN" | "publisher"
 >;
 
-/** The bibliographic gap-fill fields of a record, or null when it carries none. */
+/**
+ * The bibliographic gap-fill fields of a record, or null when it carries none.
+ * Crossref leaves HTML entities and inline tags in names ("Astronomy &amp;
+ * Astrophysics"), so those are cleaned as the OpenAlex ones are.
+ */
 export function gapFieldsOf(work: CrossrefWork): CrossrefGapFields | null {
   const out: CrossrefGapFields = {};
-  const container = firstString(work["container-title"]);
+  const container = stripUnsupportedMarkup(firstString(work["container-title"]) ?? "");
   if (container) out["container-title"] = container;
   const volume = firstString(work.volume);
   if (volume) out.volume = volume;
@@ -58,7 +63,7 @@ export function gapFieldsOf(work: CrossrefWork): CrossrefGapFields | null {
   if (page) out.page = page;
   const issn = issnList(work.ISSN);
   if (issn) out.ISSN = issn;
-  const publisher = firstString(work.publisher);
+  const publisher = stripInlineMarkup(firstString(work.publisher) ?? "");
   if (publisher) out.publisher = publisher;
   return Object.keys(out).length > 0 ? out : null;
 }
