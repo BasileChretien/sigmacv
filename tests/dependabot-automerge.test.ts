@@ -1,15 +1,21 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { bash, runScript } from "./helpers/bashScript";
 import {
   AUDIT_FIX_BRANCH,
   REQUIRED_CHECKS,
   REQUIRED_WORKFLOWS,
+  RESTART_MESSAGE,
   autoMergeDecision,
   coupleDockerfile,
+  moveDockerfile,
   pickNextToUpdate,
+  pushOnto,
+  restartChecks,
+  updateBranch,
 } from "../scripts/dependabot-automerge.mjs";
 
 /**
@@ -193,7 +199,7 @@ describe("pickNextToUpdate", () => {
     const stranded = pr(2, { mergeStateStatus: "BLOCKED", statusCheckRollup: [] });
     const next = pickNextToUpdate([pr(1), stranded]);
     expect(next).toEqual({
-      action: "dispatch",
+      action: "restart",
       reason: "#2 carries no required check on its head",
       prs: [stranded],
     });
@@ -225,6 +231,123 @@ describe("pickNextToUpdate", () => {
   });
 });
 
+describe("what the train pushes", { timeout: 60_000 }, () => {
+  const branch = "dependabot/npm_and_yarn/playwright-1";
+
+  // None of the machine's git settings. Git for Windows turns on core.fsmonitor,
+  // whose daemon outlives each command and keeps its output open: git then hangs.
+  beforeAll(() => {
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
+  });
+  afterAll(() => vi.unstubAllEnvs());
+
+  /** A bare origin with main one commit ahead of the PR's branch, and the train's clone. */
+  function setup(mainChange: Record<string, string> = { "other.txt": "main moved\n" }) {
+    const root = mkdtempSync(join(tmpdir(), "sigmacv-train-"));
+    const run = (cwd: string, ...args: string[]) =>
+      execFileSync(
+        "git",
+        ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false"].concat(
+          args,
+        ),
+        { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      ).trim();
+    const origin = join(root, "origin.git");
+    const dev = join(root, "dev");
+    const clone = join(root, "clone");
+    const commit = (files: Record<string, string>, message: string) => {
+      for (const [name, text] of Object.entries(files)) writeFileSync(join(dev, name), text);
+      run(dev, "add", "-A");
+      run(dev, "commit", "-q", "-m", message);
+      return run(dev, "rev-parse", "HEAD");
+    };
+    run(root, "init", "-q", "--bare", "-b", "main", origin);
+    run(root, "clone", "-q", origin, dev);
+    run(dev, "checkout", "-q", "-B", "main");
+    commit({ "package.json": "{}\n", Dockerfile: read("Dockerfile") }, "base");
+    run(dev, "push", "-q", "origin", "main");
+    run(dev, "checkout", "-q", "-b", branch);
+    const headRefOid = commit({ "package.json": '{ "bumped": true }\n' }, "bump");
+    run(dev, "push", "-q", "origin", branch);
+    run(dev, "checkout", "-q", "main");
+    const main = commit(mainChange, "main moves");
+    run(dev, "push", "-q", "origin", "main");
+    run(root, "clone", "-q", origin, clone);
+    return {
+      clone,
+      main,
+      pr: { headRefName: branch, headRefOid },
+      git: (...args: string[]) => run(origin, ...args),
+      done: () => rmSync(root, { recursive: true, force: true }),
+    };
+  }
+
+  it("merges main into the PR's branch, on top of its head", () => {
+    const s = setup();
+    try {
+      const head = updateBranch(s.clone, s.pr);
+      expect(s.git("rev-parse", branch)).toBe(head);
+      expect(s.git("log", "-1", "--format=%P", branch)).toBe(`${s.pr.headRefOid} ${s.main}`);
+      expect(s.git("rev-parse", "main")).toBe(s.main);
+    } finally {
+      s.done();
+    }
+  });
+
+  it("leaves a conflicting PR as it was, and can still update the next one", () => {
+    const s = setup({ "package.json": '{ "other": true }\n' });
+    try {
+      expect(() => updateBranch(s.clone, s.pr)).toThrow("it conflicts with main");
+      expect(s.git("rev-parse", branch)).toBe(s.pr.headRefOid);
+      expect(restartChecks(s.clone, s.pr)).toBe(s.git("rev-parse", branch));
+    } finally {
+      s.done();
+    }
+  });
+
+  it("starts the checks with one empty commit, and does not try twice", () => {
+    const s = setup();
+    try {
+      const headRefOid = restartChecks(s.clone, s.pr);
+      expect(s.git("log", "-1", "--format=%s", branch)).toBe(RESTART_MESSAGE);
+      expect(s.git("diff", "--name-only", s.pr.headRefOid, headRefOid)).toBe("");
+      expect(() => restartChecks(s.clone, { ...s.pr, headRefOid })).toThrow("already restarted");
+      expect(s.git("rev-parse", branch)).toBe(headRefOid);
+    } finally {
+      s.done();
+    }
+  });
+
+  it("commits the Dockerfile, and nothing else, for a Playwright update", () => {
+    const s = setup();
+    try {
+      const head = moveDockerfile(s.clone, s.pr, "9.8.7", "99");
+      expect(s.git("diff", "--name-only", s.pr.headRefOid, head)).toBe("Dockerfile");
+      expect(s.git("show", `${branch}:Dockerfile`)).toContain("/playwright:v9.8.7-noble AS runner");
+    } finally {
+      s.done();
+    }
+  });
+
+  it("refuses main, and a branch that moved since it was listed", () => {
+    const s = setup();
+    try {
+      const never = () => {
+        throw new Error("must not get this far");
+      };
+      expect(() => pushOnto(s.clone, { headRefName: "main", headRefOid: s.main }, never)).toThrow(
+        "never pushes to main",
+      );
+      expect(() => pushOnto(s.clone, { ...s.pr, headRefOid: s.main }, never)).toThrow(
+        "moved since it was listed",
+      );
+    } finally {
+      s.done();
+    }
+  });
+});
+
 describe("the wiring the automatic path depends on", () => {
   it("REQUIRED_CHECKS are the job names of the required workflows, in order", () => {
     const names = REQUIRED_WORKFLOWS.map((wf: string) => {
@@ -234,10 +357,10 @@ describe("the wiring the automatic path depends on", () => {
     expect(names).toEqual(REQUIRED_CHECKS);
   });
 
-  it("each required workflow can be started by dispatch and runs with a read-only token", () => {
+  it("each required workflow runs on a pull request, with a read-only token and no secret", () => {
     for (const wf of REQUIRED_WORKFLOWS) {
       const yml = read(`.github/workflows/${wf}`);
-      expect(yml, wf).toMatch(/^ {2}workflow_dispatch:$/m);
+      expect(yml, wf).toMatch(/^ {2}pull_request:$/m);
       expect(yml, wf).toMatch(/^permissions:\n {2}contents: read$/m);
       expect(yml, wf).not.toContain("secrets.");
     }
@@ -286,10 +409,10 @@ describe("the wiring the automatic path depends on", () => {
     expect(yml).toContain("docker build -t sigmacv-ci .");
   });
 
-  it("the audit fix pushes the branch the train looks for, and starts the required workflows", () => {
+  it("the audit fix pushes the branch the train looks for, and leaves its checks to the train", () => {
     const yml = read(".github/workflows/audit-fix.yml");
     expect(yml).toContain(`BRANCH: ${AUDIT_FIX_BRANCH}\n`);
-    for (const wf of REQUIRED_WORKFLOWS) expect(yml).toContain(`gh workflow run ${wf} --ref`);
+    expect(yml).not.toContain("gh workflow run");
   });
 
   describe("dependabot-auto-merge.yml", () => {
@@ -388,10 +511,12 @@ describe("the wiring the automatic path depends on", () => {
     });
   });
 
-  it("the train runs the train command hourly and may start workflows", () => {
+  it("the train runs hourly and pushes with the deploy key, never the workflow token", () => {
     const yml = read(".github/workflows/dependabot-train.yml");
     expect(yml).toMatch(/cron: "\d+ \* \* \* \*"/);
-    expect(yml).toContain("actions: write");
+    expect(yml).toContain("ssh-key: ${{ secrets.UPDATE_TRAIN_DEPLOY_KEY }}");
+    expect(yml).toMatch(/environment:\n {6}name: update-train\n/);
+    expect(yml).not.toMatch(/^\s+[a-z-]+: write\b/m);
     expect(yml).toContain("node scripts/dependabot-automerge.mjs train");
   });
 

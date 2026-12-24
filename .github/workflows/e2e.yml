@@ -14,7 +14,7 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Also started by dependabot-train.yml on a Dependabot branch it brought up to date.
+  # By hand only: GitHub does not count a dispatched run for a pull request.
   workflow_dispatch:
 
 # Read-only, stated rather than inherited: a dispatched run executes the code of
