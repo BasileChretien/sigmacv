@@ -22,10 +22,13 @@ const MAILTO = "ci@example.org";
 
 afterEach(() => vi.unstubAllGlobals());
 
+/** A Crossref single-work answer. */
+const work = (message: unknown) => res(JSON.stringify({ status: "ok", message }));
+
 describe("fetchCrossrefTitleYear", () => {
   it("reads the title (string or array) and the issued year, via the polite pool", async () => {
-    const fetchMock = vi.fn(async (_url: URL | string) =>
-      res(JSON.stringify({ title: ["A thesis"], issued: { "date-parts": [[2022, 6]] } })),
+    const fetchMock = vi.fn(async (_url: URL | string, _init?: RequestInit) =>
+      work({ title: ["A thesis"], issued: { "date-parts": [[2022, 6]] } }),
     );
     vi.stubGlobal("fetch", fetchMock);
     expect(await fetchCrossrefTitleYear("https://doi.org/10.5555/ABC", MAILTO)).toEqual({
@@ -34,13 +37,25 @@ describe("fetchCrossrefTitleYear", () => {
     });
     const url = String(fetchMock.mock.calls[0]?.[0]);
     expect(url).toContain("mailto=ci%40example.org");
+    // A CSL-JSON Accept header would be answered 406.
+    expect(fetchMock.mock.calls[0]?.[1]?.headers).toBeUndefined();
     expect(url).toContain("10.5555%2Fabc"); // bare + lower-cased DOI, path-encoded
 
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => res(JSON.stringify({ title: "Plain title" }))),
+      vi.fn(async () => work({ title: "Plain title" })),
     );
     expect(await fetchCrossrefTitleYear("10.5555/abc", MAILTO)).toEqual({ title: "Plain title" });
+  });
+
+  it("cleans the markup and entities Crossref leaves in a title", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => work({ title: ["Role of <i>TP53</i> in growth &amp; repair"] })),
+    );
+    expect(await fetchCrossrefTitleYear("10.5555/abc", MAILTO)).toEqual({
+      title: "Role of TP53 in growth & repair",
+    });
   });
 
   it("falls back through the CSL date fields, accepts a string year, caps the title", async () => {
@@ -48,13 +63,11 @@ describe("fetchCrossrefTitleYear", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
-        res(
-          JSON.stringify({
-            title: long,
-            issued: { "date-parts": [[null]] },
-            "published-print": { "date-parts": [["2019"]] },
-          }),
-        ),
+        work({
+          title: long,
+          issued: { "date-parts": [[null]] },
+          "published-print": { "date-parts": [["2019"]] },
+        }),
       ),
     );
     const out = await fetchCrossrefTitleYear("10.5555/abc", MAILTO);
@@ -63,13 +76,13 @@ describe("fetchCrossrefTitleYear", () => {
 
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => res(JSON.stringify({ "published-online": { "date-parts": [[2018]] } }))),
+      vi.fn(async () => work({ "published-online": { "date-parts": [[2018]] } })),
     );
     expect(await fetchCrossrefTitleYear("10.5555/abc", MAILTO)).toEqual({ year: 2018 });
 
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => res(JSON.stringify({ created: { "date-parts": [[2017]] } }))),
+      vi.fn(async () => work({ created: { "date-parts": [[2017]] } })),
     );
     expect(await fetchCrossrefTitleYear("10.5555/abc", MAILTO)).toEqual({ year: 2017 });
   });

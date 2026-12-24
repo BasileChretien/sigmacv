@@ -9,8 +9,8 @@ import type { RawDataLink } from "@/lib/canonical/dataLinks";
  * Two keyless calls, both polite (User-Agent) and FAIL-SOFT (a hiccup never
  * breaks a sync):
  *
- *  1. `search?query=DOI:"<doi>"&resultType=core&format=json&pageSize=1` — resolve
- *     a DOI to its Europe PMC record: PMID / PMCID and the `hasData` flag (whether
+ *  1. `search?query=DOI:"<a>" OR DOI:"<b>"…&resultType=core&format=json` — resolve
+ *     many DOIs at once to their Europe PMC records: PMID / PMCID and the `hasData` flag (whether
  *     Europe PMC knows of associated data), plus `hasSuppl` / `isOpenAccess`.
  *  2. `MED/<pmid>/datalinks?format=json` — the work's data links (SciLite
  *     text-mined accessions + publisher-asserted data citations, grouped by
@@ -30,7 +30,7 @@ import type { RawDataLink } from "@/lib/canonical/dataLinks";
 const EUROPEPMC_API = "https://www.ebi.ac.uk/europepmc/webservices/rest";
 const USER_AGENT = "SigmaCV (+https://github.com/BasileChretien/sigmacv)";
 /**
- * Per-call limits. Both calls run INSIDE a sync, once per work, so a hanging
+ * Per-call limits. Both calls run INSIDE a sync, so a hanging
  * endpoint must fail fast and must NOT be retried: with `resilientFetch`'s
  * default backoff (2 retries) a dead `datalinks` endpoint cost ~40 s per work
  * and stalled a re-sync for minutes (production incident, 2026-09-07). The
@@ -43,8 +43,10 @@ const DATALINKS_TIMEOUT_MS = 6_000;
 const RETRIES = 0;
 /** A DOI is "10.<registrant>/<suffix>". Reject anything else before building a URL. */
 const DOI_RE = /^10\.\d{4,9}\/\S+$/;
-/** Response caps: a one-hit core search record is ~10 kB; a data-link list is small. */
-const MAX_SEARCH_BYTES = 500_000;
+/** DOIs per search: 50 core records take under 1 s and ~375 kB (measured). */
+const SEARCH_BATCH_SIZE = 50;
+/** Response caps: a core search record is ~10 kB; a data-link list is small. */
+const MAX_SEARCH_BYTES = 4_000_000;
 const MAX_LINKS_BYTES = 2_000_000;
 /** Links kept per work (mirrors the schema cap on `meta.dataLinks`). */
 const MAX_LINKS = 20;
@@ -95,21 +97,32 @@ async function boundedBody(res: Response, cap: number): Promise<string | null> {
   return body.length > cap ? null : body;
 }
 
-/**
- * Resolve a DOI to its Europe PMC record (PMID/PMCID + `hasData` and the other
- * open-science flags). Null when the work isn't indexed, the DOI is malformed, or
- * on any failure (fail-soft). Cached 24h: the identifiers never change and the
- * flags move slowly.
- */
-export async function fetchEuropePmcByDoi(doi: string): Promise<EuropePmcRecord | null> {
-  const bare = normDoi(doi);
-  if (!bare || !DOI_RE.test(bare)) return null;
+/** Whether a DOI can sit inside a quoted query term. */
+const queryable = (doi: string): boolean => DOI_RE.test(doi) && !/["\\]/.test(doi);
 
+function parseRecord(hit: Record<string, any>): EuropePmcRecord {
+  const out: EuropePmcRecord = {};
+  const pmid = str(hit.pmid);
+  if (pmid && /^\d+$/.test(pmid)) out.pmid = pmid;
+  const pmcid = str(hit.pmcid);
+  if (pmcid && /^PMC\d+$/i.test(pmcid)) out.pmcid = pmcid.toUpperCase();
+  const hasData = ynFlag(hit.hasData);
+  if (hasData !== undefined) out.hasData = hasData;
+  const hasSuppl = ynFlag(hit.hasSuppl);
+  if (hasSuppl !== undefined) out.hasSuppl = hasSuppl;
+  const isOpenAccess = ynFlag(hit.isOpenAccess);
+  if (isOpenAccess !== undefined) out.isOpenAccess = isOpenAccess;
+  return out;
+}
+
+/** One search for up to {@link SEARCH_BATCH_SIZE} DOIs; empty on any failure. */
+async function searchBatch(dois: readonly string[]): Promise<Array<[string, EuropePmcRecord]>> {
   const url = new URL(`${EUROPEPMC_API}/search`);
-  url.searchParams.set("query", `DOI:"${bare}"`);
+  url.searchParams.set("query", dois.map((d) => `DOI:"${d}"`).join(" OR "));
   url.searchParams.set("resultType", "core");
   url.searchParams.set("format", "json");
-  url.searchParams.set("pageSize", "1");
+  // Twice the DOIs asked for: a DOI can have more than one record.
+  url.searchParams.set("pageSize", String(dois.length * 2));
 
   try {
     const res = await resilientFetch(url, {
@@ -119,31 +132,46 @@ export async function fetchEuropePmcByDoi(doi: string): Promise<EuropePmcRecord 
       retries: RETRIES,
     });
     const body = await boundedBody(res, MAX_SEARCH_BYTES);
-    if (body === null) return null;
-    const data = asRecord(JSON.parse(body));
-    const results = asList(asRecord(data?.resultList)?.result);
-    const hit = asRecord(results[0]);
-    if (!hit) return null;
-    // Defensive: the search is a DOI query, but confirm the hit is the same DOI
-    // when the record carries one (a fuzzy match must never attach a stranger's PMID).
-    const hitDoi = normDoi(str(hit.doi));
-    if (hitDoi && hitDoi !== bare) return null;
-    const out: EuropePmcRecord = {};
-    const pmid = str(hit.pmid);
-    if (pmid && /^\d+$/.test(pmid)) out.pmid = pmid;
-    const pmcid = str(hit.pmcid);
-    if (pmcid && /^PMC\d+$/i.test(pmcid)) out.pmcid = pmcid.toUpperCase();
-    const hasData = ynFlag(hit.hasData);
-    if (hasData !== undefined) out.hasData = hasData;
-    const hasSuppl = ynFlag(hit.hasSuppl);
-    if (hasSuppl !== undefined) out.hasSuppl = hasSuppl;
-    const isOpenAccess = ynFlag(hit.isOpenAccess);
-    if (isOpenAccess !== undefined) out.isOpenAccess = isOpenAccess;
-    return out;
+    if (body === null) return [];
+    const results = asList(asRecord(asRecord(JSON.parse(body))?.resultList)?.result);
+    return results.flatMap((raw): Array<[string, EuropePmcRecord]> => {
+      const hit = asRecord(raw);
+      const doi = normDoi(str(hit?.doi));
+      return hit && doi ? [[doi, parseRecord(hit)]] : [];
+    });
   } catch (err) {
     logger.warn("europepmc.search_failed", { err });
-    return null;
+    return [];
   }
+}
+
+/**
+ * The Europe PMC records (PMID/PMCID + `hasData` and the other open-science
+ * flags) of `dois`, keyed by normalized DOI, {@link SEARCH_BATCH_SIZE} per
+ * request. A work that isn't indexed, a malformed DOI and a failed request are
+ * all simply absent (fail-soft). A hit is kept only under the DOI the record
+ * itself carries, so a fuzzy match never attaches a stranger's PMID; when a DOI
+ * has several records the first wins, unless only a later one has a PMID. Cached
+ * 24h: the identifiers never change and the flags move slowly.
+ */
+export async function fetchEuropePmcByDois(
+  dois: readonly string[],
+): Promise<Map<string, EuropePmcRecord>> {
+  const wanted = [
+    ...new Set(dois.map((d) => normDoi(d)).filter((d): d is string => !!d && queryable(d))),
+  ];
+  const batches: string[][] = [];
+  for (let i = 0; i < wanted.length; i += SEARCH_BATCH_SIZE) {
+    batches.push(wanted.slice(i, i + SEARCH_BATCH_SIZE));
+  }
+  const found = (await Promise.all(batches.map(searchBatch))).flat();
+  const asked = new Set(wanted);
+  const out = new Map<string, EuropePmcRecord>();
+  for (const [doi, record] of found) {
+    const held = out.get(doi);
+    if (asked.has(doi) && (!held || (!held.pmid && record.pmid))) out.set(doi, record);
+  }
+  return out;
 }
 
 /**
