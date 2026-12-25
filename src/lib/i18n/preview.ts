@@ -100,8 +100,7 @@ const PREVIEW_I18N: Record<Locale, PreviewStrings> = {
     rateLimitedBody:
       "There have been a lot of preview requests from your network. Please wait a moment and try again.",
     busyHeading: "The server is busy",
-    busyBody:
-      "It is formatting many large CVs right now. This preview is ready to finish: please try again in a moment.",
+    busyBody: "It is formatting many large CVs right now. Please try again in a moment.",
     errorHeading: "Something went wrong",
     errorBody:
       "We couldn't build this preview just now — a data source may be temporarily unavailable. Please try again in a moment.",
@@ -145,7 +144,7 @@ const PREVIEW_I18N: Record<Locale, PreviewStrings> = {
     rateLimitedHeading: "预览次数过多",
     rateLimitedBody: "您的网络在短时间内发起了大量预览请求。请稍候片刻后重试。",
     busyHeading: "服务器繁忙",
-    busyBody: "服务器正在处理大量大型简历。此预览即将完成，请稍候片刻后重试。",
+    busyBody: "服务器正在处理大量大型简历。请稍后再试。",
     errorHeading: "出了点问题",
     errorBody: "我们暂时无法生成此预览——某个数据源可能暂时不可用。请稍后再试。",
     refreshPaused: "预览更新已暂停片刻（刷新过于频繁）。您的编辑已安全保留——稍后会自动更新。",
@@ -190,7 +189,7 @@ const PREVIEW_I18N: Record<Locale, PreviewStrings> = {
       "Se han recibido muchas solicitudes de vista previa desde tu red. Espera un momento e inténtalo de nuevo.",
     busyHeading: "El servidor está ocupado",
     busyBody:
-      "Ahora mismo está dando formato a muchos CV extensos. Esta vista previa está casi lista: vuelva a intentarlo en un momento.",
+      "Ahora mismo está dando formato a muchos CV extensos. Inténtalo de nuevo en un momento.",
     errorHeading: "Algo ha salido mal",
     errorBody:
       "No hemos podido generar esta vista previa ahora mismo: puede que una fuente de datos no esté disponible temporalmente. Inténtalo de nuevo en un momento.",
@@ -237,7 +236,7 @@ const PREVIEW_I18N: Record<Locale, PreviewStrings> = {
       "De nombreuses demandes d'aperçu proviennent de votre réseau. Veuillez patienter un instant, puis réessayer.",
     busyHeading: "Le serveur est occupé",
     busyBody:
-      "Il met en forme de nombreux CV volumineux en ce moment. Cet aperçu est presque prêt : veuillez réessayer dans un instant.",
+      "Il met en forme de nombreux CV volumineux en ce moment. Veuillez réessayer dans un instant.",
     errorHeading: "Une erreur s'est produite",
     errorBody:
       "Nous n'avons pas pu générer cet aperçu pour le moment — une source de données est peut-être temporairement indisponible. Veuillez réessayer dans un instant.",
@@ -285,7 +284,7 @@ const PREVIEW_I18N: Record<Locale, PreviewStrings> = {
       "Aus Ihrem Netzwerk kamen sehr viele Vorschau-Anfragen. Bitte warten Sie einen Moment und versuchen Sie es erneut.",
     busyHeading: "Der Server ist ausgelastet",
     busyBody:
-      "Er formatiert gerade viele umfangreiche Lebensläufe. Diese Vorschau ist fast fertig: Bitte versuchen Sie es gleich noch einmal.",
+      "Er formatiert gerade viele umfangreiche Lebensläufe. Bitte versuchen Sie es gleich noch einmal.",
     errorHeading: "Etwas ist schiefgelaufen",
     errorBody:
       "Diese Vorschau konnte gerade nicht erstellt werden — eine Datenquelle ist möglicherweise vorübergehend nicht verfügbar. Bitte versuchen Sie es gleich noch einmal.",
@@ -333,8 +332,7 @@ const PREVIEW_I18N: Record<Locale, PreviewStrings> = {
     rateLimitedBody:
       "お使いのネットワークから短時間に多数のプレビュー要求がありました。少し待ってからもう一度お試しください。",
     busyHeading: "サーバーが混み合っています",
-    busyBody:
-      "現在、件数の多いCVを多数処理しています。このプレビューはまもなく完成します。しばらくしてからもう一度お試しください。",
+    busyBody: "現在、件数の多いCVを多数処理しています。しばらくしてからもう一度お試しください。",
     errorHeading: "問題が発生しました",
     errorBody:
       "現在このプレビューを生成できませんでした。データソースが一時的に利用できない可能性があります。しばらくしてからもう一度お試しください。",
@@ -380,8 +378,7 @@ const PREVIEW_I18N: Record<Locale, PreviewStrings> = {
     rateLimitedBody:
       "Houve muitas solicitações de pré-visualização da sua rede. Aguarde um momento e tente novamente.",
     busyHeading: "O servidor está ocupado",
-    busyBody:
-      "Ele está formatando muitos CVs extensos no momento. Esta pré-visualização está quase pronta: tente novamente em instantes.",
+    busyBody: "Ele está formatando muitos CVs extensos no momento. Tente novamente em instantes.",
     errorHeading: "Algo deu errado",
     errorBody:
       "Não conseguimos gerar esta pré-visualização agora — uma fonte de dados pode estar temporariamente indisponível. Tente novamente em instantes.",
@@ -428,7 +425,7 @@ const PREVIEW_I18N: Record<Locale, PreviewStrings> = {
       "Sono arrivate molte richieste di anteprima dalla tua rete. Attendi un momento e riprova.",
     busyHeading: "Il server è occupato",
     busyBody:
-      "In questo momento sta formattando molti CV di grandi dimensioni. Questa anteprima è quasi pronta: riprova tra poco.",
+      "In questo momento sta formattando molti CV di grandi dimensioni. Riprova tra un istante.",
     errorHeading: "Qualcosa è andato storto",
     errorBody:
       "Non siamo riusciti a generare questa anteprima al momento — una fonte di dati potrebbe essere temporaneamente non disponibile. Riprova tra un istante.",
@@ -473,8 +470,7 @@ const PREVIEW_I18N: Record<Locale, PreviewStrings> = {
     rateLimitedBody:
       "회원님의 네트워크에서 짧은 시간에 많은 미리보기 요청이 있었습니다. 잠시 후 다시 시도해 주세요.",
     busyHeading: "서버가 혼잡합니다",
-    busyBody:
-      "지금 분량이 많은 CV를 여러 건 처리하고 있습니다. 이 미리보기는 거의 완성되었습니다. 잠시 후 다시 시도해 주세요.",
+    busyBody: "지금 분량이 많은 CV를 여러 건 처리하고 있습니다. 잠시 후 다시 시도해 주세요.",
     errorHeading: "문제가 발생했습니다",
     errorBody:
       "지금은 이 미리보기를 생성하지 못했습니다. 데이터 원본이 일시적으로 사용할 수 없을 수 있습니다. 잠시 후 다시 시도해 주세요.",
@@ -520,7 +516,7 @@ const PREVIEW_I18N: Record<Locale, PreviewStrings> = {
       "С вашей сети поступило много запросов предпросмотра. Пожалуйста, подождите немного и попробуйте снова.",
     busyHeading: "Сервер занят",
     busyBody:
-      "Сейчас он форматирует много объёмных резюме. Этот предпросмотр почти готов: повторите попытку через минуту.",
+      "Сейчас он форматирует много объёмных резюме. Пожалуйста, повторите попытку через минуту.",
     errorHeading: "Что-то пошло не так",
     errorBody:
       "Сейчас не удалось создать этот предпросмотр — источник данных может быть временно недоступен. Пожалуйста, повторите попытку через минуту.",

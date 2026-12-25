@@ -11,6 +11,7 @@ import { logger } from "@/lib/log";
 import type { CanonicalCv } from "@/lib/canonical/schema";
 import {
   dedupeOrcidPreview,
+  dropUnrenderedPreview,
   getCachedOrcidPreview,
   getUnrenderedPreview,
   isKnownEmptyPreview,
@@ -66,6 +67,8 @@ async function renderPreview(
       keepUnrenderedPreview(orcid, built, epoch);
       return { status: "busy", orcid };
     }
+    // The kept CV may be what fails, so the next try builds a new one.
+    dropUnrenderedPreview(orcid);
     logger.warn("preview.build_failed", { err });
     return { status: "error", orcid };
   }

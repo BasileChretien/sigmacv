@@ -134,6 +134,18 @@ export type UnrenderedPreview = Omit<OrcidPreviewEntry, "html"> & { builtAt: num
 const unrendered = new Map<string, UnrenderedPreview>();
 const MAX_UNRENDERED = 10;
 
+/** Drop a kept CV; true if there was one. */
+export function dropUnrenderedPreview(orcid: string): boolean {
+  return unrendered.delete(orcid);
+}
+
+function sweepUnrendered(): void {
+  const now = Date.now();
+  for (const [orcid, kept] of unrendered) {
+    if (now >= kept.builtAt + TTL_MS) unrendered.delete(orcid);
+  }
+}
+
 /** Keep a built CV for the retry, unless it went stale (see {@link orcidPreviewEpoch}). */
 export function keepUnrenderedPreview(
   orcid: string,
@@ -146,6 +158,9 @@ export function keepUnrenderedPreview(
   if (unrendered.size > MAX_UNRENDERED) {
     unrendered.delete(unrendered.keys().next().value as string);
   }
+  // Nobody may ask for this iD again, so its expiry cannot wait for a reader. The
+  // timer holds no CV itself, and does not keep the process alive.
+  setTimeout(sweepUnrendered, TTL_MS + 1000).unref();
 }
 
 /** A CV built earlier and still waiting for its render, or null. */
@@ -198,11 +213,11 @@ export function invalidateOrcidPreview(orcid: string): boolean {
   if (!key) return false;
   const had = cache.delete(key);
   const hadMiss = missCache.delete(key);
-  unrendered.delete(key);
+  const hadUnrendered = dropUnrenderedPreview(key);
   // Invalidate any build already in flight: it read the pre-correction state, so
   // its result must not land in the cache we are clearing.
   epochs.set(key, (epochs.get(key) ?? 0) + 1);
-  return had || hadMiss;
+  return had || hadMiss || hadUnrendered;
 }
 
 /**
