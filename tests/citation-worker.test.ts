@@ -51,7 +51,11 @@ function csl(n: number): CslItem[] {
 }
 
 /** A CV with two citation lists, and a contributions section citing them. */
-function cvOf(n: number, display: Record<string, unknown> = {}): CanonicalCv {
+function cvOf(
+  n: number,
+  display: Record<string, unknown> = {},
+  { preprints = 5, owner = {} }: { preprints?: number; owner?: Record<string, unknown> } = {},
+): CanonicalCv {
   const items = csl(n).map((c, order) => ({
     id: c.id,
     source: "openalex",
@@ -62,7 +66,8 @@ function cvOf(n: number, display: Record<string, unknown> = {}): CanonicalCv {
     authoredBySelf: true,
     selfNameVariants: ["Chrétien"],
     csl: c,
-    meta: { year: 2020 },
+    // Where `csl` puts the owner among the authors.
+    meta: { year: 2020, authorPosition: (order % 5) + 1 },
   }));
   const section = (id: string, type: string, list: unknown[], extra = {}) => ({
     id,
@@ -80,11 +85,12 @@ function cvOf(n: number, display: Record<string, unknown> = {}): CanonicalCv {
       displayName: "Basile Chrétien",
       orcid: "0000-0002-7483-2489",
       openAlexAuthorIds: [],
+      ...owner,
     },
     display: { cslStyle: "apa", locale: "en-US", ...display },
     sections: [
-      section("publications", "publications", items.slice(0, n - 5)),
-      section("preprints", "preprints", items.slice(n - 5)),
+      section("publications", "publications", items.slice(0, n - preprints)),
+      section("preprints", "preprints", items.slice(n - preprints)),
       section("contrib", "narrative-knowledge", [], {
         contributions: [
           { id: "c1", itemId: items[1]!.id },
@@ -121,7 +127,7 @@ describe.skipIf(!hasStyles)("citations formatted on the worker thread", () => {
     },
   );
 
-  it.each<[string, Record<string, unknown>]>([
+  it.each<[string, Record<string, unknown>, Record<string, unknown>?]>([
     ["the default display", {}],
     [
       "a numbered style, in French, with a cap",
@@ -131,9 +137,10 @@ describe.skipIf(!hasStyles)("citations formatted on the worker thread", () => {
         publicationsLimit: 35,
       },
     ],
-    ["the owner's preferred name and an unknown style", { cslStyle: "no-such-style" }],
-  ])("leave the render nothing to format: %s", async (_, display) => {
-    const cv = cvOf(45, display);
+    ["an unknown style", { cslStyle: "no-such-style" }],
+    ["the owner's preferred name", {}, { publicationName: { family: "Chrétien-Test" } }],
+  ])("leave the render nothing to format: %s", async (_, display, owner) => {
+    const cv = cvOf(45, display, { owner });
     for (const [format, render] of [
       ["html", () => renderCvHtml(cv)],
       ["html", () => renderPublicCvHtml(cv)],
@@ -142,6 +149,7 @@ describe.skipIf(!hasStyles)("citations formatted on the worker thread", () => {
       const html = render();
       expect(onMainThread).not.toHaveBeenCalled();
       expect(html).toContain("Revue fictive");
+      if (owner) expect(html).toContain("Chrétien-Test");
     }
   });
 
@@ -159,7 +167,9 @@ describe.skipIf(!hasStyles)("citations formatted on the worker thread", () => {
       "jsps",
     ] satisfies RenderFormat[]) {
       const renderer = await getRenderer(format);
-      await renderer.render({ cv: cvOf(45) });
+      // A funder draft caps the publications at five or ten, so only the preprints
+      // make its bibliographies large enough for the thread.
+      await renderer.render({ cv: cvOf(80, {}, { preprints: 40 }) });
       const works = onMainThread.mock.calls.map(([, job]) => job.items.length);
       // A funder draft also prints the narrative's own few references, outside the preset.
       expect(

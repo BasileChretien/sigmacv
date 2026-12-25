@@ -1,8 +1,9 @@
 /**
- * The one place that drives citeproc. The app imports it (`engine.ts`) and so does
- * the worker thread (`thread.mjs`), so a bibliography is the same whichever thread
- * formatted it. Plain JavaScript because the worker is loaded from disk, outside
- * the Next.js bundle: no TypeScript, no "@/" imports, nothing but this folder.
+ * The one place that formats bibliographies with citeproc (`validateStyleXml` in
+ * `engine.ts` also builds an engine, to test a custom style). The app imports it
+ * (`engine.ts`) and so does the worker thread (`thread.mjs`), so a bibliography is
+ * the same whichever thread formatted it. Plain JavaScript because the worker is
+ * loaded from disk, outside the Next.js bundle: no TypeScript, no "@/" imports, nothing but this folder.
  *
  * @typedef {{ id: string }} Item
  * @typedef {{ id: string, content: string }} Entry

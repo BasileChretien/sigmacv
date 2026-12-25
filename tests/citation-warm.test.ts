@@ -10,6 +10,7 @@ vi.mock("@/lib/citeproc/bibliographyWorker", async (importOriginal) => ({
   formatOnWorker: mocks.formatOnWorker,
 }));
 
+import { registerStyleXml } from "@/lib/citeproc/assets";
 import { BibliographyTimeoutError } from "@/lib/citeproc/bibliographyWorker";
 import {
   bibliographyKey,
@@ -17,7 +18,7 @@ import {
   storeBibliography,
   type BibliographyRequest,
 } from "@/lib/citeproc/engine";
-import { warmBibliographies } from "@/lib/citeproc/warm";
+import { CitationsBusyError, warmBibliographies } from "@/lib/citeproc/warm";
 
 let run = 0;
 function request(n: number): BibliographyRequest {
@@ -97,5 +98,51 @@ describe("warmBibliographies", () => {
     await expect(warmBibliographies([request(40), request(40)])).rejects.toBeInstanceOf(
       BibliographyTimeoutError,
     );
+    // The CV is refused at once: its other lists are not formatted for nothing.
+    expect(mocks.formatOnWorker).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a CV while 12,000 works are waiting, without trying it on the main thread", async () => {
+    let finish = () => {};
+    mocks.formatOnWorker.mockReturnValue(
+      new Promise((resolve) => (finish = () => resolve(answer("done")))),
+    );
+    // Whatever its size, a CV is taken while there is still room.
+    const waiting = [request(11_999), request(5_000)].map((r) => warmBibliographies([r]));
+    await expect(warmBibliographies([request(40)])).rejects.toBeInstanceOf(CitationsBusyError);
+    await expect(warmBibliographies([request(5)])).resolves.toBeUndefined();
+    expect(mocks.formatOnWorker).toHaveBeenCalledTimes(2);
+    finish();
+    await Promise.all(waiting);
+    await expect(warmBibliographies([request(40)])).resolves.toBeUndefined();
+  });
+
+  // Custom styles sit in one map for the whole process, by id, and two CVs can hold
+  // different revisions of the same style.
+  it("formats every list of a CV in its own custom style, whatever is registered meanwhile", async () => {
+    registerStyleXml("shared-id", "<mine/>");
+    mocks.formatOnWorker.mockImplementation(async () => {
+      registerStyleXml("shared-id", "<theirs/>");
+      return answer("done");
+    });
+    await warmBibliographies([40, 40].map((n) => ({ ...request(n), styleKey: "shared-id" })));
+    expect(mocks.formatOnWorker.mock.calls.map(([job]) => job.styleXml)).toEqual([
+      "<mine/>",
+      "<mine/>",
+    ]);
+  });
+
+  it("formats a list that a CV prints twice only once", async () => {
+    const r = request(40);
+    mocks.formatOnWorker.mockResolvedValue(answer("once"));
+    await warmBibliographies([r, r]);
+    expect(mocks.formatOnWorker).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives the room back when a CV fails", async () => {
+    mocks.formatOnWorker.mockRejectedValue(new BibliographyTimeoutError(5));
+    for (const r of [request(12_000), request(12_000)]) {
+      await expect(warmBibliographies([r])).rejects.toBeInstanceOf(BibliographyTimeoutError);
+    }
   });
 });

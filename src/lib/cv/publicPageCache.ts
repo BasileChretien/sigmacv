@@ -9,7 +9,8 @@
  *
  * Freshness: publish / unpublish / indexing changes call `invalidatePublicPage`
  * for immediate effect; owner edits and the scheduled re-sync reflect within the
- * TTL. The public page is a scheduled "living" page (not real-time), so brief
+ * TTL, which the route counts from when it READ the CV, not from the end of the
+ * render (a visitor who joins a render still running gets the CV that render read). The public page is a scheduled "living" page (not real-time), so brief
  * staleness is acceptable and unpublish is never delayed.
  *
  * Single-process only (matches the MVP's single container). A flood spread
@@ -93,7 +94,8 @@ export function getCachedPublicPage(
   return { html: rec.html, indexable: rec.indexable, signposting: rec.signposting };
 }
 
-/** Cache a rendered page for a slug (only ever called for a published 200). */
+/** Cache a rendered page for a slug (only ever called for a published 200). `now` is
+ *  when its CV was read. */
 export function setCachedPublicPage(
   slug: string,
   entry: PublicPageEntry,
@@ -132,9 +134,9 @@ const inFlightRenders = new Map<string, Promise<PublicPageEntry>>();
  * render settles (success or failure), so a later request renders fresh.
  *
  * A large CV's render waits seconds for its citations, long enough for the owner to
- * unpublish or edit the page meanwhile. `invalidatePublicPage` therefore also forgets
- * the render in flight: later requests don't join it, and `isCurrent()` turns false,
- * so that it must not be cached.
+ * unpublish the page or change its settings meanwhile. `invalidatePublicPage`
+ * therefore also forgets the render in flight: later requests don't join it, and
+ * `isCurrent()` turns false, so that it must not be cached.
  */
 export function dedupePublicRender(
   slug: string,
