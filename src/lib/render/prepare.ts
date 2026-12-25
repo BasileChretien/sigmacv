@@ -11,7 +11,11 @@ import {
 } from "@/lib/canonical/schema";
 import { localizedYearRange, yearRange } from "@/lib/canonical/entryLine";
 import { DEFAULT_STYLE, isBundledStyle, registerStyleXml } from "@/lib/citeproc/assets";
-import { renderBibliography, type CiteprocOutputFormat } from "@/lib/citeproc/engine";
+import {
+  renderBibliography,
+  type BibliographyRequest,
+  type CiteprocOutputFormat,
+} from "@/lib/citeproc/engine";
 import { renderStrings } from "@/lib/i18n/render";
 import type { CslItem } from "@/types/csl";
 import { contributionItem, contributionTitle } from "@/lib/canonical/contributions";
@@ -118,6 +122,31 @@ function localizeEntryLine(item: CvItem, locale: string): string {
 const NUMBER_PREFIX_HTML = /<div class="csl-left-margin">[\s\S]*?<\/div>/;
 const NUMBER_PREFIX_TEXT = /^\s*(?:\[\d+\]|\(\d+\)|\d+[.)])\s+/;
 
+/** A contributions section's cards that have something to print. */
+function contributionRows(cv: CanonicalCv, section: CvSection) {
+  if (!isProseSectionType(section.type)) return [];
+  return (section.contributions ?? [])
+    .map((c) => ({ c, item: contributionItem(cv, c), title: contributionTitle(cv, c) }))
+    .filter((r) => r.title.length > 0);
+}
+
+/** The citations those cards refer to, each once: ONE bibliography. */
+function contributionCsl(rows: ReturnType<typeof contributionRows>): CslItem[] {
+  const byId = new Map<string, CslItem>();
+  for (const { item } of rows) {
+    const csl = item ? cslForRender(item) : undefined;
+    if (csl && !byId.has(String(csl.id))) byId.set(String(csl.id), csl);
+  }
+  return [...byId.values()];
+}
+
+/** The citations a section lists: ONE bibliography. The per-work year/venue
+ *  overrides (cslForRender) go on BEFORE citeproc, so a correction shows
+ *  identically in every format (never feed raw item.csl). */
+function sectionCsl(items: CvItem[]): CslItem[] {
+  return items.map((i) => cslForRender(i)).filter((c): c is CslItem => Boolean(c));
+}
+
 function prepareContributions(
   cv: CanonicalCv,
   section: CvSection,
@@ -125,18 +154,8 @@ function prepareContributions(
   styleKey: string,
   superviseeVariants: string[],
 ): PreparedContribution[] {
-  const rows = (section.contributions ?? [])
-    .map((c) => ({ c, item: contributionItem(cv, c), title: contributionTitle(cv, c) }))
-    .filter((r) => r.title.length > 0);
-  const seen = new Set<string>();
-  const cslItems: CslItem[] = [];
-  for (const { item } of rows) {
-    const csl = item ? cslForRender(item) : undefined;
-    if (csl && !seen.has(String(csl.id))) {
-      seen.add(String(csl.id));
-      cslItems.push(csl);
-    }
-  }
+  const rows = contributionRows(cv, section);
+  const cslItems = contributionCsl(rows);
   const entries = cslItems.length
     ? renderBibliography(cslItems, styleKey, cv.display.locale, outputFormat)
     : [];
@@ -161,24 +180,50 @@ function prepareContributions(
   });
 }
 
-export function prepareSections(
-  cv: CanonicalCv,
-  outputFormat: CiteprocOutputFormat,
-  opts?: Pick<RenderOpts, "readerMode">,
-): PreparedSection[] {
-  // Resolve the effective citation style for THIS render.
+/**
+ * The effective citation style for THIS render (and, for a custom style, its
+ * registration with the citeproc assets).
+ */
+function resolveStyleKey(cv: CanonicalCv): string {
   //  - A custom style whose payload this document carries → register + use it.
   //  - A custom style id WITHOUT a matching payload → do NOT resolve it from the
   //    shared, process-global custom-style cache (another user may have
   //    registered that id); fall back to the default bundled style.
   //  - A bundled style id → use it directly.
   const custom = cv.display.customStyle;
-  let styleKey = cv.display.cslStyle;
-  if (custom && custom.id === cv.display.cslStyle) {
+  const styleKey = cv.display.cslStyle;
+  if (custom && custom.id === styleKey) {
     registerStyleXml(custom.id, custom.xml);
-  } else if (!isBundledStyle(styleKey)) {
-    styleKey = DEFAULT_STYLE;
+    return styleKey;
   }
+  return isBundledStyle(styleKey) ? styleKey : DEFAULT_STYLE;
+}
+
+/**
+ * The bibliographies `prepareSections` will ask citeproc for, for this CV and output
+ * format. Built from the same helpers, so that formatting them beforehand
+ * (`warmCitations.ts`) leaves it nothing to format; a test holds the two together.
+ */
+export function bibliographyRequests(
+  cv: CanonicalCv,
+  outputFormat: CiteprocOutputFormat,
+): BibliographyRequest[] {
+  const styleKey = resolveStyleKey(cv);
+  return selectSections(cv)
+    .flatMap(({ section, items }) => [
+      sectionCsl(items),
+      contributionCsl(contributionRows(cv, section)),
+    ])
+    .filter((items) => items.length > 0)
+    .map((items) => ({ items, styleKey, locale: cv.display.locale, outputFormat }));
+}
+
+export function prepareSections(
+  cv: CanonicalCv,
+  outputFormat: CiteprocOutputFormat,
+  opts?: Pick<RenderOpts, "readerMode">,
+): PreparedSection[] {
+  const styleKey = resolveStyleKey(cv);
 
   // Which entries to list, in what order, under which corrections: the shared
   // selection (`citationItems.ts`) — the SAME one the BibTeX / CSL-JSON / RIS
@@ -195,9 +240,7 @@ export function prepareSections(
   // rule), once for every format; [] unless the owner asked and is not hiding names.
   const superviseeVariants = shouldMarkSupervisees(cv.display) ? superviseeNameVariants(cv) : [];
   return selectSections(cv).map(({ section, items }) => {
-    // The per-work year/venue overrides (cslForRender) go on BEFORE citeproc, so a
-    // correction shows identically in every format (never feed raw item.csl).
-    const cslItems = items.map((i) => cslForRender(i)).filter((c): c is CslItem => Boolean(c));
+    const cslItems = sectionCsl(items);
     const entries = cslItems.length
       ? renderBibliography(cslItems, styleKey, cv.display.locale, outputFormat)
       : [];
@@ -230,10 +273,13 @@ export function prepareSections(
       // citeproc HTML is already markup; plain displayText must be escaped for HTML.
       return outputFormat === "html" ? escapeHtmlText(text) : text;
     };
-    const contributions =
-      isProseSectionType(section.type) && (section.contributions?.length ?? 0) > 0
-        ? prepareContributions(cv, section, outputFormat, styleKey, superviseeVariants)
-        : [];
+    const contributions = prepareContributions(
+      cv,
+      section,
+      outputFormat,
+      styleKey,
+      superviseeVariants,
+    );
     return {
       section,
       ...(contributions.length > 0 ? { contributions } : {}),

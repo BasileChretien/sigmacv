@@ -18,6 +18,7 @@ import { profilePageJsonLd } from "@/lib/cv/publicJsonLd";
 import { signpostingLinkHeader } from "@/lib/cv/signposting";
 import { publicMetaTags } from "@/lib/cv/publicMeta";
 import { renderPublicCvHtml } from "@/lib/render/publicStyles";
+import { warmCitations } from "@/lib/render/warmCitations";
 import {
   filterCvForView,
   isFilterActive,
@@ -138,10 +139,11 @@ export async function GET(req: Request, { params }: { params: Promise<{ slug: st
   // link (feedHref), and the server-rendered filter bar — is added here; exporters
   // never set these opts, so PDF/DOCX/LaTeX/Markdown stay clean.
   const feedHref = absoluteUrl(`/p/${slug}/feed.xml`);
-  const renderView = (viewCv: CanonicalCv): string => {
+  const renderView = async (viewCv: CanonicalCv): Promise<string> => {
     // The living public page may use an animated showcase style (display.publicStyle);
     // "match" (default) renders with the document template. Exports never call this.
     const renderCv = reader ? readerViewCv(viewCv) : viewCv;
+    await warmCitations(renderCv, "html");
     let html = renderPublicCvHtml(renderCv, {
       attribution: true,
       coauthorCvs,
@@ -210,7 +212,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ slug: st
   // (the standard page is the canonical, indexable one).
   if (isFilterActive(filters) || reader) {
     return publicPageResponse(
-      renderView(filterCvForView(cv, filters)),
+      await renderView(filterCvForView(cv, filters)),
       indexable && !reader,
       signposting,
     );
@@ -218,13 +220,15 @@ export async function GET(req: Request, { params }: { params: Promise<{ slug: st
 
   // Coalesce concurrent renders of the same (unfiltered) slug so the heavy citeproc
   // render runs once even under a burst of anonymous hits on one uncached page.
-  const entry = await dedupePublicRender(slug, async () => {
+  const entry = await dedupePublicRender(slug, async (isCurrent) => {
     // Re-check the cache inside the critical section: a concurrent request may
     // have just rendered this slug while we awaited the DB read.
     const fresh = getCachedPublicPage(slug);
     if (fresh) return fresh;
-    const rendered = { html: renderView(cv), indexable, signposting };
-    setCachedPublicPage(slug, rendered);
+    const rendered = { html: await renderView(cv), indexable, signposting };
+    // Unpublished or edited while its citations were being formatted: answer this
+    // request, but do not keep the page.
+    if (isCurrent()) setCachedPublicPage(slug, rendered);
     return rendered;
   });
   return publicPageResponse(entry.html, entry.indexable, entry.signposting);

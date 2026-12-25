@@ -8,6 +8,7 @@ import { readJsonBodyWithLimit } from "@/lib/readBody";
 import { enforceRateLimit } from "@/lib/rateLimitStore";
 import { renderCvHtml } from "@/lib/render/html";
 import { renderPublicCvHtml } from "@/lib/render/publicStyles";
+import { warmCitations } from "@/lib/render/warmCitations";
 import { previewCaller } from "@/app/api/cv/previewGate";
 
 export const runtime = "nodejs";
@@ -80,6 +81,7 @@ export async function POST(req: Request) {
     // person can be rendered anonymously, whatever the body says (the same
     // stripping the build path applies before anything reaches the browser).
     const doc = projectCvForPreview(parsed.data);
+    await warmCitations(doc, "html");
     const html =
       surface === "public" ? renderPublicCvHtml(doc) : renderCvHtml(doc, { editorPreview: true });
     return NextResponse.json({ html });

@@ -1,0 +1,101 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  formatOnWorker: vi.fn(),
+  log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}));
+vi.mock("@/lib/log", () => ({ logger: mocks.log }));
+vi.mock("@/lib/citeproc/bibliographyWorker", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/citeproc/bibliographyWorker")>()),
+  formatOnWorker: mocks.formatOnWorker,
+}));
+
+import { BibliographyTimeoutError } from "@/lib/citeproc/bibliographyWorker";
+import {
+  bibliographyKey,
+  cachedBibliography,
+  storeBibliography,
+  type BibliographyRequest,
+} from "@/lib/citeproc/engine";
+import { warmBibliographies } from "@/lib/citeproc/warm";
+
+let run = 0;
+function request(n: number): BibliographyRequest {
+  run++;
+  return {
+    items: Array.from({ length: n }, (_, i) => ({ id: `${run}-${i}`, type: "book" })),
+    styleKey: "apa",
+    locale: "en-US",
+    outputFormat: "html",
+  } as BibliographyRequest;
+}
+const cached = (r: BibliographyRequest) => cachedBibliography(bibliographyKey(r));
+const answer = (id: string) => [{ id, content: id }];
+
+beforeEach(() => {
+  mocks.formatOnWorker.mockReset();
+  mocks.log.warn.mockReset();
+});
+
+describe("warmBibliographies", () => {
+  it("formats what is missing, keeps what is cached", async () => {
+    const [known, missing, empty] = [request(40), request(40), request(0)];
+    storeBibliography(bibliographyKey(known), answer("known"));
+    mocks.formatOnWorker.mockResolvedValue(answer("new"));
+    await warmBibliographies([known, missing, empty]);
+    expect(mocks.formatOnWorker).toHaveBeenCalledTimes(1);
+    expect(cached(known)).toEqual(answer("known"));
+    expect(cached(missing)).toEqual(answer("new"));
+  });
+
+  it("leaves a small remainder to the main thread", async () => {
+    await warmBibliographies([request(10), request(19)]);
+    expect(mocks.formatOnWorker).not.toHaveBeenCalled();
+    mocks.formatOnWorker.mockResolvedValue([]);
+    await warmBibliographies([request(10), request(20)]);
+    expect(mocks.formatOnWorker).toHaveBeenCalledTimes(2);
+  });
+
+  it("formats a bibliography once for two readers at the same time", async () => {
+    const r = request(40);
+    mocks.formatOnWorker.mockResolvedValue(answer("once"));
+    await Promise.all([warmBibliographies([r]), warmBibliographies([r])]);
+    expect(mocks.formatOnWorker).toHaveBeenCalledTimes(1);
+  });
+
+  it("still holds an already cached list after other CVs filled the cache meanwhile", async () => {
+    const [known, missing] = [request(40), request(40)];
+    storeBibliography(bibliographyKey(known), answer("known"));
+    mocks.formatOnWorker.mockImplementation(async () => {
+      for (let i = 0; i < 100; i++) storeBibliography(`other-${i}`, []);
+      return answer("new");
+    });
+    await warmBibliographies([known, missing]);
+    expect(cached(known)).toEqual(answer("known"));
+    expect(cached(missing)).toEqual(answer("new"));
+  });
+
+  it("caches nothing and does not fail when the thread does", async () => {
+    const [bad, good] = [request(40), request(40)];
+    mocks.formatOnWorker
+      .mockRejectedValueOnce(new Error("thread died"))
+      .mockResolvedValueOnce(answer("good"));
+    await expect(warmBibliographies([bad, good])).resolves.toBeUndefined();
+    expect(cached(bad)).toBeUndefined();
+    expect(cached(good)).toEqual(answer("good"));
+    expect(mocks.log.warn).toHaveBeenCalledWith("citeproc.worker_fallback", expect.anything());
+    // …and the failure is not remembered.
+    mocks.formatOnWorker.mockResolvedValue(answer("later"));
+    await warmBibliographies([bad]);
+    expect(cached(bad)).toEqual(answer("later"));
+  });
+
+  it("throws on a timeout, so the main thread never tries that document", async () => {
+    mocks.formatOnWorker
+      .mockRejectedValueOnce(new BibliographyTimeoutError(5))
+      .mockRejectedValueOnce(new Error("restarted"));
+    await expect(warmBibliographies([request(40), request(40)])).rejects.toBeInstanceOf(
+      BibliographyTimeoutError,
+    );
+  });
+});

@@ -10,6 +10,7 @@ import { enforceRateLimit } from "@/lib/rateLimitStore";
 import { isSameOrigin } from "@/lib/security/origin";
 import { renderCvHtml } from "@/lib/render/html";
 import { renderPublicCvHtml } from "@/lib/render/publicStyles";
+import { warmCitations } from "@/lib/render/warmCitations";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -71,6 +72,7 @@ export async function POST(req: Request) {
     // `surface: "public"` previews the living public page (applies the chosen
     // animated publicStyle, or the document template when "match"); the default
     // ("document") previews the render the exports use.
+    await warmCitations(parsed.data, "html");
     let html: string;
     if (surface === "public") {
       html = renderPublicCvHtml(parsed.data);
