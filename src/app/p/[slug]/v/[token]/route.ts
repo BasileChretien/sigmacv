@@ -19,7 +19,7 @@ import { renderPublicCvHtml } from "@/lib/render/publicStyles";
 import { warmCitations } from "@/lib/render/warmCitations";
 import { absoluteUrl } from "@/lib/siteUrl";
 import { enforcePubPageRateLimit, isValidPublicSlug, tooManyRequests } from "../../pubRateLimit";
-import { publicNoticeResponse } from "../../noticePage";
+import { publicNoticeResponse, unlessBusy } from "../../noticePage";
 import { machineResponse, publicPageResponse } from "../../responses";
 
 export const runtime = "nodejs";
@@ -105,37 +105,39 @@ export async function GET(
   // The stored ledger, with its view-dependent line ("retracted works shown")
   // recomputed for THIS view — the reader view forces retracted works visible.
   const ledger = snap.ledger ? ledgerForView(snap.ledger, viewCv) : undefined;
-  await warmCitations(viewCv, "html");
-  let html = renderPublicCvHtml(viewCv, {
-    attribution: true,
-    provenanceLedger: ledger,
-    readerMode: reader,
+  return unlessBusy(async () => {
+    await warmCitations(viewCv, "html");
+    let html = renderPublicCvHtml(viewCv, {
+      attribution: true,
+      provenanceLedger: ledger,
+      readerMode: reader,
+    });
+    // Reader chrome, injected at the same anchor the living page uses: the banner on
+    // the reader view (no "back" link when the version IS the reader view), or the
+    // quiet "Reader view" link when the frozen display allows the view on request.
+    const locale = snap.cv.display.locale;
+    const readerChrome = reader
+      ? readerViewBannerHtml(viewCv, {}, { backLink: !snap.readerMode })
+      : snap.cv.display.allowReaderMode
+        ? readerViewLinkHtml({}, locale)
+        : "";
+    if (readerChrome) {
+      html = html.replace('<main class="cv-main">', `<main class="cv-main">${readerChrome}`);
+    }
+    const head = publicMetaTags(snap.cv, { imageUrl: absoluteUrl(`/p/${slug}/og`) });
+    html = html.replace(
+      "</head>",
+      `${head}<script type="application/ld+json">${profilePageJsonLd(snap.cv, slug, [], jsonLdOpts)}</script></head>`,
+    );
+    html = injectSnapshotChrome(html, {
+      version: snap.version,
+      frozenAt: snap.createdAt,
+      doi: snap.doi,
+      liveUrl,
+      diffUrl: absoluteUrl(`${path}/diff`),
+      locale,
+      contentHash: snap.contentHash,
+    });
+    return publicPageResponse(html, false, signposting);
   });
-  // Reader chrome, injected at the same anchor the living page uses: the banner on
-  // the reader view (no "back" link when the version IS the reader view), or the
-  // quiet "Reader view" link when the frozen display allows the view on request.
-  const locale = snap.cv.display.locale;
-  const readerChrome = reader
-    ? readerViewBannerHtml(viewCv, {}, { backLink: !snap.readerMode })
-    : snap.cv.display.allowReaderMode
-      ? readerViewLinkHtml({}, locale)
-      : "";
-  if (readerChrome) {
-    html = html.replace('<main class="cv-main">', `<main class="cv-main">${readerChrome}`);
-  }
-  const head = publicMetaTags(snap.cv, { imageUrl: absoluteUrl(`/p/${slug}/og`) });
-  html = html.replace(
-    "</head>",
-    `${head}<script type="application/ld+json">${profilePageJsonLd(snap.cv, slug, [], jsonLdOpts)}</script></head>`,
-  );
-  html = injectSnapshotChrome(html, {
-    version: snap.version,
-    frozenAt: snap.createdAt,
-    doi: snap.doi,
-    liveUrl,
-    diffUrl: absoluteUrl(`${path}/diff`),
-    locale,
-    contentHash: snap.contentHash,
-  });
-  return publicPageResponse(html, false, signposting);
 }

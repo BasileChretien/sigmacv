@@ -8,6 +8,7 @@ import { readJsonBodyWithLimit } from "@/lib/readBody";
 import { enforceRateLimit } from "@/lib/rateLimitStore";
 import { renderCvHtml } from "@/lib/render/html";
 import { renderPublicCvHtml } from "@/lib/render/publicStyles";
+import { CITATIONS_RETRY_AFTER_SEC, CitationsBusyError } from "@/lib/citeproc/warm";
 import { warmCitations } from "@/lib/render/warmCitations";
 import { previewCaller } from "@/app/api/cv/previewGate";
 
@@ -86,6 +87,12 @@ export async function POST(req: Request) {
       surface === "public" ? renderPublicCvHtml(doc) : renderCvHtml(doc, { editorPreview: true });
     return NextResponse.json({ html });
   } catch (err) {
+    if (err instanceof CitationsBusyError) {
+      return NextResponse.json(
+        { error: "The server is busy. Please try again in a moment." },
+        { status: 503, headers: { "Retry-After": CITATIONS_RETRY_AFTER_SEC } },
+      );
+    }
     logger.error("api.preview_render_failed", { err });
     return NextResponse.json({ error: "Failed to render preview" }, { status: 500 });
   }

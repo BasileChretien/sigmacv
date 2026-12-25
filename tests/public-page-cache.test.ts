@@ -91,7 +91,7 @@ describe("publicPageCache", () => {
       expect(calls).toBe(2);
     });
 
-    it("tells a render that the page was unpublished or edited meanwhile", async () => {
+    it("tells a render that the page was unpublished meanwhile", async () => {
       let finish = () => {};
       const waiting = new Promise<void>((r) => (finish = r));
       const seen: boolean[] = [];
