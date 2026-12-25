@@ -38,7 +38,9 @@ export interface BibliographyRequest {
   outputFormat: CiteprocOutputFormat;
 }
 
-const sha256 = (text: string) => createHash("sha256").update(text).digest("base64");
+/** Hashed as JSON, which writes out malformed characters that UTF-8 would make alike. */
+const sha256 = (value: unknown) =>
+  createHash("sha256").update(JSON.stringify(value)).digest("base64");
 
 /** The last style hashed. A CV's lists share one, and a custom style can be large. */
 let lastStyle = { xml: "", hash: sha256("") };
@@ -58,7 +60,7 @@ export function bibliographyKey(
   { items, styleKey, locale, outputFormat }: BibliographyRequest,
   styleXml: string = getStyleXml(styleKey),
 ): string {
-  return sha256(JSON.stringify([styleHash(styleXml), locale, outputFormat, items]));
+  return sha256([styleHash(styleXml), locale, outputFormat, items]);
 }
 
 /** A bibliography formatted earlier, if it is still in the cache. */
