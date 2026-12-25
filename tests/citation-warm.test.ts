@@ -171,6 +171,12 @@ describe("warmBibliographies", () => {
     expect(mocks.hashed.mock.calls.filter(([data]) => data.includes("xxxx"))).toHaveLength(1);
   });
 
+  it("tells two styles apart that differ only in a malformed character", () => {
+    // Half a surrogate pair: UTF-8, which the hash reads, has one replacement for all.
+    const r = request(1);
+    expect(bibliographyKey(r, "<a>\ud800</a>")).not.toBe(bibliographyKey(r, "<a>\ud801</a>"));
+  });
+
   it("tells two lists apart that a weak checksum would not", () => {
     // "Ab" and "BA" have the same 32-bit djb2 hash.
     const titled = (title: string) => ({
