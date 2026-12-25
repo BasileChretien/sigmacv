@@ -224,15 +224,24 @@ describe("a citation worker that fails", () => {
     }
   });
 
-  it("times out the running job only, and is replaced for the next one", async () => {
-    const opts = { path: fixture("silent.mjs"), timeoutMs: 50 };
-    const [running, queued] = await Promise.allSettled([
-      formatOnWorker(job, opts),
-      formatOnWorker(job, opts),
-    ]);
+  it("times out the running job only, and hands the queued ones to a new thread", async () => {
+    const opts = { path: fixture("stuck.mjs"), timeoutMs: 1500 };
+    const [running, ...queued] = await Promise.allSettled(
+      ["stuck", "a", "b"].map((locale) => formatOnWorker({ ...job, locale }, opts)),
+    );
     expect(running).toMatchObject({ reason: expect.any(BibliographyTimeoutError) });
-    expect(queued!.status).toBe("rejected");
-    expect((queued as PromiseRejectedResult).reason).not.toBeInstanceOf(BibliographyTimeoutError);
+    expect(queued).toEqual(
+      ["a", "b"].map((content) => ({ status: "fulfilled", value: [{ id: "ok", content }] })),
+    );
+  });
+
+  // The queued job may be a variant of the document that just ran out of time, so it
+  // must never be sent back to the main thread: it gets a clock of its own.
+  it("gives a queued job that is stuck too its own timeout", async () => {
+    const opts = { path: fixture("silent.mjs"), timeoutMs: 50 };
+    for (const r of await Promise.allSettled([1, 2, 3].map(() => formatOnWorker(job, opts)))) {
+      expect(r).toMatchObject({ reason: expect.any(BibliographyTimeoutError) });
+    }
     if (hasStyles) {
       const next = { ...job, items: csl(1), styleXml: getStyleXml("apa") };
       await expect(formatOnWorker(next)).resolves.toHaveLength(1);

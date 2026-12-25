@@ -38,12 +38,14 @@ export class BibliographyTimeoutError extends Error {
 const JOB_TIMEOUT_MS = 180_000;
 
 interface Pending {
+  job: BibliographyJob;
   resolve: (entries: RenderedEntry[]) => void;
   reject: (err: Error) => void;
 }
 
 interface Thread {
   worker: Worker;
+  path: string;
   /** Unanswered jobs, oldest (the one running) first. */
   pending: Map<number, Pending>;
   timer?: NodeJS.Timeout;
@@ -73,11 +75,16 @@ function watch(thread: Thread, timeoutMs: number): void {
   if (running === undefined) return;
   thread.timer = setTimeout(() => {
     logger.error("citeproc.worker_timeout", { timeoutMs });
-    // Only the job that ran out of time gets the timeout; those queued behind it
-    // did nothing wrong and may be formatted elsewhere.
     thread.pending.get(running)?.reject(new BibliographyTimeoutError(timeoutMs));
     thread.pending.delete(running);
+    // Those queued behind it go to a new thread, each with a clock of its own. They
+    // must not fail over to the main thread: one may be the same document again.
+    const queued = [...thread.pending.values()];
+    thread.pending.clear();
     retire(thread, new Error("The citation worker was restarted."));
+    for (const { job, resolve, reject } of queued) {
+      formatOnWorker(job, { path: thread.path, timeoutMs }).then(resolve, reject);
+    }
   }, timeoutMs);
   thread.timer.unref();
 }
@@ -91,7 +98,7 @@ function start(path: string, timeoutMs: number): Thread {
   });
   // Never keep the process alive for an idle thread.
   worker.unref();
-  const thread: Thread = { worker, pending: new Map() };
+  const thread: Thread = { worker, path, pending: new Map() };
 
   worker.on("message", (msg: { id: number; entries?: RenderedEntry[]; error?: string }) => {
     const job = thread.pending.get(msg.id);
@@ -120,7 +127,7 @@ export function formatOnWorker(
     // Posted first: a job that cannot be copied to the thread throws here, and must
     // not stay in the queue.
     thread.worker.postMessage({ id, job });
-    thread.pending.set(id, { resolve, reject });
+    thread.pending.set(id, { job, resolve, reject });
     if (thread.pending.size === 1) watch(thread, timeoutMs);
   });
 }
