@@ -531,7 +531,7 @@ interface DataLinkFinds {
    * False when a lookup did NOT complete — Crossref did not answer for the work,
    * Europe PMC's search or data-links endpoint failed, or the breaker below was
    * already open and it was skipped. Such a work keeps whatever the other lookups
-   * found but is NOT stamped as checked, so the rotation retries it next sync.
+   * found but is NOT stamped as checked (the retry order is the attempt stamp's).
    */
   complete: boolean;
 }
@@ -633,7 +633,7 @@ async function lookupDataLinks(
  * data-links endpoint is circuit-broken for the rest of the pass after
  * {@link DATA_LINKS_BREAKER_THRESHOLD} consecutive failures. A work whose search
  * or data-links lookup failed or was skipped is not CHECKED (only a fully-completed
- * lookup is), so the rotation retries it next sync — but it IS stamped as tried
+ * lookup is) — but it IS stamped as tried
  * (`meta.dataLinksTriedAt`), which is what the rotation orders on: without that,
  * a work failing on every call would hold the head of the queue for ever and the
  * tail would never be reached (the failure that stalled the OA.Works pass).
@@ -678,9 +678,9 @@ export async function enrichCvWithDataLinks(
       if (next.meta.dataLinksTriedAt !== now) {
         next = { ...next, meta: { ...next.meta, dataLinksTriedAt: now } };
       }
-      // Only a work whose lookups ALL completed is CHECKED; one whose data-links
-      // call failed or was skipped by the open breaker is asked again on a later
-      // sync (its other finds are still kept), just not before everything else.
+      // Only a work whose lookups ALL completed is CHECKED; one whose search or
+      // data-links call failed, or was skipped by the open breaker, is asked again
+      // on a later sync (its other finds are still kept), just not before everything else.
       if (find.complete && next.meta.dataLinksCheckedAt !== now) {
         next = { ...next, meta: { ...next.meta, dataLinksCheckedAt: now } };
       }
