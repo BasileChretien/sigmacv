@@ -115,8 +115,10 @@ function parseRecord(hit: Record<string, any>): EuropePmcRecord {
   return out;
 }
 
-/** One search for up to {@link SEARCH_BATCH_SIZE} DOIs; empty on any failure. */
-async function searchBatch(dois: readonly string[]): Promise<Array<[string, EuropePmcRecord]>> {
+/** One search for up to {@link SEARCH_BATCH_SIZE} DOIs; null when it was not answered. */
+async function searchBatch(
+  dois: readonly string[],
+): Promise<Array<[string, EuropePmcRecord]> | null> {
   const url = new URL(`${EUROPEPMC_API}/search`);
   url.searchParams.set("query", dois.map((d) => `DOI:"${d}"`).join(" OR "));
   url.searchParams.set("resultType", "core");
@@ -132,31 +134,39 @@ async function searchBatch(dois: readonly string[]): Promise<Array<[string, Euro
       retries: RETRIES,
     });
     const body = await boundedBody(res, MAX_SEARCH_BYTES);
-    if (body === null) return [];
-    const results = asList(asRecord(asRecord(JSON.parse(body))?.resultList)?.result);
-    return results.flatMap((raw): Array<[string, EuropePmcRecord]> => {
+    const resultList = body === null ? undefined : asRecord(asRecord(JSON.parse(body))?.resultList);
+    if (!resultList) {
+      logger.warn("europepmc.search_failed", { status: res.status });
+      return null;
+    }
+    return asList(resultList.result).flatMap((raw): Array<[string, EuropePmcRecord]> => {
       const hit = asRecord(raw);
       const doi = normDoi(str(hit?.doi));
       return hit && doi ? [[doi, parseRecord(hit)]] : [];
     });
   } catch (err) {
     logger.warn("europepmc.search_failed", { err });
-    return [];
+    return null;
   }
+}
+
+/** What the searches said about the DOIs asked for, keyed by normalized DOI. */
+export interface EuropePmcSearch {
+  records: Map<string, EuropePmcRecord>;
+  /** DOIs whose search failed: nothing is known about them, not even that they are not indexed. */
+  unanswered: Set<string>;
 }
 
 /**
  * The Europe PMC records (PMID/PMCID + `hasData` and the other open-science
  * flags) of `dois`, keyed by normalized DOI, {@link SEARCH_BATCH_SIZE} per
- * request. A work that isn't indexed, a malformed DOI and a failed request are
- * all simply absent (fail-soft). A hit is kept only under the DOI the record
- * itself carries, so a fuzzy match never attaches a stranger's PMID; when a DOI
+ * request. A work that isn't indexed and a malformed DOI are simply absent; the
+ * DOIs of a failed request are listed as `unanswered` (fail-soft: nothing throws).
+ * A hit is kept only under the DOI the record itself carries, so a fuzzy match never attaches a stranger's PMID; when a DOI
  * has several records the first wins, unless only a later one has a PMID. Cached
  * 24h: the identifiers never change and the flags move slowly.
  */
-export async function fetchEuropePmcByDois(
-  dois: readonly string[],
-): Promise<Map<string, EuropePmcRecord>> {
+export async function fetchEuropePmcByDois(dois: readonly string[]): Promise<EuropePmcSearch> {
   const wanted = [
     ...new Set(dois.map((d) => normDoi(d)).filter((d): d is string => !!d && queryable(d))),
   ];
@@ -164,14 +174,15 @@ export async function fetchEuropePmcByDois(
   for (let i = 0; i < wanted.length; i += SEARCH_BATCH_SIZE) {
     batches.push(wanted.slice(i, i + SEARCH_BATCH_SIZE));
   }
-  const found = (await Promise.all(batches.map(searchBatch))).flat();
+  const answers = await Promise.all(batches.map(searchBatch));
+  const unanswered = new Set(batches.filter((_, i) => answers[i] === null).flat());
   const asked = new Set(wanted);
-  const out = new Map<string, EuropePmcRecord>();
-  for (const [doi, record] of found) {
-    const held = out.get(doi);
-    if (asked.has(doi) && (!held || (!held.pmid && record.pmid))) out.set(doi, record);
+  const records = new Map<string, EuropePmcRecord>();
+  for (const [doi, record] of answers.flatMap((a) => a ?? [])) {
+    const held = records.get(doi);
+    if (asked.has(doi) && (!held || (!held.pmid && record.pmid))) records.set(doi, record);
   }
-  return out;
+  return { records, unanswered };
 }
 
 /**

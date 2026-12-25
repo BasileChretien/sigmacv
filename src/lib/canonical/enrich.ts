@@ -25,7 +25,7 @@ import { fetchDataciteTitleYear } from "@/lib/datacite/client";
 import {
   fetchEuropePmcByDois,
   fetchEuropePmcDataLinks,
-  type EuropePmcRecord,
+  type EuropePmcSearch,
 } from "@/lib/europepmc/client";
 import { ICITE_BATCH_SIZE, fetchIciteByPmids, type IciteRecord } from "@/lib/icite/client";
 import { fetchReplicationsForDois } from "@/lib/forrt/client";
@@ -529,9 +529,9 @@ interface DataLinkFinds {
   hasData?: boolean;
   /**
    * False when a lookup did NOT complete — Crossref did not answer for the work,
-   * Europe PMC's data-links endpoint failed, or the breaker below was already
-   * open and it was skipped. Such a work keeps whatever the other lookups found but is NOT stamped as checked,
-   * so the rotation retries it next sync.
+   * Europe PMC's search or data-links endpoint failed, or the breaker below was
+   * already open and it was skipped. Such a work keeps whatever the other lookups
+   * found but is NOT stamped as checked (the retry order is the attempt stamp's).
    */
   complete: boolean;
 }
@@ -584,11 +584,12 @@ async function fetchDataLinksUnderBreaker(
 async function lookupDataLinks(
   t: DataLinkTarget,
   works: CrossrefWorks,
-  records: ReadonlyMap<string, EuropePmcRecord>,
+  search: EuropePmcSearch,
   breaker: DataLinksBreaker,
 ): Promise<DataLinkFinds> {
   const work = workFor(works, t.doi);
-  const record = records.get(normDoi(t.doi) ?? "");
+  const doi = normDoi(t.doi) ?? "";
+  const record = search.records.get(doi);
   const pmid = record?.pmid ?? t.pmid;
   const tryEuropePmc = Boolean(pmid) && (record ? record.hasData !== false : true);
   const europepmc = tryEuropePmc ? await fetchDataLinksUnderBreaker(pmid!, breaker) : [];
@@ -601,7 +602,7 @@ async function lookupDataLinks(
     links,
     pmid: record?.pmid,
     hasData: record?.hasData,
-    complete: europepmc !== null && work !== undefined,
+    complete: europepmc !== null && work !== undefined && !search.unanswered.has(doi),
   };
 }
 
@@ -630,9 +631,9 @@ async function lookupDataLinks(
  * Two guards keep a dead upstream from stalling the sync (2026-09-07 incident):
  * the pass runs under {@link ENRICH_PASS_BUDGET_MS}, and Europe PMC's
  * data-links endpoint is circuit-broken for the rest of the pass after
- * {@link DATA_LINKS_BREAKER_THRESHOLD} consecutive failures. A work whose
- * data-links lookup failed or was skipped is not CHECKED (only a fully-completed
- * lookup is), so the rotation retries it next sync — but it IS stamped as tried
+ * {@link DATA_LINKS_BREAKER_THRESHOLD} consecutive failures. A work whose search
+ * or data-links lookup failed or was skipped is not CHECKED (only a fully-completed
+ * lookup is) — but it IS stamped as tried
  * (`meta.dataLinksTriedAt`), which is what the rotation orders on: without that,
  * a work failing on every call would hold the head of the queue for ever and the
  * tail would never be reached (the failure that stalled the OA.Works pass).
@@ -646,10 +647,10 @@ export async function enrichCvWithDataLinks(
   if (targets.length === 0) return cv;
 
   const dois = targets.map((t) => t.doi);
-  const [works, records] = await Promise.all([crossref.load(dois), fetchEuropePmcByDois(dois)]);
+  const [works, search] = await Promise.all([crossref.load(dois), fetchEuropePmcByDois(dois)]);
   const breaker: DataLinksBreaker = { consecutiveFailures: 0, open: false, skipped: 0 };
   const { examined, results: finds } = await mapWithinBudget("dataLinks", targets, (t) =>
-    lookupDataLinks(t, works, records, breaker),
+    lookupDataLinks(t, works, search, breaker),
   );
   if (breaker.open) {
     logger.warn("europepmc.datalinks_circuit_open", {
@@ -677,9 +678,9 @@ export async function enrichCvWithDataLinks(
       if (next.meta.dataLinksTriedAt !== now) {
         next = { ...next, meta: { ...next.meta, dataLinksTriedAt: now } };
       }
-      // Only a work whose lookups ALL completed is CHECKED; one whose data-links
-      // call failed or was skipped by the open breaker is asked again on a later
-      // sync (its other finds are still kept), just not before everything else.
+      // Only a work whose lookups ALL completed is CHECKED; one whose search or
+      // data-links call failed, or was skipped by the open breaker, is asked again
+      // on a later sync (its other finds are still kept), just not before everything else.
       if (find.complete && next.meta.dataLinksCheckedAt !== now) {
         next = { ...next, meta: { ...next.meta, dataLinksCheckedAt: now } };
       }

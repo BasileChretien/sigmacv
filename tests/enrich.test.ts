@@ -75,13 +75,16 @@ function crossref(records: Record<string, CrossrefWork> = {}, unanswered: string
   return { load, asked: () => load.mock.calls.flatMap((c) => [...c[0]]) };
 }
 
-/** What the Europe PMC search answers per DOI (nothing by default). */
-function europepmc(answer: (doi: string) => object | null = () => null) {
+/** What the Europe PMC search answers per DOI (nothing by default), and the DOIs it fails on. */
+function europepmc(
+  answer: (doi: string) => object | null = () => null,
+  unanswered: readonly string[] = [],
+) {
   mocks.fetchEuropePmcByDois.mockReset();
-  mocks.fetchEuropePmcByDois.mockImplementation(
-    async (dois: readonly string[]) =>
-      new Map(dois.flatMap((d) => (answer(d) ? [[d, answer(d)] as const] : []))),
-  );
+  mocks.fetchEuropePmcByDois.mockImplementation(async (dois: readonly string[]) => ({
+    records: new Map(dois.flatMap((d) => (answer(d) ? [[d, answer(d)] as const] : []))),
+    unanswered: new Set(unanswered),
+  }));
 }
 const europepmcAsked = (): string[] =>
   mocks.fetchEuropePmcByDois.mock.calls.flatMap((c) => c[0] as string[]);
@@ -1083,6 +1086,22 @@ describe("enrichCvWithDataLinks — Europe PMC data-links circuit breaker", () =
     expect(item.meta.dataLinks).toBeUndefined();
     expect(item.meta.pmid).toBe("333");
     expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it("a failed Europe PMC search leaves its works unchecked, keeping what else was found", async () => {
+    europepmc(() => null, ["10.1234/0", "10.1234/1"]);
+    mocks.fetchEuropePmcDataLinks.mockResolvedValue([]);
+    const [w0, w1, w2] = doiWorks(3);
+    const cv = makeCv([w0!, { ...w1!, meta: { ...w1!.meta, pmid: "333" } }, w2!]);
+    const cr = crossref({ "10.1234/0": ZENODO_SUPPLEMENT });
+    const items = (await enrichCvWithDataLinks(cv, cr, NOW)).sections[0]!.items;
+
+    // Nobody said whether these two have data, even where a known PMID still got its links asked.
+    expect(items.map((it) => it.meta.dataLinksCheckedAt)).toEqual([undefined, undefined, NOW]);
+    // Tried all the same, so they cannot hold the head of the queue.
+    expect(items.map((it) => it.meta.dataLinksTriedAt)).toEqual([NOW, NOW, NOW]);
+    expect(items[0]!.meta.dataLinks).toEqual([ZENODO]);
+    expect(mocks.fetchEuropePmcDataLinks.mock.calls).toEqual([["333"]]);
   });
 
   it("orders by the last ATTEMPT, so a work answered long ago that now fails keeps moving back", async () => {
