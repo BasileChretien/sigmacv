@@ -10,6 +10,7 @@ vi.mock("@/lib/citeproc/bibliographyWorker", async (importOriginal) => ({
   formatOnWorker: mocks.formatOnWorker,
 }));
 
+import { registerStyleXml } from "@/lib/citeproc/assets";
 import { BibliographyTimeoutError } from "@/lib/citeproc/bibliographyWorker";
 import {
   bibliographyKey,
@@ -114,6 +115,28 @@ describe("warmBibliographies", () => {
     finish();
     await Promise.all(waiting);
     await expect(warmBibliographies([request(40)])).resolves.toBeUndefined();
+  });
+
+  // Custom styles sit in one map for the whole process, by id, and two CVs can hold
+  // different revisions of the same style.
+  it("formats every list of a CV in its own custom style, whatever is registered meanwhile", async () => {
+    registerStyleXml("shared-id", "<mine/>");
+    mocks.formatOnWorker.mockImplementation(async () => {
+      registerStyleXml("shared-id", "<theirs/>");
+      return answer("done");
+    });
+    await warmBibliographies([40, 40].map((n) => ({ ...request(n), styleKey: "shared-id" })));
+    expect(mocks.formatOnWorker.mock.calls.map(([job]) => job.styleXml)).toEqual([
+      "<mine/>",
+      "<mine/>",
+    ]);
+  });
+
+  it("formats a list that a CV prints twice only once", async () => {
+    const r = request(40);
+    mocks.formatOnWorker.mockResolvedValue(answer("once"));
+    await warmBibliographies([r, r]);
+    expect(mocks.formatOnWorker).toHaveBeenCalledTimes(1);
   });
 
   it("gives the room back when a CV fails", async () => {

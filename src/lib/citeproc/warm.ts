@@ -19,6 +19,7 @@ const MIN_WORKS = 30;
  * Works that may be waiting for the thread (or being formatted) when another CV
  * arrives: as many as the largest document allowed, about 2 minutes of work. Each
  * waiting CV is held in memory, so without a limit the queue could fill the server.
+ * For the same reason a CV asked for twice counts twice, although it is formatted once.
  */
 const MAX_WAITING_WORKS = 12_000;
 let waitingWorks = 0;
@@ -40,11 +41,14 @@ export const CITATIONS_RETRY_AFTER_SEC = "30";
 /** Bibliographies being formatted now, so the same one is not formatted twice. */
 const inFlight = new Map<string, Promise<RenderedEntry[]>>();
 
-function formatOnce(key: string, req: BibliographyRequest): Promise<RenderedEntry[]> {
+function formatOnce(
+  key: string,
+  { items, locale, outputFormat }: BibliographyRequest,
+  styleXml: string,
+): Promise<RenderedEntry[]> {
   const running = inFlight.get(key);
   if (running) return running;
-  const { items, styleKey, locale, outputFormat } = req;
-  const job = formatOnWorker({ items, styleXml: getStyleXml(styleKey), locale, outputFormat });
+  const job = formatOnWorker({ items, styleXml, locale, outputFormat });
   const tracked = job.finally(() => inFlight.delete(key));
   inFlight.set(key, tracked);
   return tracked;
@@ -69,14 +73,17 @@ export async function warmBibliographies(requests: BibliographyRequest[]): Promi
   if (works < MIN_WORKS) return;
   if (waitingWorks >= MAX_WAITING_WORKS) throw new CitationsBusyError();
 
-  const done: { key: string; entries: RenderedEntry[] }[] = [];
+  // Read before anything is awaited: custom styles are registered by id for the whole
+  // process, and another CV may register a different style under the same id meanwhile.
+  const jobs = wanted.map((w) => ({ ...w, styleXml: getStyleXml(w.req.styleKey) }));
+  const done = new Map<string, RenderedEntry[]>();
   let failure: unknown;
   waitingWorks += works;
   try {
     // One at a time, so that a CV refused for a timeout leaves nothing in the queue.
-    for (const { key, req, cached } of wanted) {
+    for (const { key, req, cached, styleXml } of jobs) {
       try {
-        done.push({ key, entries: cached ?? (await formatOnce(key, req)) });
+        done.set(key, cached ?? done.get(key) ?? (await formatOnce(key, req, styleXml)));
       } catch (err) {
         if (err instanceof BibliographyTimeoutError) throw err;
         failure = err;
@@ -88,6 +95,6 @@ export async function warmBibliographies(requests: BibliographyRequest[]): Promi
   // Stored together, with nothing awaited between here and the caller's render, so
   // another CV's bibliographies cannot push these out of the cache in the meantime.
   // The ones that were already cached are stored again for the same reason.
-  for (const { key, entries } of done) storeBibliography(key, entries);
+  for (const [key, entries] of done) storeBibliography(key, entries);
   if (failure) logger.warn("citeproc.worker_fallback", { err: failure });
 }

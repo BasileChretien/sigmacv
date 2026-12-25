@@ -107,8 +107,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ slug: st
   // protection). Cleared immediately when a slug is published.
   if (isKnownMiss(slug)) return notFound();
 
-  // Edits don't invalidate the page: they show within the cache's minute, which
-  // therefore runs from this read, not from the end of a render that may wait.
+  // Edits don't invalidate the page: they show once its minute in the cache is over,
+  // which therefore runs from this read, not from the end of a render that may wait.
+  // (A visitor who joins a render still running gets the CV that render read.)
   const readAt = Date.now();
   // resolveCoauthors: also resolve co-authors with their own public+indexable CV
   // (for the JSON-LD `knows` graph). Only this route needs it; the OG card skips it.

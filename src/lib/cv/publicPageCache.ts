@@ -10,7 +10,7 @@
  * Freshness: publish / unpublish / indexing changes call `invalidatePublicPage`
  * for immediate effect; owner edits and the scheduled re-sync reflect within the
  * TTL, which the route counts from when it READ the CV, not from the end of the
- * render. The public page is a scheduled "living" page (not real-time), so brief
+ * render (a visitor who joins a render still running gets the CV that render read). The public page is a scheduled "living" page (not real-time), so brief
  * staleness is acceptable and unpublish is never delayed.
  *
  * Single-process only (matches the MVP's single container). A flood spread
