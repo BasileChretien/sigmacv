@@ -15,7 +15,12 @@ Object.assign(process.env, {
     "ba8feb6a1dc35f25cef729f4f66c12be0f9cd345cd0ff893bde5c5f9915a24fd",
 });
 
-const mocks = vi.hoisted(() => ({ build: vi.fn(), render: vi.fn(), recordWorkFunders: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  build: vi.fn(),
+  render: vi.fn(),
+  warm: vi.fn(),
+  recordWorkFunders: vi.fn(),
+}));
 
 // Keep the REAL cvItemCount (pure, operates on the CV the mock returns); only
 // stub the DB-and-network build. projectCvForPreview runs for real.
@@ -29,12 +34,14 @@ vi.mock("@/lib/cv/sync", async (importOriginal) => ({
   buildCvFromOrcid: mocks.build,
 }));
 vi.mock("@/lib/render/html", () => ({ renderCvHtml: mocks.render }));
+vi.mock("@/lib/render/warmCitations", () => ({ warmCitations: mocks.warm }));
 // The OpenAlex funder crosswalk writer belongs to the AUTHENTICATED sync only:
 // spied here so the anonymous preview path can be shown never to reach it.
 vi.mock("@/lib/openalex/funders", () => ({ recordWorkFunders: mocks.recordWorkFunders }));
 
 import { buildCanonicalCv } from "@/lib/canonical/build";
-import { __resetOrcidPreviewCache } from "@/lib/cv/orcidPreviewCache";
+import { CitationsBusyError } from "@/lib/citeproc/warm";
+import { __resetOrcidPreviewCache, invalidateOrcidPreview } from "@/lib/cv/orcidPreviewCache";
 import { normalizeOrcidForPreview, previewCvFromOrcid } from "@/lib/cv/previewFromOrcid";
 import type { OpenAlexWork } from "@/lib/openalex/types";
 import worksFixture from "./fixtures/openalex-works.json";
@@ -60,6 +67,7 @@ const emptyCv = buildCanonicalCv({
 beforeEach(() => {
   mocks.build.mockReset();
   mocks.render.mockReset().mockReturnValue("<html>RENDERED</html>");
+  mocks.warm.mockReset().mockResolvedValue(undefined);
   mocks.recordWorkFunders.mockReset();
   __resetOrcidPreviewCache();
 });
@@ -103,6 +111,48 @@ describe("previewCvFromOrcid", () => {
     const r2 = await previewCvFromOrcid(ORCID);
     expect(r2).toMatchObject({ status: "ok", name: "Basile Chrétien" });
     expect(mocks.build).toHaveBeenCalledTimes(2); // rebuilt, not short-circuited by a cache
+  });
+
+  it("says it is busy when the citation queue is full, and keeps the built CV for the retry", async () => {
+    mocks.build.mockResolvedValue({ cv: okCv, report: { sourceCounts: { openalex: 3 } } });
+    mocks.warm.mockRejectedValueOnce(new CitationsBusyError());
+    expect(await previewCvFromOrcid(ORCID)).toEqual({ status: "busy", orcid: ORCID });
+    expect(await previewCvFromOrcid(ORCID)).toMatchObject({
+      status: "ok",
+      name: "Basile Chrétien",
+      sourceCounts: { openalex: 3 },
+    });
+    expect(mocks.build).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns a retryable error, and keeps nothing, when the render itself fails", async () => {
+    mocks.build.mockResolvedValue({ cv: okCv, report: {} });
+    mocks.render.mockImplementationOnce(() => {
+      throw new Error("boom");
+    });
+    expect(await previewCvFromOrcid(ORCID)).toEqual({ status: "error", orcid: ORCID });
+    expect((await previewCvFromOrcid(ORCID)).status).toBe("ok");
+    expect(mocks.build).toHaveBeenCalledTimes(2);
+  });
+
+  it("builds again when the owner corrected something before the retry", async () => {
+    mocks.build.mockResolvedValue({ cv: okCv, report: {} });
+    mocks.warm.mockRejectedValueOnce(new CitationsBusyError());
+    await previewCvFromOrcid(ORCID);
+    invalidateOrcidPreview(ORCID);
+    expect((await previewCvFromOrcid(ORCID)).status).toBe("ok");
+    expect(mocks.build).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not keep a CV that was corrected while it waited", async () => {
+    mocks.build.mockResolvedValue({ cv: okCv, report: {} });
+    mocks.warm.mockImplementationOnce(async () => {
+      invalidateOrcidPreview(ORCID);
+      throw new CitationsBusyError();
+    });
+    await previewCvFromOrcid(ORCID);
+    await previewCvFromOrcid(ORCID);
+    expect(mocks.build).toHaveBeenCalledTimes(2);
   });
 
   it("builds, projects, renders, and caches an ok preview", async () => {

@@ -54,6 +54,13 @@ function formatOnce(
   return tracked;
 }
 
+/** A bibliography's style and cache key, and its entries if they are cached. */
+function lookUp(req: BibliographyRequest) {
+  const styleXml = getStyleXml(req.styleKey);
+  const key = bibliographyKey(req, styleXml);
+  return { req, styleXml, key, cached: cachedBibliography(key) };
+}
+
 /**
  * Put these bibliographies in the cache `renderBibliography` reads, formatting the
  * missing ones on the worker thread. Fail-soft: if the thread cannot do it, nothing
@@ -62,26 +69,27 @@ function formatOnce(
  * thrown: neither document may be formatted on the main thread.
  */
 export async function warmBibliographies(requests: BibliographyRequest[]): Promise<void> {
-  const wanted = requests
-    .filter((r) => r.items.length > 0)
-    .map((req) => {
-      const key = bibliographyKey(req);
-      return { key, req, cached: cachedBibliography(key) };
-    });
+  let wanted: ReturnType<typeof lookUp>[];
+  try {
+    // Every style is read here, before anything is awaited: custom styles are
+    // registered by id for the whole process, and another CV may register a different
+    // style under the same id meanwhile.
+    wanted = requests.filter((r) => r.items.length > 0).map(lookUp);
+  } catch (err) {
+    logger.warn("citeproc.worker_fallback", { err });
+    return;
+  }
   const missing = wanted.filter((w) => !w.cached);
   const works = missing.reduce((n, w) => n + w.req.items.length, 0);
   if (works < MIN_WORKS) return;
   if (waitingWorks >= MAX_WAITING_WORKS) throw new CitationsBusyError();
 
-  // Read before anything is awaited: custom styles are registered by id for the whole
-  // process, and another CV may register a different style under the same id meanwhile.
-  const jobs = wanted.map((w) => ({ ...w, styleXml: getStyleXml(w.req.styleKey) }));
   const done = new Map<string, RenderedEntry[]>();
   let failure: unknown;
   waitingWorks += works;
   try {
     // One at a time, so that a CV refused for a timeout leaves nothing in the queue.
-    for (const { key, req, cached, styleXml } of jobs) {
+    for (const { key, req, cached, styleXml } of wanted) {
       try {
         done.set(key, cached ?? done.get(key) ?? (await formatOnce(key, req, styleXml)));
       } catch (err) {
