@@ -135,6 +135,19 @@ describe("previewCvFromOrcid", () => {
     expect(mocks.build).toHaveBeenCalledTimes(2);
   });
 
+  it("builds again once a retry's render has failed: the kept CV may be the cause", async () => {
+    mocks.build.mockResolvedValue({ cv: okCv, report: {} });
+    mocks.warm.mockRejectedValueOnce(new CitationsBusyError());
+    expect((await previewCvFromOrcid(ORCID)).status).toBe("busy");
+    mocks.render.mockImplementationOnce(() => {
+      throw new Error("boom");
+    });
+    expect((await previewCvFromOrcid(ORCID)).status).toBe("error");
+    expect(mocks.build).toHaveBeenCalledTimes(1);
+    expect((await previewCvFromOrcid(ORCID)).status).toBe("ok");
+    expect(mocks.build).toHaveBeenCalledTimes(2);
+  });
+
   it("builds again when the owner corrected something before the retry", async () => {
     mocks.build.mockResolvedValue({ cv: okCv, report: {} });
     mocks.warm.mockRejectedValueOnce(new CitationsBusyError());

@@ -3,7 +3,22 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   formatOnWorker: vi.fn(),
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+  hashed: vi.fn(),
 }));
+vi.mock("node:crypto", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:crypto")>();
+  const createHash = (algorithm: string) => {
+    const hash = real.createHash(algorithm);
+    const update = hash.update.bind(hash) as (data: string) => typeof hash;
+    return Object.assign(hash, {
+      update: (data: string) => {
+        mocks.hashed(data);
+        return update(data);
+      },
+    });
+  };
+  return { ...real, createHash };
+});
 vi.mock("@/lib/log", () => ({ logger: mocks.log }));
 vi.mock("@/lib/citeproc/assets", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/citeproc/assets")>();
@@ -146,6 +161,14 @@ describe("warmBibliographies", () => {
     expect(cached(r)).toEqual(answer("<v2/>"));
     registerStyleXml("revised", "<v1/>");
     expect(cached(r)).toEqual(answer("<v1/>"));
+  });
+
+  it("hashes a style once for all the lists of a CV: a custom one can be large", () => {
+    const style = `<style>${"x".repeat(1000)}</style>`;
+    mocks.hashed.mockClear();
+    const keys = [40, 40, 40].map((n) => bibliographyKey(request(n), style));
+    expect(new Set(keys).size).toBe(3);
+    expect(mocks.hashed.mock.calls.filter(([data]) => data.includes("xxxx"))).toHaveLength(1);
   });
 
   it("tells two lists apart that a weak checksum would not", () => {

@@ -38,6 +38,16 @@ export interface BibliographyRequest {
   outputFormat: CiteprocOutputFormat;
 }
 
+const sha256 = (text: string) => createHash("sha256").update(text).digest("base64");
+
+/** The last style hashed. A CV's lists share one, and a custom style can be large. */
+let lastStyle = { xml: "", hash: sha256("") };
+
+function styleHash(xml: string): string {
+  if (xml !== lastStyle.xml) lastStyle = { xml, hash: sha256(xml) };
+  return lastStyle.hash;
+}
+
 /**
  * The cache key of a bibliography. It covers the CONTENT of the style, because custom
  * styles are registered by id and two CVs can hold different revisions of one. A
@@ -48,9 +58,7 @@ export function bibliographyKey(
   { items, styleKey, locale, outputFormat }: BibliographyRequest,
   styleXml: string = getStyleXml(styleKey),
 ): string {
-  return createHash("sha256")
-    .update(JSON.stringify([styleXml, locale, outputFormat, items]))
-    .digest("base64");
+  return sha256(JSON.stringify([styleHash(styleXml), locale, outputFormat, items]));
 }
 
 /** A bibliography formatted earlier, if it is still in the cache. */
