@@ -2,6 +2,7 @@ import { buildCvFromOrcid, cvItemCount, type SourceProgress } from "@/lib/cv/syn
 import { projectCvForPreview } from "@/lib/cv/publicProjection";
 import { applyOwnerCorrections } from "@/lib/cv/ownerCorrections";
 import { fetchOwnerCorrections } from "@/lib/cv/fetchOwnerCorrections";
+import { CitationsBusyError } from "@/lib/citeproc/warm";
 import { renderCvHtml } from "@/lib/render/html";
 import { warmCitations } from "@/lib/render/warmCitations";
 import { validOrcidOrNull } from "@/lib/orcid/validate";
@@ -11,16 +12,20 @@ import type { CanonicalCv } from "@/lib/canonical/schema";
 import {
   dedupeOrcidPreview,
   getCachedOrcidPreview,
+  getUnrenderedPreview,
   isKnownEmptyPreview,
+  keepUnrenderedPreview,
   rememberEmptyPreview,
   orcidPreviewEpoch,
   setCachedOrcidPreview,
+  type UnrenderedPreview,
 } from "@/lib/cv/orcidPreviewCache";
 
 /** The outcome of an anonymous ORCID preview: a built CV (the object the
  *  interactive editor loads, plus a first-paint render), a valid-but-unknown
- *  ORCID (nothing to show), a transient build failure (retryable), or an
- *  un-parseable / checksum-invalid input. */
+ *  ORCID (nothing to show), a transient build failure (retryable), a server too busy
+ *  to format the citations (retryable, the built CV is kept), or an un-parseable /
+ *  checksum-invalid input. */
 export type PreviewResult =
   | {
       status: "ok";
@@ -33,6 +38,7 @@ export type PreviewResult =
     }
   | { status: "empty"; orcid: string }
   | { status: "error"; orcid: string }
+  | { status: "busy"; orcid: string }
   | { status: "invalid" };
 
 /** Normalize a raw ORCID input to its canonical `0000-0000-0000-000X` form, or
@@ -41,6 +47,28 @@ export type PreviewResult =
  *  non-existent iD). */
 export function normalizeOrcidForPreview(raw: string): string | null {
   return validOrcidOrNull(raw);
+}
+
+/** Render a built CV and cache the result; when the server is busy, keep the CV. */
+async function renderPreview(
+  orcid: string,
+  built: UnrenderedPreview,
+  epoch: number,
+): Promise<PreviewResult> {
+  const { name, cv, sourceCounts, builtAt } = built;
+  try {
+    await warmCitations(cv, "html");
+    const html = renderCvHtml(cv);
+    setCachedOrcidPreview(orcid, { html, name, cv, sourceCounts }, builtAt, epoch);
+    return { status: "ok", orcid, name, html, cv, sourceCounts };
+  } catch (err) {
+    if (err instanceof CitationsBusyError) {
+      keepUnrenderedPreview(orcid, built, epoch);
+      return { status: "busy", orcid };
+    }
+    logger.warn("preview.build_failed", { err });
+    return { status: "error", orcid };
+  }
 }
 
 /**
@@ -92,6 +120,8 @@ export async function previewCvFromOrcid(
     // runs, the epoch moves and the writes below are dropped rather than
     // overwriting the invalidation with pre-correction output.
     const epoch = orcidPreviewEpoch(orcid);
+    const kept = getUnrenderedPreview(orcid);
+    if (kept) return renderPreview(orcid, kept, epoch);
     try {
       const { cv, report } = await buildCvFromOrcid({ orcid, onProgress: opts?.onProgress });
       // If this iD belongs to a SigmaCV account, honour the researcher's own
@@ -116,14 +146,12 @@ export async function previewCvFromOrcid(
         rememberEmptyPreview(orcid, Date.now(), epoch);
         return { status: "empty", orcid };
       }
-      await warmCitations(projected, "html");
-      const html = renderCvHtml(projected);
       const { sourceCounts } = report;
-      setCachedOrcidPreview(orcid, { html, name, cv: projected, sourceCounts }, Date.now(), epoch);
-      return { status: "ok", orcid, name, html, cv: projected, sourceCounts };
+      const built = { name, cv: projected, sourceCounts, builtAt: Date.now() };
+      return await renderPreview(orcid, built, epoch);
     } catch (err) {
       // ANY throw here — a transient upstream build failure (OpenAlex
-      // author-resolve throws on a non-200) OR an unexpected projection/render
+      // author-resolve throws on a non-200) OR an unexpected projection
       // error — is a retryable "error". We never touch the negative cache, so a
       // passing hiccup can't hide a real record for the miss TTL.
       logger.warn("preview.build_failed", { err });

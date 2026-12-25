@@ -5,12 +5,16 @@ const mocks = vi.hoisted(() => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 vi.mock("@/lib/log", () => ({ logger: mocks.log }));
+vi.mock("@/lib/citeproc/assets", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/citeproc/assets")>();
+  return { ...real, getStyleXml: vi.fn(real.getStyleXml) };
+});
 vi.mock("@/lib/citeproc/bibliographyWorker", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/citeproc/bibliographyWorker")>()),
   formatOnWorker: mocks.formatOnWorker,
 }));
 
-import { registerStyleXml } from "@/lib/citeproc/assets";
+import { getStyleXml, registerStyleXml } from "@/lib/citeproc/assets";
 import { BibliographyTimeoutError } from "@/lib/citeproc/bibliographyWorker";
 import {
   bibliographyKey,
@@ -130,6 +134,36 @@ describe("warmBibliographies", () => {
       "<mine/>",
       "<mine/>",
     ]);
+  });
+
+  it("does not mix up two revisions of a style that share an id", async () => {
+    const r = { ...request(40), styleKey: "revised" };
+    mocks.formatOnWorker.mockImplementation(async ({ styleXml }) => answer(styleXml));
+    registerStyleXml("revised", "<v1/>");
+    const first = warmBibliographies([r]);
+    registerStyleXml("revised", "<v2/>");
+    await Promise.all([first, warmBibliographies([r])]);
+    expect(cached(r)).toEqual(answer("<v2/>"));
+    registerStyleXml("revised", "<v1/>");
+    expect(cached(r)).toEqual(answer("<v1/>"));
+  });
+
+  it("tells two lists apart that a weak checksum would not", () => {
+    // "Ab" and "BA" have the same 32-bit djb2 hash.
+    const titled = (title: string) => ({
+      ...request(0),
+      items: [{ id: "x", type: "book", title }] as BibliographyRequest["items"],
+    });
+    expect(bibliographyKey(titled("Ab"))).not.toBe(bibliographyKey(titled("BA")));
+  });
+
+  it("leaves it to the render when a style cannot be read", async () => {
+    vi.mocked(getStyleXml).mockImplementationOnce(() => {
+      throw new Error("EMFILE");
+    });
+    await expect(warmBibliographies([request(40)])).resolves.toBeUndefined();
+    expect(mocks.formatOnWorker).not.toHaveBeenCalled();
+    expect(mocks.log.warn).toHaveBeenCalledWith("citeproc.worker_fallback", expect.anything());
   });
 
   it("formats a list that a CV prints twice only once", async () => {
