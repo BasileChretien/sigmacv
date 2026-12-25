@@ -7,6 +7,7 @@ import { cvCslItems } from "./csljson";
 import { renderCvHtml } from "./html";
 import { cvSlug } from "./slug";
 import type { Renderer, RenderInput, RenderResult } from "./types";
+import { warmCitations } from "./warmCitations";
 
 /**
  * RO-Crate export — packages the CV and its representations as a Research Object
@@ -125,6 +126,7 @@ export async function renderCvRoCrate(cv: CanonicalCv): Promise<Buffer> {
 export const rocrateRenderer: Renderer = {
   format: "ro-crate",
   async render({ cv }: RenderInput): Promise<RenderResult> {
+    await warmCitations(cv, "html");
     return {
       format: "ro-crate",
       mimeType: "application/zip",

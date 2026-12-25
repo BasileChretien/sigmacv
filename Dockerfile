@@ -97,6 +97,8 @@ COPY --from=builder /app/public ./public
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/prisma.config.ts ./prisma.config.ts
 COPY --from=builder /app/src/lib/citeproc/assets ./src/lib/citeproc/assets
+# The citation worker thread (bibliographyWorker.ts), also loaded from disk.
+COPY --from=builder /app/src/lib/citeproc/worker ./src/lib/citeproc/worker
 # playwright-core loads browsers.json via a dynamic require that Next's output
 # file tracer can drop; without it `require("playwright")` throws and every PDF
 # export 500s. next.config.ts pins it into the trace, but copy it explicitly

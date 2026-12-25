@@ -18,6 +18,7 @@ import type { PreparedSection } from "./prepare";
 import { cvSlug } from "./slug";
 import { verifiedSuffix } from "./textMarks";
 import type { Renderer, RenderInput, RenderResult } from "./types";
+import { warmCitations } from "./warmCitations";
 
 /**
  * ───────────────────────────────────────────────────────────────────────────
@@ -193,6 +194,12 @@ function narrativeBlocks(cv: CanonicalCv): string[] {
     });
 }
 
+/** The CV under the preset's display choices (limit / order / peer-reviewed-only),
+ *  so the export matches what the in-app preset would show. */
+function cvForPreset(cv: CanonicalCv, funderId: GrantPresetId): CanonicalCv {
+  return { ...cv, display: { ...cv.display, ...GRANT_PRESETS[funderId].display } };
+}
+
 /**
  * Render a CV as a funder-structured Markdown draft for `funderId`.
  *
@@ -207,13 +214,8 @@ export function renderGrantCv(cv: CanonicalCv, funderId: GrantPresetId): string 
   const owner = cv.owner;
 
   // The publications list goes through the SAME citeproc text + ordering + the
-  // preset's `publicationsLimit` as every other format. Apply the preset's
-  // display choices (limit / order / peer-reviewed-only) for THIS render so the
-  // export matches what the in-app preset would show.
-  const cvForRender: CanonicalCv = {
-    ...cv,
-    display: { ...cv.display, ...preset.display },
-  };
+  // preset's `publicationsLimit` as every other format.
+  const cvForRender = cvForPreset(cv, funderId);
   const prepared = prepareSections(cvForRender, "text");
 
   // ── Header ────────────────────────────────────────────────────────────────
@@ -287,6 +289,7 @@ function grantRenderer(funderId: GrantPresetId): Renderer {
   return {
     format: funderId,
     async render({ cv }: RenderInput): Promise<RenderResult> {
+      await warmCitations(cvForPreset(cv, funderId), "text");
       return {
         format: funderId,
         mimeType: "text/markdown; charset=utf-8",

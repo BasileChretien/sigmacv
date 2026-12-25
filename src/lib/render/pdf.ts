@@ -1,6 +1,7 @@
 import { chromium } from "playwright";
 import { cvSlug, renderCvHtml } from "./html";
 import type { Renderer, RenderInput, RenderResult } from "./types";
+import { warmCitations } from "./warmCitations";
 
 // Cap concurrent Chromium instances so a burst of export requests can't OOM the
 // VPS. Excess requests fail fast rather than piling up browser processes.
@@ -56,6 +57,7 @@ export const pdfRenderer: Renderer = {
     // otherwise leak a slot and, after PDF_CONCURRENCY_LIMIT such errors,
     // permanently wedge PDF export.
     try {
+      await warmCitations(cv, "html");
       const html = renderCvHtml(cv, opts);
       const browser = await chromium.launch({
         args: ["--no-sandbox", "--disable-dev-shm-usage"],

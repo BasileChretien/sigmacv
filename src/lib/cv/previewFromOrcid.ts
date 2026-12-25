@@ -3,6 +3,7 @@ import { projectCvForPreview } from "@/lib/cv/publicProjection";
 import { applyOwnerCorrections } from "@/lib/cv/ownerCorrections";
 import { fetchOwnerCorrections } from "@/lib/cv/fetchOwnerCorrections";
 import { renderCvHtml } from "@/lib/render/html";
+import { warmCitations } from "@/lib/render/warmCitations";
 import { validOrcidOrNull } from "@/lib/orcid/validate";
 import { isOrcidPreviewSuppressed } from "@/lib/cv/previewSuppression";
 import { logger } from "@/lib/log";
@@ -115,6 +116,7 @@ export async function previewCvFromOrcid(
         rememberEmptyPreview(orcid, Date.now(), epoch);
         return { status: "empty", orcid };
       }
+      await warmCitations(projected, "html");
       const html = renderCvHtml(projected);
       const { sourceCounts } = report;
       setCachedOrcidPreview(orcid, { html, name, cv: projected, sourceCounts }, Date.now(), epoch);

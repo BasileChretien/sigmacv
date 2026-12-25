@@ -16,6 +16,7 @@ import { profilePageJsonLd } from "@/lib/cv/publicJsonLd";
 import { publicMetaTags } from "@/lib/cv/publicMeta";
 import { signpostingLinkHeader } from "@/lib/cv/signposting";
 import { renderPublicCvHtml } from "@/lib/render/publicStyles";
+import { warmCitations } from "@/lib/render/warmCitations";
 import { absoluteUrl } from "@/lib/siteUrl";
 import { enforcePubPageRateLimit, isValidPublicSlug, tooManyRequests } from "../../pubRateLimit";
 import { publicNoticeResponse } from "../../noticePage";
@@ -104,6 +105,7 @@ export async function GET(
   // The stored ledger, with its view-dependent line ("retracted works shown")
   // recomputed for THIS view — the reader view forces retracted works visible.
   const ledger = snap.ledger ? ledgerForView(snap.ledger, viewCv) : undefined;
+  await warmCitations(viewCv, "html");
   let html = renderPublicCvHtml(viewCv, {
     attribution: true,
     provenanceLedger: ledger,
