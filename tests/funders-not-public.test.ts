@@ -133,12 +133,14 @@ describe("the self-archiving programme never reaches a public surface", () => {
 
   it("runs the OA.Works and repository passes in the owner sync only — never in the build the anonymous preview shares", () => {
     const sync = readFileSync(join(ROOT, "src/lib/cv/sync.ts"), "utf8");
-    const buildStart = sync.indexOf("export async function buildCvFromOrcid");
+    const builder = readFileSync(join(ROOT, "src/lib/cv/buildFromOrcid.ts"), "utf8");
+    const buildStart = builder.indexOf("export async function buildCvFromOrcid");
     const ownerStart = sync.indexOf("export async function syncCvForUser");
     const ownerEnd = sync.indexOf("export async function", ownerStart + 1);
     expect(buildStart).toBeGreaterThan(0);
-    expect(ownerStart).toBeGreaterThan(buildStart);
-    const build = sync.slice(buildStart, ownerStart);
+    expect(ownerStart).toBeGreaterThan(0);
+    // The whole module, imports included: the preview shares all of it.
+    const build = builder;
     const owner = sync.slice(ownerStart, ownerEnd);
     expect(build.length).toBeGreaterThan(2000);
     expect(build).not.toContain("enrichCvWithSelfArchiving");
