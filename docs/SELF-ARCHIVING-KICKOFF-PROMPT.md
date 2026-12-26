@@ -79,8 +79,8 @@ WHERE THE CODE IS (verified 2026-09-15 on main defd32e)
   oaIsOpen, oaUrl, license, pmid, funders[{id,name,awardId}],
   workInstitutions (the OWNER's own affiliation ROR ids on that paper, from
   build.ts `selfWorkInstitutions`), plus the usual csl. ISSN is NOT stored.
-- Build: src/lib/canonical/build.ts ~line 2075-2100 (where oaStatus/oaIsOpen/
-  oaUrl/license/pmid are set from the OpenAlex work; `workOaUrl` ~1672).
+- Build: `buildWorkCvItem` in src/lib/canonical/builders/workItem.ts (where oaStatus/oaIsOpen/
+  oaUrl/license/pmid are set from the OpenAlex work; `workOaUrl` is there too).
   OpenAlex types: src/lib/openalex/types.ts (`OpenAlexWork.open_access`,
   `primary_location`, `best_oa_location`; `OpenAlexSource.issn_l`,
   `OpenAlexSource.type`; the `locations[]` array is NOT typed/selected yet —

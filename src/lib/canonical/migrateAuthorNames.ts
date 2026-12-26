@@ -7,7 +7,7 @@ import type { CslName } from "@/types/csl";
  *
  * New syncs get clean names at the source (`openalex/authorNames.ts`, `toCslName`),
  * but a DOI-claimed work and an ORCID-discovered candidate are CARRIED across a
- * re-sync, never rebuilt (`isCarriableUserItem` in build.ts), so a name stored as
+ * re-sync, never rebuilt (`isCarriableUserItem` in builders/carryOver.ts), so a name stored as
  * "Basile ChréTien" would stay that way for good; and a work that IS rebuilt keeps
  * its stored names until its next sync. So each CSL author / editor name is
  * cleaned (`cleanCslName`: casing, encoding, U+FFFD, spacing), and so are the

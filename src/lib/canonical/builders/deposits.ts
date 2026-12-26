@@ -126,7 +126,7 @@ export function extendsDepositDoi(doi: string, parents: ReadonlySet<string>): bo
 
 /**
  * The DataCite/OpenAIRE deposit ENTRIES that feed the Datasets and Software
- * sections (split by recorded type afterwards — see {@link isSoftwareItem}).
+ * sections (split by recorded type afterwards — see `isSoftwareItem` in ../softwareItem.ts).
  * DataCite is the primary source; OpenAIRE SUPPLEMENTS it (both ORCID-matched,
  * so auto-included), with anything DataCite already lists deduplicated by DOI.
  * Returned as one recency-ranked list so the two sections' dedupe against the
