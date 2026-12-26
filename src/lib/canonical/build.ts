@@ -24,6 +24,7 @@ export {
   makeSelfMatcher,
   selfNameVariants,
 } from "./builders/authorship";
+export { extendsDepositDoi } from "./builders/deposits";
 export { computeResearchAreas, deriveFirstPublicationYear } from "./builders/ownerContext";
 export { workOaUrl } from "./builders/workItem";
 export { buildCanonicalCv } from "./builders/assemble";

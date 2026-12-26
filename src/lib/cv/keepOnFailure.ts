@@ -1,4 +1,4 @@
-import { extendsDepositDoi } from "@/lib/canonical/builders/deposits";
+import { extendsDepositDoi } from "@/lib/canonical/build";
 import type { CanonicalCv, CvItem, CvSection } from "@/lib/canonical/schema";
 
 /**
