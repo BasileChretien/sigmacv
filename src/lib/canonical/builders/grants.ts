@@ -60,13 +60,6 @@ export function resolveFunderIds(
   };
 }
 
-/**
- * Grants & funding from the user's OWN ORCID funding records (person-attributed),
- * NOT OpenAlex paper-level awards (which are often co-authors'). Funder/award
- * identifiers come from ORCID's disambiguated organization + external ids, with
- * OpenAlex `awards[]` (matched by award number) filling a missing funder id only.
- * Manual entries are carried over.
- */
 /** "<title>, <funder> (<years>)" for a Crossref Grant Linking System grant. */
 function formatCrossrefGrantText(g: CrossrefGrant): string {
   const label = g.funderName ? `${g.title}, ${g.funderName}` : g.title;
@@ -89,6 +82,9 @@ function formatFunderGrantText(g: FunderGrant): string {
  *  - national funder grants (UKRI/NIH/NSF), matched by NAME + organization — added
  *    as REVIEW CANDIDATES (hidden by default, `meta.reviewFlag = "name-matched"`),
  *    never auto-included because there is no identifier match.
+ * OpenAlex paper-level awards are never listed as grants (they are often
+ * co-authors'): here they only fill a funder id or name ORCID lacks
+ * ({@link resolveFunderIds}).
  * Manual entries are carried over.
  */
 export function buildGrantsSection(

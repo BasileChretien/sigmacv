@@ -254,7 +254,7 @@ function isDepositFile(attr: any, doi: string): boolean {
  * (Dataverse lists nothing else there), and elsewhere only the parts whose DOI
  * extends the deposit's own. Not always the whole list: Harvard's older records
  * name some of their files or none, which is why the build also recognises a
- * file by its DOI extending a deposit's (`extendsDepositDoi` in canonical/build).
+ * file by its DOI extending a deposit's (`extendsDepositDoi` in canonical/builders/deposits.ts).
  */
 function fileDoisOf(attr: any, doi: string): string[] {
   const parts = relatedDoisOfKind(attr, HAS_PART_RELATION);

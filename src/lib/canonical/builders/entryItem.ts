@@ -25,7 +25,6 @@ export function itemDois(items: readonly CvItem[]): Set<string> {
   return out;
 }
 
-/** A non-citation item (position / grant) with curation preserved from prev. */
 /**
  * The verified-signal meta for an ORCID affiliation: `verified` when a trusted
  * organisation asserted it, plus that organisation's name when ORCID gave one.
@@ -36,6 +35,7 @@ export function verifiedMeta(e: OrcidPosition): { verified?: true; verifiedBy?: 
   return e.verifiedBy ? { verified: true, verifiedBy: e.verifiedBy } : { verified: true };
 }
 
+/** A non-citation item (position / grant) with curation preserved from prev. */
 export function makeEntryItem(
   id: string,
   source: CvItem["source"],
