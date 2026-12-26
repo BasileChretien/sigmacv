@@ -18,7 +18,7 @@ import { mapSection, bareDoi } from "./shared";
  * value — OR text equal to the current source text — CLEARS the override, so the
  * line reverts to the live source value. Pure + immutable; a no-op for an unknown
  * section/item id. Manual entries instead edit `displayText` directly via
- * {@link updateItemText}.
+ * `updateItemText` (items.ts).
  */
 export function setItemTextOverride(
   cv: CanonicalCv,

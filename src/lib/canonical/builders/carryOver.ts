@@ -113,7 +113,7 @@ export function pickDefined<T extends object, K extends keyof T>(
  *
  * `retracted` is deliberately NOT here: the works builder unions the carried
  * Crossref flag with OpenAlex's fresh `is_retracted` itself (see
- * {@link buildWorkCvItem}); the builders with no fresh signal add it explicitly.
+ * `buildWorkCvItem` in workItem.ts); the builders with no fresh signal add it explicitly.
  */
 const BOUNDED_ENRICHMENT_KEYS = [
   // NIH iCite (keyed by PMID)
