@@ -13,6 +13,7 @@ import { enrichCvWithDepositRepositories } from "@/lib/archiving/depositReposito
 import { enrichCvWithRepositoryCopies } from "@/lib/archiving/repositoryCopiesPass";
 import { enrichCvWithGuidelineCitations } from "@/lib/pubmed/guidelineCitationsPass";
 import { CanonicalCvSchema, safeParseCanonicalCv, type CanonicalCv } from "@/lib/canonical/schema";
+import { mergeOwnerEdits } from "@/lib/canonical/mergeEdits";
 import { recordWorkFunders } from "@/lib/openalex/funders";
 import { logCvSave } from "@/lib/research/log";
 import { safeParseSyncReport, type SyncReport } from "./syncReport";
@@ -24,7 +25,7 @@ import {
   currentRorKey,
 } from "@/lib/cv/cvColumns";
 import { CvNotFoundError } from "@/lib/cv/cvErrors";
-import { CvTooLargeError, MAX_TOTAL_CV_ITEMS, cvItemCount } from "@/lib/cv/cvSize";
+import { CvTooLargeError, MAX_TOTAL_CV_ITEMS, capCvItems, cvItemCount } from "@/lib/cv/cvSize";
 import { buildCvFromOrcid, type SyncResult } from "@/lib/cv/buildFromOrcid";
 
 // The CV's other operations live in the modules below; this one stays the single
@@ -87,6 +88,86 @@ interface SyncOptions {
   fallbackName?: string;
 }
 
+/** How often a sync tries its write again when the row changed under it. One try takes
+ *  milliseconds, so only a row written without pause would use them up. */
+const WRITE_ATTEMPTS = 5;
+
+/**
+ * Store what a sync built from `previous`, and return the document as stored. The
+ * build took seconds, in which the owner may have saved an edit, published or
+ * withdrawn: the row is read again here, what they changed is merged in, and the
+ * write lands only if the row is still the one read.
+ */
+async function storeSyncedCv(opts: {
+  userId: string;
+  id: string;
+  previous: CanonicalCv | null;
+  built: CanonicalCv;
+  report: SyncReport;
+}): Promise<CanonicalCv> {
+  const { userId, id, previous, built, report } = opts;
+  for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
+    const row = await prisma.cv.findUnique({
+      where: { userId },
+      select: { ...HARVEST_FLAGS, id: true, document: true, updatedAt: true },
+    });
+    const parsed = row ? safeParseCanonicalCv(row.document) : null;
+    const stored = parsed?.success ? parsed.data : null;
+    const cv = stored
+      ? capCvItems(mergeOwnerEdits(previous, stored, built), MAX_TOTAL_CV_ITEMS)
+      : built;
+
+    // The OAI affiliation-set key follows the document on every write (see
+    // `currentRorKey`): a re-sync that changes or drops the current position
+    // re-keys — or un-lists — the CV at once.
+    const currentRorId = currentRorKey(cv);
+    // What the OAI endpoint serves once this write lands, read against the publish
+    // flags as they stand NOW. A new row is not published, so it serves nothing.
+    const now = new Date();
+    const nextFlags = { ...(row ?? NOT_HARVESTABLE), currentRorId };
+    const floor = await readSetFloor(row?.id ?? null, row, nextFlags);
+    const harvest = harvestWrite(
+      nextFlags,
+      cv,
+      row ?? {},
+      () => (row ? harvestRecord(row, stored, now, floor.openBefore) : null),
+      now,
+      floor.openAfter,
+      floor.servedBeforeIn,
+    );
+    const data = {
+      document: cv as unknown as Prisma.InputJsonValue,
+      schemaVersion: cv.schemaVersion,
+      lastSyncedAt: new Date(),
+      lastSyncReport: report as unknown as Prisma.InputJsonValue,
+      currentRorId,
+      currentAffiliationName: affiliationSetName(cv),
+      visibleCurrentRorIds: visibleCurrentRorIds(cv),
+      institutionAggregates: aggregatesColumn(cv),
+      ...harvest.columns,
+    };
+    if (row) {
+      const { count } = await prisma.cv.updateMany({
+        where: { userId, updatedAt: row.updatedAt },
+        data,
+      });
+      if (count === 0) continue;
+    } else {
+      await prisma.cv.upsert({
+        where: { userId },
+        create: { id, userId, ...data },
+        update: data,
+      });
+    }
+    // What the write stopped serving is now a deleted record (oaiDeletions.ts),
+    // and a set it took across the floor moves its other members (oaiSetFloor.ts).
+    await applyOaiDeletions(harvest, now);
+    await applySetCrossings(floor, row?.id ?? id, now);
+    return cv;
+  }
+  throw new Error("The CV kept changing while its sync was being saved");
+}
+
 /**
  * Resolve OpenAlex author id(s) from the ORCID iD, (re)build the canonical object
  * preserving prior curation + display choices, and persist, along with a
@@ -129,65 +210,8 @@ export async function syncCvForUser(opts: SyncOptions): Promise<SyncResult> {
   // clinical citers typed through PubMed): one iCite call + spaced PubMed batches,
   // capped, budgeted, fail-soft (`pubmed/guidelineCitationsPass.ts`). Owner sync
   // only, like the three passes above; adds or removes no item.
-  const cv = await enrichCvWithGuidelineCitations(withCopies, getEnv().OPENALEX_MAILTO);
-
-  // The OAI affiliation-set key follows the document on every write (see
-  // `currentRorKey`): a re-sync that changes or drops the current position
-  // re-keys — or un-lists — the CV at once.
-  const currentRorId = currentRorKey(cv);
-  const currentAffiliationName = affiliationSetName(cv);
-  const visibleRorIds = visibleCurrentRorIds(cv);
-  const institutionAggregates = aggregatesColumn(cv);
-  // What the OAI endpoint serves once this write lands, read against the
-  // publish flags as they stand NOW: the build above took seconds and the
-  // upsert leaves the flags alone, so the owner may have published or withdrawn
-  // meanwhile. A new row is not published, so it serves nothing.
-  const now = new Date();
-  const flags = existing
-    ? await prisma.cv.findUnique({ where: { userId }, select: HARVEST_FLAGS })
-    : null;
-  const nextFlags = { ...(flags ?? NOT_HARVESTABLE), currentRorId };
-  const floor = await readSetFloor(existing ? id : null, flags, nextFlags);
-  const harvest = harvestWrite(
-    nextFlags,
-    cv,
-    flags ?? {},
-    () => (flags ? harvestRecord(flags, previous, now, floor.openBefore) : null),
-    now,
-    floor.openAfter,
-    floor.servedBeforeIn,
-  );
-  await prisma.cv.upsert({
-    where: { userId },
-    create: {
-      id,
-      userId,
-      document: cv as unknown as Prisma.InputJsonValue,
-      schemaVersion: cv.schemaVersion,
-      lastSyncedAt: new Date(),
-      lastSyncReport: report as unknown as Prisma.InputJsonValue,
-      currentRorId,
-      currentAffiliationName,
-      visibleCurrentRorIds: visibleRorIds,
-      institutionAggregates,
-      ...harvest.columns,
-    },
-    update: {
-      document: cv as unknown as Prisma.InputJsonValue,
-      schemaVersion: cv.schemaVersion,
-      lastSyncedAt: new Date(),
-      lastSyncReport: report as unknown as Prisma.InputJsonValue,
-      currentRorId,
-      currentAffiliationName,
-      visibleCurrentRorIds: visibleRorIds,
-      institutionAggregates,
-      ...harvest.columns,
-    },
-  });
-  // What the write stopped serving is now a deleted record (oaiDeletions.ts),
-  // and a set it took across the floor moves its other members (oaiSetFloor.ts).
-  await applyOaiDeletions(harvest, now);
-  await applySetCrossings(floor, id, now);
+  const complete = await enrichCvWithGuidelineCitations(withCopies, getEnv().OPENALEX_MAILTO);
+  const cv = await storeSyncedCv({ userId, id, previous, built: complete, report });
 
   // AFTER the write: the OpenAlex funder crosswalk for the funders printed on
   // the owner's works (the owner worklist's funder join reads it). Reference

@@ -28,12 +28,16 @@ const PAST_AUTOSAVE_MS = 2_000;
 
 interface PendingSave {
   displayName: string;
+  notes: string | undefined;
   succeed: () => Promise<void>;
   fail: () => Promise<void>;
 }
 
 /** Every PATCH /api/cv made so far; each stays in flight until the test ends it. */
 let saves: PendingSave[] = [];
+
+/** Ends the sync in flight with the document the server built. */
+let endSync: (cv: CanonicalCv) => Promise<void> = async () => {};
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
@@ -42,18 +46,19 @@ const edit = (name: string) => fireEvent.click(screen.getByRole("button", { name
 const savedNames = () => saves.map((s) => s.displayName);
 const statusLine = () => document.querySelector(".tb-status")?.textContent ?? "";
 
-function renderWorkspace() {
-  const initialCv = buildCanonicalCv({
-    id: "autosave",
-    resolved: {
-      orcid: "0000-0002-1825-0097",
-      authorIds: ["A1"],
-      displayName: "Before",
-      metrics: {},
-    },
-    works: [],
-    now: "2026-06-02T00:00:00.000Z",
-  });
+const initialCv = buildCanonicalCv({
+  id: "autosave",
+  resolved: {
+    orcid: "0000-0002-1825-0097",
+    authorIds: ["A1"],
+    displayName: "Before",
+    metrics: {},
+  },
+  works: [],
+  now: "2026-06-02T00:00:00.000Z",
+});
+
+function renderWorkspace({ autoSync = false } = {}) {
   render(
     <CvWorkspace
       initialCv={initialCv}
@@ -64,6 +69,7 @@ function renderWorkspace() {
       publicSlug={null}
       publicIndexable={false}
       signOutAction={async () => {}}
+      autoSyncOnLoad={autoSync}
     />,
   );
 }
@@ -74,12 +80,18 @@ beforeEach(() => {
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/api/cv/sync") {
+        return new Promise<Response>((resolve) => {
+          endSync = (cv) => act(async () => resolve(json({ cv })));
+        });
+      }
       if (url !== "/api/cv" || init?.method !== "PATCH") return Promise.resolve(json({}));
       const { document: saved } = JSON.parse(String(init.body)) as { document: CanonicalCv };
       return new Promise<Response>((resolve) => {
         const end = (response: Response) => act(async () => resolve(response));
         saves.push({
           displayName: saved.owner.displayName,
+          notes: saved.notes,
           succeed: () => end(json({ ok: true })),
           fail: () => end(json({ error: "Server is down" }, 500)),
         });
@@ -92,6 +104,39 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("CvWorkspace — a sync that ends while the owner edits", () => {
+  /** What the sync found, told apart by a field no edit here touches. */
+  const synced: CanonicalCv = { ...initialCv, notes: "from the sync" };
+
+  it("keeps an edit the server had not seen, and saves it with what the sync found", async () => {
+    renderWorkspace({ autoSync: true });
+    edit("edit 1");
+    await endSync(synced);
+    await wait(PAST_AUTOSAVE_MS);
+    expect(savedNames()).toEqual(["First edit"]);
+    expect(saves[0]!.notes).toBe("from the sync");
+  });
+
+  it("keeps an edit whose save reached the server too late for the sync", async () => {
+    renderWorkspace({ autoSync: true });
+    edit("edit 1");
+    await wait(PAST_AUTOSAVE_MS);
+    await saves[0]!.succeed();
+    await endSync(synced);
+    await wait(PAST_AUTOSAVE_MS);
+    expect(savedNames()).toEqual(["First edit", "First edit"]);
+    expect(saves[1]!.notes).toBe("from the sync");
+  });
+
+  it("saves nothing when nothing was edited", async () => {
+    renderWorkspace({ autoSync: true });
+    await endSync(synced);
+    await wait(10 * PAST_AUTOSAVE_MS);
+    expect(saves).toHaveLength(0);
+    expect(statusLine()).toContain(t("en-US", "syncedStatus"));
+  });
 });
 
 describe("CvWorkspace — autosave", () => {

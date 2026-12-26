@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { mergeOwnerEdits } from "@/lib/canonical/mergeEdits";
 import type { CanonicalCv } from "@/lib/canonical/schema";
 import { safeParseSyncReport, type SyncReport } from "@/lib/cv/syncReport";
 import { NO_INSTITUTION_PAGE, type InstitutionPageState } from "@/lib/cv/institutionConsent";
@@ -269,6 +270,9 @@ export default function CvWorkspace({
   const cvRef = useRef(cv);
   cvRef.current = cv;
   const savingRef = useRef(false);
+  // The last document the server is known to hold: what tells an edit from what a
+  // sync brings.
+  const storedRef = useRef(initialCv);
   // The document whose save last failed: the auto-save must not retry it.
   const failedSaveRef = useRef<CanonicalCv | null>(null);
   // Lets the sync banner jump the editor to a "to review" item across components.
@@ -361,6 +365,7 @@ export default function CvWorkspace({
   // and stay clean (no pending save) rather than marking the doc dirty.
   const handleClaimAdded = useCallback(
     (next: CanonicalCv) => {
+      storedRef.current = next;
       setCv(next);
       setDirty(false);
       showStatus(t(uiLocale, "savedStatus"), "ok");
@@ -377,6 +382,7 @@ export default function CvWorkspace({
     try {
       await apiFetch("/api/cv", "PATCH", { document: snapshot });
       failedSaveRef.current = null;
+      storedRef.current = snapshot;
       // Only report the document as saved if nothing was edited while the save
       // was in flight; otherwise the auto-save persists the newer one next.
       if (cvRef.current === snapshot) {
@@ -428,6 +434,9 @@ export default function CvWorkspace({
   }, [dirty, saving]);
 
   const handleSync = useCallback(async () => {
+    // As it was when the sync started: a save made since may have reached the
+    // server too late to be part of its answer.
+    const storedAtStart = storedRef.current;
     setSyncing(true);
     showStatus("");
     try {
@@ -435,10 +444,15 @@ export default function CvWorkspace({
         cv: CanonicalCv;
         report?: unknown;
       };
-      setCv(data.cv);
+      // A sync takes seconds, and runs by itself when the editor opens: what was
+      // edited meanwhile stays, and the auto-save stores it.
+      const onScreen = cvRef.current;
+      const next = onScreen ? mergeOwnerEdits(storedAtStart, onScreen, data.cv) : data.cv;
+      storedRef.current = data.cv;
+      setCv(next);
       // Shape-validated: a report the client can't parse degrades to "none".
       setSyncReport(safeParseSyncReport(data.report));
-      setDirty(false);
+      setDirty(next !== data.cv);
       setSyncError(false);
       showStatus(t(uiLocale, "syncedStatus"), "ok");
       void refreshPublishState();
