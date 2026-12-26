@@ -91,7 +91,8 @@ function luminaCss(_t: TemplateTheme): string {
     font-family: ui-serif, "Iowan Old Style", Georgia, serif;
     font-style: italic; font-weight: 400; color: var(--cv-ink-2); margin-top: 0.55rem; letter-spacing: 0.005em;
   }
-  header.cv-header .cv-ids a, ol.cv-bib > li a { color: var(--cv-accent-light); text-decoration: none; }
+  header.cv-header .cv-ids a, ol.cv-bib > li a { color: var(--cv-accent-light); }
+  header.cv-header .cv-ids a { text-decoration: none; }
   header.cv-header .cv-ids a:hover, ol.cv-bib > li a:hover { text-decoration: underline; text-underline-offset: 0.18em; }
   header.cv-header .cv-summary { color: var(--cv-ink-2); max-width: 60ch; }
   .cv-self {

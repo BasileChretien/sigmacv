@@ -348,7 +348,7 @@ const WORKSPACE_UI: Record<Locale, WorkspaceUiStrings> = {
     bulkSelectRow: "Select",
     dgLabel: "Email updates",
     dgHint:
-      "Email me when a re-sync changes my CV — at most one a month, only when something changed. Unsubscribe anytime.",
+      "SigmaCV checks the sources for you and emails you when it finds new entries: at most once a month, only when there is something new. Unsubscribe anytime.",
     dgFailed: "Could not update the email preference — please try again.",
     dgEmailLabel: "Send digests to",
     dgEmailSave: "Confirm address",
@@ -548,7 +548,8 @@ const WORKSPACE_UI: Record<Locale, WorkspaceUiStrings> = {
     bulkNoMatches: "没有符合筛选条件的条目。",
     bulkSelectRow: "选择",
     dgLabel: "邮件通知",
-    dgHint: "当重新同步更改我的简历时发邮件通知;每月最多一封,仅在有变化时发送,可随时退订。",
+    dgHint:
+      "SigmaCV 会为您检查数据源，发现新条目时发邮件通知：每月最多一封，仅在有新内容时发送，可随时退订。",
     dgFailed: "无法更新邮件设置——请重试。",
     dgEmailLabel: "摘要发送至",
     dgEmailSave: "确认地址",
@@ -737,7 +738,7 @@ const WORKSPACE_UI: Record<Locale, WorkspaceUiStrings> = {
     bulkSelectRow: "Seleccionar",
     dgLabel: "Avisos por correo",
     dgHint:
-      "Recibir un correo cuando una sincronización cambie mi CV: como máximo uno al mes y solo si hay cambios. Baja en cualquier momento.",
+      "SigmaCV consulta las fuentes por usted y le escribe cuando encuentra nuevas entradas: como máximo una vez al mes y solo si hay algo nuevo. Baja en cualquier momento.",
     dgFailed: "No se pudo actualizar la preferencia de correo; inténtelo de nuevo.",
     dgEmailLabel: "Enviar resúmenes a",
     dgEmailSave: "Confirmar dirección",
@@ -946,7 +947,7 @@ const WORKSPACE_UI: Record<Locale, WorkspaceUiStrings> = {
     bulkSelectRow: "Sélectionner",
     dgLabel: "Alertes e-mail",
     dgHint:
-      "Recevoir un e-mail quand une synchronisation modifie mon CV — au plus un par mois, seulement en cas de changement. Désinscription à tout moment.",
+      "SigmaCV consulte les sources pour vous et vous écrit quand il trouve de nouvelles entrées : au plus une fois par mois, seulement s’il y a du nouveau. Désinscription à tout moment.",
     dgFailed: "Impossible de mettre à jour la préférence e-mail — réessayez.",
     dgEmailLabel: "Envoyer les synthèses à",
     dgEmailSave: "Confirmer l’adresse",
@@ -1158,7 +1159,7 @@ const WORKSPACE_UI: Record<Locale, WorkspaceUiStrings> = {
     bulkSelectRow: "Auswählen",
     dgLabel: "E-Mail-Updates",
     dgHint:
-      "E-Mail erhalten, wenn eine Synchronisierung den CV ändert — höchstens eine pro Monat, nur bei Änderungen. Jederzeit abbestellbar.",
+      "SigmaCV prüft die Quellen für Sie und schreibt Ihnen, wenn neue Einträge gefunden werden: höchstens einmal im Monat, nur wenn es Neues gibt. Jederzeit abbestellbar.",
     dgFailed: "E-Mail-Einstellung konnte nicht gespeichert werden — bitte erneut versuchen.",
     dgEmailLabel: "Digests senden an",
     dgEmailSave: "Adresse bestätigen",
@@ -1365,7 +1366,7 @@ const WORKSPACE_UI: Record<Locale, WorkspaceUiStrings> = {
     bulkSelectRow: "選択",
     dgLabel: "メール通知",
     dgHint:
-      "再同期でCVが変わったときにメールで通知(変更があった場合のみ、月1通まで。いつでも解除可能)。",
+      "SigmaCVが公開データを確認し、新しい項目が見つかったときだけメールでお知らせします。多くても月1通で、いつでも解除できます。",
     dgFailed: "メール設定を更新できませんでした。もう一度お試しください。",
     dgEmailLabel: "ダイジェストの送信先",
     dgEmailSave: "アドレスを確認",
@@ -1570,7 +1571,7 @@ const WORKSPACE_UI: Record<Locale, WorkspaceUiStrings> = {
     bulkSelectRow: "Selecionar",
     dgLabel: "Avisos por e-mail",
     dgHint:
-      "Receber e-mail quando uma sincronização alterar meu CV — no máximo um por mês, apenas quando algo mudar. Cancele quando quiser.",
+      "O SigmaCV consulta as fontes para você e avisa por e-mail quando encontra novos itens: no máximo uma vez por mês, só quando há novidade. Cancele quando quiser.",
     dgFailed: "Não foi possível atualizar a preferência de e-mail — tente novamente.",
     dgEmailLabel: "Enviar resumos para",
     dgEmailSave: "Confirmar endereço",
@@ -1777,7 +1778,7 @@ const WORKSPACE_UI: Record<Locale, WorkspaceUiStrings> = {
     bulkSelectRow: "Seleziona",
     dgLabel: "Avvisi e-mail",
     dgHint:
-      "Ricevi un’e-mail quando una sincronizzazione modifica il CV — al massimo una al mese, solo in caso di modifiche. Disiscrizione in qualsiasi momento.",
+      "SigmaCV consulta le fonti per te e ti scrive quando trova nuove voci: al massimo una volta al mese, solo se c’è qualcosa di nuovo. Disiscrizione in qualsiasi momento.",
     dgFailed: "Impossibile aggiornare la preferenza e-mail: riprova.",
     dgEmailLabel: "Invia i riepiloghi a",
     dgEmailSave: "Conferma indirizzo",
@@ -1987,7 +1988,7 @@ const WORKSPACE_UI: Record<Locale, WorkspaceUiStrings> = {
     bulkSelectRow: "선택",
     dgLabel: "이메일 알림",
     dgHint:
-      "재동기화로 CV가 바뀌면 이메일로 알림 — 변경이 있을 때만 월 1회 이하로 발송됩니다. 언제든지 해지할 수 있습니다.",
+      "SigmaCV가 출처를 확인하여 새 항목을 찾으면 이메일로 알려 드립니다. 새 항목이 있을 때만 월 1회 이하로 발송되며 언제든지 해지할 수 있습니다.",
     dgFailed: "이메일 설정을 업데이트하지 못했습니다. 다시 시도해 주세요.",
     dgEmailLabel: "다이제스트 수신 주소",
     dgEmailSave: "주소 확인",
@@ -2186,7 +2187,7 @@ const WORKSPACE_UI: Record<Locale, WorkspaceUiStrings> = {
     bulkSelectRow: "Выбрать",
     dgLabel: "Почтовые уведомления",
     dgHint:
-      "Письмо, когда синхронизация меняет CV — не чаще раза в месяц и только при изменениях. Отписаться можно в любой момент.",
+      "SigmaCV проверяет источники за вас и пишет, когда находит новые записи: не чаще раза в месяц и только если есть новое. Отписаться можно в любой момент.",
     dgFailed: "Не удалось обновить настройку почты — попробуйте ещё раз.",
     dgEmailLabel: "Куда присылать дайджесты",
     dgEmailSave: "Подтвердить адрес",
