@@ -7,20 +7,25 @@ import { asLocale, type Locale } from "./index";
  * (data minimization + name-order pitfalls across locales).
  */
 export interface DigestEmailStrings {
-  /** Subject; {n} = number of changes (added + removed). */
+  /** Subject; {n} = number of new entries. Counts stand apart from the noun in
+   *  every count line, so no language needs plural forms. */
   dgSubject: string;
   dgGreeting: string;
   dgIntro: string;
-  /** Bullet lines; {n} substituted. */
+  /** Entries now on the CV, which ask nothing of the owner; {n} substituted. */
   dgAdded: string;
+  /** Entries carrying a review flag, which wait for a decision; {n} substituted. */
   dgReview: string;
-  dgRemoved: string;
   /** Continuation line under the (capped) title list. */
   dgMore: string;
-  /** Public-page CTA (only when the CV is published); the /p/ URL follows. */
+  /** Public-page link (only when the CV is published); the /p/ URL follows. */
   dgViewPage: string;
-  /** Call to action; the editor URL follows on its own line. */
+  /** Editor link when nothing waits for a decision; the URL follows. */
   dgCta: string;
+  /** Editor link when something does; the URL follows. */
+  dgCtaReview: string;
+  /** Why the person receives this, and how often. */
+  dgWhy: string;
   /** Unsubscribe lead-in; the one-click URL follows on its own line. */
   dgUnsub: string;
   // ── Contact-email confirmation (double opt-in) ─────────────────────────────
@@ -28,170 +33,244 @@ export interface DigestEmailStrings {
   /** Lead-in; the confirmation URL follows on its own line. */
   ceIntro: string;
   ceIgnore: string;
+  // ── The pages the mailed links land on ─────────────────────────────────────
+  unDone: string;
+  unInvalid: string;
+  ceDone: string;
+  ceInvalid: string;
+  linkBusy: string;
 }
 
 const DIGEST_EMAIL: Record<Locale, DigestEmailStrings> = {
   "en-US": {
-    dgSubject: "SigmaCV: {n} updates to your CV",
     dgGreeting: "Hello,",
-    dgIntro: "Your living CV picked up changes in the latest sync of the open record:",
-    dgAdded: "{n} new entries:",
-    dgReview: "{n} entries are waiting for your review",
-    dgRemoved: "{n} entries are no longer listed by the sources",
     dgMore: "…and {n} more",
     dgViewPage: "See it on your living public page:",
-    dgCta: "Review and curate them in the editor:",
     dgUnsub: "Stop these emails (one click):",
     ceSubject: "SigmaCV: confirm your notification email",
     ceIntro: "Click the link below to confirm this address for your re-sync digest emails:",
     ceIgnore: "If you didn't request this, just ignore this email — nothing will be sent.",
+    dgSubject: "SigmaCV: new entries found for your CV ({n})",
+    dgIntro: "SigmaCV checked the open sources for you and found new entries for your CV.",
+    dgAdded: "Added to your CV automatically, nothing to do: {n}",
+    dgReview: "Waiting for your decision: {n}",
+    dgCta: "Open your CV in the editor:",
+    dgCtaReview: "Decide on them in the editor:",
+    dgWhy:
+      "You asked for these emails. They come at most once a month, and only when something new was found.",
+    unDone: "The email updates are off. You will not receive any more of them.",
+    unInvalid: "This unsubscribe link is not valid.",
+    ceDone: "Your address is confirmed. The email updates will be sent to it.",
+    ceInvalid: "This confirmation link is not valid or has expired.",
+    linkBusy: "Too many requests. Please try again later.",
   },
   "zh-CN": {
-    dgSubject: "SigmaCV:您的简历有 {n} 处更新",
     dgGreeting: "您好,",
-    dgIntro: "您的动态简历在最近一次同步公开记录时有以下变化:",
-    dgAdded: "新增 {n} 条:",
-    dgReview: "{n} 条等待您审核",
-    dgRemoved: "{n} 条已不在数据源中",
     dgMore: "……另有 {n} 条",
     dgViewPage: "在您的动态公开页面查看:",
-    dgCta: "请在编辑器中查看并整理:",
     dgUnsub: "停止接收此类邮件(一键退订):",
     ceSubject: "SigmaCV:请确认您的通知邮箱",
     ceIntro: "请点击下方链接,确认使用此邮箱接收同步摘要邮件:",
     ceIgnore: "如果这不是您本人操作,请忽略此邮件,我们不会发送任何内容。",
+    dgSubject: "SigmaCV：为您的简历找到新条目（{n}）",
+    dgIntro: "SigmaCV 已为您检查开放数据源，并为您的简历找到了新条目。",
+    dgAdded: "已自动加入您的简历，无需操作：{n}",
+    dgReview: "等待您决定：{n}",
+    dgCta: "在编辑器中打开您的简历：",
+    dgCtaReview: "请在编辑器中作出决定：",
+    dgWhy: "您订阅了这些邮件。每月最多一封，且仅在发现新内容时发送。",
+    unDone: "邮件通知已关闭，您不会再收到此类邮件。",
+    unInvalid: "此退订链接无效。",
+    ceDone: "您的邮箱已确认，邮件通知将发送到该地址。",
+    ceInvalid: "此确认链接无效或已过期。",
+    linkBusy: "请求过多，请稍后再试。",
   },
   "es-ES": {
-    dgSubject: "SigmaCV: {n} novedades en su CV",
     dgGreeting: "Hola:",
-    dgIntro: "Su CV dinámico registró cambios en la última sincronización del registro abierto:",
-    dgAdded: "{n} entradas nuevas:",
-    dgReview: "{n} entradas esperan su revisión",
-    dgRemoved: "{n} entradas ya no figuran en las fuentes",
     dgMore: "…y {n} más",
     dgViewPage: "Véalo en su página pública dinámica:",
-    dgCta: "Revíselas en el editor:",
     dgUnsub: "Dejar de recibir estos correos (un clic):",
     ceSubject: "SigmaCV: confirme su correo de notificaciones",
     ceIntro:
       "Haga clic en el enlace para confirmar esta dirección para los resúmenes de sincronización:",
     ceIgnore: "Si no lo solicitó, ignore este correo: no se enviará nada.",
+    dgSubject: "SigmaCV: nuevas entradas encontradas para su CV ({n})",
+    dgIntro:
+      "SigmaCV ha consultado las fuentes abiertas por usted y ha encontrado nuevas entradas para su CV.",
+    dgAdded: "Añadidas a su CV automáticamente, sin nada que hacer: {n}",
+    dgReview: "A la espera de su decisión: {n}",
+    dgCta: "Abra su CV en el editor:",
+    dgCtaReview: "Decida sobre ellas en el editor:",
+    dgWhy:
+      "Usted pidió estos correos. Llegan como máximo una vez al mes y solo si se ha encontrado algo nuevo.",
+    unDone: "Los avisos por correo están desactivados. No recibirá ninguno más.",
+    unInvalid: "Este enlace de baja no es válido.",
+    ceDone: "Su dirección está confirmada. Los avisos por correo se enviarán a ella.",
+    ceInvalid: "Este enlace de confirmación no es válido o ha caducado.",
+    linkBusy: "Demasiadas solicitudes. Inténtelo de nuevo más tarde.",
   },
   "fr-FR": {
-    dgSubject: "SigmaCV : {n} nouveautés dans votre CV",
     dgGreeting: "Bonjour,",
-    dgIntro:
-      "Votre CV dynamique a enregistré des changements lors de la dernière synchronisation des sources ouvertes :",
-    dgAdded: "{n} nouvelles entrées :",
-    dgReview: "{n} entrées attendent votre vérification",
-    dgRemoved: "{n} entrées ne figurent plus dans les sources",
     dgMore: "…et {n} de plus",
     dgViewPage: "Voyez-les sur votre page publique vivante :",
-    dgCta: "Vérifiez-les dans l’éditeur :",
     dgUnsub: "Ne plus recevoir ces e-mails (un clic) :",
     ceSubject: "SigmaCV : confirmez votre adresse de notification",
     ceIntro:
       "Cliquez sur le lien ci-dessous pour confirmer cette adresse pour les e-mails de synthèse :",
     ceIgnore:
       "Si vous n’êtes pas à l’origine de cette demande, ignorez cet e-mail — rien ne sera envoyé.",
+    dgSubject: "SigmaCV : nouvelles entrées trouvées pour votre CV ({n})",
+    dgIntro:
+      "SigmaCV a consulté les sources ouvertes pour vous et a trouvé de nouvelles entrées pour votre CV.",
+    dgAdded: "Ajoutées automatiquement à votre CV, rien à faire : {n}",
+    dgReview: "En attente de votre décision : {n}",
+    dgCta: "Ouvrez votre CV dans l’éditeur :",
+    dgCtaReview: "Décidez dans l’éditeur :",
+    dgWhy:
+      "Vous avez demandé ces e-mails. Ils arrivent au plus une fois par mois, et seulement si du nouveau a été trouvé.",
+    unDone: "Les alertes e-mail sont désactivées. Vous n’en recevrez plus.",
+    unInvalid: "Ce lien de désinscription n’est pas valide.",
+    ceDone: "Votre adresse est confirmée. Les alertes e-mail y seront envoyées.",
+    ceInvalid: "Ce lien de confirmation n’est pas valide ou a expiré.",
+    linkBusy: "Trop de requêtes. Réessayez plus tard.",
   },
   "de-DE": {
-    dgSubject: "SigmaCV: {n} Neuerungen in Ihrem CV",
     dgGreeting: "Guten Tag,",
-    dgIntro:
-      "Ihr dynamischer CV hat bei der letzten Synchronisierung der offenen Quellen Änderungen erhalten:",
-    dgAdded: "{n} neue Einträge:",
-    dgReview: "{n} Einträge warten auf Ihre Prüfung",
-    dgRemoved: "{n} Einträge sind nicht mehr in den Quellen",
     dgMore: "…und {n} weitere",
     dgViewPage: "Sehen Sie es auf Ihrer lebenden öffentlichen Seite:",
-    dgCta: "Prüfen Sie sie im Editor:",
     dgUnsub: "Diese E-Mails abbestellen (ein Klick):",
     ceSubject: "SigmaCV: Bestätigen Sie Ihre Benachrichtigungsadresse",
     ceIntro:
       "Klicken Sie auf den Link unten, um diese Adresse für die Synchronisierungs-Digests zu bestätigen:",
     ceIgnore:
       "Falls Sie das nicht angefordert haben, ignorieren Sie diese E-Mail — es wird nichts gesendet.",
+    dgSubject: "SigmaCV: neue Einträge für Ihren CV gefunden ({n})",
+    dgIntro:
+      "SigmaCV hat die offenen Quellen für Sie geprüft und neue Einträge für Ihren CV gefunden.",
+    dgAdded: "Automatisch in Ihren CV aufgenommen, nichts zu tun: {n}",
+    dgReview: "Warten auf Ihre Entscheidung: {n}",
+    dgCta: "Öffnen Sie Ihren CV im Editor:",
+    dgCtaReview: "Entscheiden Sie im Editor:",
+    dgWhy:
+      "Sie haben diese E-Mails angefordert. Sie kommen höchstens einmal im Monat und nur, wenn etwas Neues gefunden wurde.",
+    unDone: "Die E-Mail-Updates sind ausgeschaltet. Sie erhalten keine weiteren.",
+    unInvalid: "Dieser Abmeldelink ist ungültig.",
+    ceDone: "Ihre Adresse ist bestätigt. Die E-Mail-Updates werden dorthin gesendet.",
+    ceInvalid: "Dieser Bestätigungslink ist ungültig oder abgelaufen.",
+    linkBusy: "Zu viele Anfragen. Bitte versuchen Sie es später erneut.",
   },
   "ja-JP": {
-    dgSubject: "SigmaCV:CVに {n} 件の更新があります",
     dgGreeting: "こんにちは。",
-    dgIntro: "公開データとの最新の同期で、あなたのCVに次の変更がありました:",
-    dgAdded: "新規 {n} 件:",
-    dgReview: "確認待ち {n} 件",
-    dgRemoved: "ソースに存在しなくなった項目 {n} 件",
     dgMore: "…ほか {n} 件",
     dgViewPage: "公開中のライブページで確認:",
-    dgCta: "エディタで確認・整理してください:",
     dgUnsub: "このメールの配信を停止する(ワンクリック):",
     ceSubject: "SigmaCV:通知用メールアドレスの確認",
     ceIntro:
       "同期ダイジェストの受信先としてこのアドレスを確認するには、以下のリンクをクリックしてください:",
     ceIgnore: "心当たりがない場合は、このメールを無視してください。何も送信されません。",
+    dgSubject: "SigmaCV：CVの新しい項目が見つかりました（{n}件）",
+    dgIntro: "SigmaCVが公開データを確認し、あなたのCVの新しい項目を見つけました。",
+    dgAdded: "CVに自動で追加した項目（対応は不要です）：{n}件",
+    dgReview: "あなたの判断が必要な項目：{n}件",
+    dgCta: "エディタでCVを開く：",
+    dgCtaReview: "エディタで判断してください：",
+    dgWhy:
+      "このメールは、お申し込みいただいた方に送っています。新しい項目が見つかったときだけ、多くても月1通です。",
+    unDone: "メール通知を停止しました。今後、このメールは届きません。",
+    unInvalid: "この配信停止リンクは無効です。",
+    ceDone: "アドレスを確認しました。メール通知はこのアドレスに届きます。",
+    ceInvalid: "この確認リンクは無効か、有効期限が切れています。",
+    linkBusy: "リクエストが多すぎます。しばらくしてからもう一度お試しください。",
   },
   "pt-BR": {
-    dgSubject: "SigmaCV: {n} novidades no seu CV",
     dgGreeting: "Olá,",
-    dgIntro: "Seu CV dinâmico registrou mudanças na última sincronização do registro aberto:",
-    dgAdded: "{n} itens novos:",
-    dgReview: "{n} itens aguardam sua revisão",
-    dgRemoved: "{n} itens não constam mais nas fontes",
     dgMore: "…e mais {n}",
     dgViewPage: "Veja na sua página pública dinâmica:",
-    dgCta: "Revise no editor:",
     dgUnsub: "Parar de receber estes e-mails (um clique):",
     ceSubject: "SigmaCV: confirme seu e-mail de notificações",
     ceIntro: "Clique no link abaixo para confirmar este endereço para os resumos de sincronização:",
     ceIgnore: "Se você não solicitou isso, ignore este e-mail — nada será enviado.",
+    dgSubject: "SigmaCV: novos itens encontrados para o seu CV ({n})",
+    dgIntro:
+      "O SigmaCV consultou as fontes abertas para você e encontrou novos itens para o seu CV.",
+    dgAdded: "Adicionados ao seu CV automaticamente, nada a fazer: {n}",
+    dgReview: "Aguardando sua decisão: {n}",
+    dgCta: "Abra seu CV no editor:",
+    dgCtaReview: "Decida sobre eles no editor:",
+    dgWhy:
+      "Você pediu estes e-mails. Eles chegam no máximo uma vez por mês e só quando algo novo é encontrado.",
+    unDone: "Os avisos por e-mail estão desativados. Você não receberá mais nenhum.",
+    unInvalid: "Este link de cancelamento não é válido.",
+    ceDone: "Seu endereço está confirmado. Os avisos por e-mail serão enviados para ele.",
+    ceInvalid: "Este link de confirmação não é válido ou expirou.",
+    linkBusy: "Muitas solicitações. Tente novamente mais tarde.",
   },
   "it-IT": {
-    dgSubject: "SigmaCV: {n} novità nel tuo CV",
     dgGreeting: "Ciao,",
-    dgIntro:
-      "Il tuo CV dinamico ha registrato modifiche nell’ultima sincronizzazione del registro aperto:",
-    dgAdded: "{n} nuove voci:",
-    dgReview: "{n} voci attendono la tua verifica",
-    dgRemoved: "{n} voci non risultano più nelle fonti",
     dgMore: "…e altre {n}",
     dgViewPage: "Guardala sulla tua pagina pubblica dinamica:",
-    dgCta: "Verificale nell’editor:",
     dgUnsub: "Interrompi queste e-mail (un clic):",
     ceSubject: "SigmaCV: conferma la tua e-mail di notifica",
     ceIntro:
       "Fai clic sul link qui sotto per confermare questo indirizzo per i riepiloghi di sincronizzazione:",
     ceIgnore: "Se non l’hai richiesto, ignora questa e-mail: non verrà inviato nulla.",
+    dgSubject: "SigmaCV: nuove voci trovate per il tuo CV ({n})",
+    dgIntro: "SigmaCV ha consultato le fonti aperte per te e ha trovato nuove voci per il tuo CV.",
+    dgAdded: "Aggiunte automaticamente al tuo CV, niente da fare: {n}",
+    dgReview: "In attesa di una tua decisione: {n}",
+    dgCta: "Apri il tuo CV nell’editor:",
+    dgCtaReview: "Decidi nell’editor:",
+    dgWhy:
+      "Hai chiesto tu queste e-mail. Arrivano al massimo una volta al mese e solo se è stato trovato qualcosa di nuovo.",
+    unDone: "Gli avvisi e-mail sono disattivati. Non ne riceverai altri.",
+    unInvalid: "Questo link di disiscrizione non è valido.",
+    ceDone: "Il tuo indirizzo è confermato. Gli avvisi e-mail saranno inviati lì.",
+    ceInvalid: "Questo link di conferma non è valido o è scaduto.",
+    linkBusy: "Troppe richieste. Riprova più tardi.",
   },
   "ko-KR": {
-    dgSubject: "SigmaCV: CV에 {n}건의 업데이트",
     dgGreeting: "안녕하세요.",
-    dgIntro: "공개 기록과의 최근 동기화에서 CV에 다음 변경이 있었습니다:",
-    dgAdded: "신규 {n}건:",
-    dgReview: "검토 대기 {n}건",
-    dgRemoved: "소스에서 사라진 항목 {n}건",
     dgMore: "…외 {n}건",
     dgViewPage: "공개된 라이브 페이지에서 확인하세요:",
-    dgCta: "편집기에서 확인하고 정리하세요:",
     dgUnsub: "이 이메일 수신 중지(원클릭):",
     ceSubject: "SigmaCV: 알림 이메일 확인",
     ceIntro: "동기화 다이제스트 수신 주소로 이 이메일을 확인하려면 아래 링크를 클릭하세요:",
     ceIgnore: "요청하지 않으셨다면 이 메일을 무시하세요. 아무것도 발송되지 않습니다.",
+    dgSubject: "SigmaCV: CV의 새 항목을 찾았습니다({n}건)",
+    dgIntro: "SigmaCV가 공개 데이터를 확인하여 CV의 새 항목을 찾았습니다.",
+    dgAdded: "CV에 자동으로 추가된 항목(할 일 없음): {n}건",
+    dgReview: "결정이 필요한 항목: {n}건",
+    dgCta: "편집기에서 CV 열기:",
+    dgCtaReview: "편집기에서 결정하세요:",
+    dgWhy: "직접 신청하신 이메일입니다. 새 항목이 발견된 경우에만 월 1회 이하로 발송됩니다.",
+    unDone: "이메일 알림이 꺼졌습니다. 더 이상 발송되지 않습니다.",
+    unInvalid: "이 수신 거부 링크는 유효하지 않습니다.",
+    ceDone: "주소가 확인되었습니다. 이메일 알림이 이 주소로 발송됩니다.",
+    ceInvalid: "이 확인 링크는 유효하지 않거나 만료되었습니다.",
+    linkBusy: "요청이 너무 많습니다. 나중에 다시 시도해 주세요.",
   },
   "ru-RU": {
-    dgSubject: "SigmaCV: {n} обновлений в вашем CV",
     dgGreeting: "Здравствуйте!",
-    dgIntro:
-      "Ваше живое CV получило изменения при последней синхронизации с открытыми источниками:",
-    dgAdded: "{n} новых записей:",
-    dgReview: "{n} записей ждут вашей проверки",
-    dgRemoved: "{n} записей больше нет в источниках",
     dgMore: "…и ещё {n}",
     dgViewPage: "Посмотрите на своей живой публичной странице:",
-    dgCta: "Проверьте их в редакторе:",
     dgUnsub: "Отписаться от этих писем (в один клик):",
     ceSubject: "SigmaCV: подтвердите адрес для уведомлений",
     ceIntro: "Нажмите на ссылку ниже, чтобы подтвердить этот адрес для дайджестов синхронизации:",
     ceIgnore:
       "Если вы этого не запрашивали, просто проигнорируйте это письмо — ничего отправлено не будет.",
+    dgSubject: "SigmaCV: найдены новые записи для вашего CV ({n})",
+    dgIntro: "SigmaCV проверил открытые источники и нашёл новые записи для вашего CV.",
+    dgAdded: "Добавлено в CV автоматически, ничего делать не нужно: {n}",
+    dgReview: "Ждёт вашего решения: {n}",
+    dgCta: "Откройте своё CV в редакторе:",
+    dgCtaReview: "Примите решение в редакторе:",
+    dgWhy:
+      "Вы сами подписались на эти письма. Они приходят не чаще раза в месяц и только если найдено что-то новое.",
+    unDone: "Почтовые уведомления отключены. Больше писем не будет.",
+    unInvalid: "Эта ссылка для отписки недействительна.",
+    ceDone: "Ваш адрес подтверждён. Уведомления будут приходить на него.",
+    ceInvalid: "Эта ссылка подтверждения недействительна или устарела.",
+    linkBusy: "Слишком много запросов. Попробуйте позже.",
   },
 };
 

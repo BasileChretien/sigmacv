@@ -225,3 +225,43 @@ describe("CvWorkspace — publish nudge fires after a document export", () => {
     expect(document.querySelector(".publish-nudge")).toBeNull();
   });
 });
+
+describe("CvWorkspace — the email updates are offered last, and once", () => {
+  const offer = () => document.querySelector(".digest-prompt");
+
+  it("waits for the coachmark, and a No is remembered", async () => {
+    const props = { ...baseProps, initialSyncReport: null };
+    const { unmount } = render(<CvWorkspace {...props} />);
+    await waitFor(() => expect(document.querySelector(".coachmark")).toBeTruthy());
+    expect(offer()).toBeNull();
+    fireEvent.click(screen.getByText("Got it"));
+    await waitFor(() => expect(offer()).toBeTruthy());
+    fireEvent.click(screen.getByText("No, thanks"));
+    await waitFor(() => expect(offer()).toBeNull());
+    unmount();
+    render(<CvWorkspace {...props} />);
+    await waitFor(() => expect(document.querySelector(".cv-workspace")).toBeTruthy());
+    expect(offer()).toBeNull();
+  });
+
+  it("is not made to someone who has them, and a yes shows in the account menu", async () => {
+    window.localStorage.setItem(COACHMARK_DISMISS_KEY, "1");
+    const props = { ...baseProps, initialSyncReport: null };
+    const { unmount } = render(<CvWorkspace {...props} digestOptIn />);
+    await waitFor(() => expect(document.querySelector(".cv-workspace")).toBeTruthy());
+    expect(offer()).toBeNull();
+    unmount();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) })),
+    );
+    render(<CvWorkspace {...props} />);
+    fireEvent.click(await screen.findByText("Email me"));
+    await screen.findByText(/Email updates are on/);
+    fireEvent.click(screen.getByText("Close"));
+    fireEvent.click(document.querySelector(".account-trigger")!);
+    expect((screen.getByLabelText("Email updates") as HTMLInputElement).checked).toBe(true);
+    vi.unstubAllGlobals();
+  });
+});

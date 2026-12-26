@@ -4,6 +4,7 @@ import { t } from "@/lib/i18n";
 import { researchPanelStrings } from "@/lib/i18n/researchPanel";
 import Popover from "./Popover";
 import AccountControls from "./AccountControls";
+import type { DigestSettings } from "./DigestAddress";
 
 interface AccountMenuProps {
   userName: string;
@@ -15,6 +16,7 @@ interface AccountMenuProps {
   digestContactEmail?: string | null;
   digestContactEmailVerified?: boolean;
   accountEmail?: string | null;
+  onDigestChange?: (next: DigestSettings) => void;
   signOutAction: () => Promise<void>;
 }
 

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ui } from "@/lib/i18n/ui";
 import { workspaceUi } from "@/lib/i18n/workspaceUi";
 import { objectionStrings } from "@/lib/i18n/objection";
+import DigestAddress, { postDigestOptIn, type DigestSettings } from "./DigestAddress";
 
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])';
@@ -22,6 +23,8 @@ interface AccountControlsProps {
   digestContactEmailVerified?: boolean;
   /** Auth.js login email — the fallback delivery address (often null for ORCID). */
   accountEmail?: string | null;
+  /** Reports a saved change, so the editor outlives this menu's own state. */
+  onDigestChange?: (next: DigestSettings) => void;
   locale: string;
 }
 
@@ -30,12 +33,17 @@ export default function AccountControls({
   digestContactEmail = null,
   digestContactEmailVerified = false,
   accountEmail = null,
+  onDigestChange,
   locale,
 }: AccountControlsProps) {
   const u = ui(locale);
   const wu = workspaceUi(locale);
   const os = objectionStrings(locale);
-  const [digest, setDigest] = useState(digestOptIn);
+  const [digest, setDigest] = useState<DigestSettings>({
+    optIn: digestOptIn,
+    contactEmail: digestContactEmail,
+    contactEmailVerified: digestContactEmailVerified,
+  });
   // The no-login preview objection (same table as /object). Loaded on mount
   // rather than threaded through four components; null until known, and the
   // control is not offered at all for an account without an ORCID iD.
@@ -68,13 +76,6 @@ export default function AccountControls({
       setSuppressError(os.accountToggleError);
     }
   }
-  // Contact-email state: the saved (server-side) address + its verification,
-  // and the input draft. Saving stores the address PENDING and triggers the
-  // double-opt-in confirmation mail — only a confirmed address is ever used.
-  const [savedEmail, setSavedEmail] = useState<string | null>(digestContactEmail);
-  const [emailVerified, setEmailVerified] = useState(digestContactEmailVerified);
-  const [emailDraft, setEmailDraft] = useState(digestContactEmail ?? "");
-  const [emailBusy, setEmailBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [error, setError] = useState("");
@@ -125,50 +126,23 @@ export default function AccountControls({
   }, [confirmOpen, busy]);
 
   async function toggleDigest(optIn: boolean) {
-    setDigest(optIn); // optimistic
+    setDigest((d) => ({ ...d, optIn })); // optimistic
     setError("");
     try {
-      const res = await fetch("/api/account/digest", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ optIn }),
-      });
-      if (!res.ok) throw new Error("digest update failed");
+      await postDigestOptIn(optIn);
+      onDigestChange?.({ ...digest, optIn });
     } catch {
-      setDigest(!optIn); // revert on failure, and say so
+      setDigest((d) => ({ ...d, optIn: !optIn })); // revert on failure, and say so
       setError(wu.dgFailed);
     }
   }
 
-  async function saveContactEmail() {
-    const email = emailDraft.trim();
-    setEmailBusy(true);
-    setError("");
-    try {
-      const res = await fetch("/api/account/contact-email", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, locale }),
-      });
-      if (!res.ok) throw new Error("contact email update failed");
-      setSavedEmail(email || null);
-      setEmailVerified(false); // a new/changed address is pending until confirmed
-    } catch {
-      setError(wu.dgEmailFailed);
-    } finally {
-      setEmailBusy(false);
-    }
+  function addressSaved(contactEmail: string | null) {
+    // A new or changed address is pending until its owner confirms it.
+    const next = { ...digest, contactEmail, contactEmailVerified: false };
+    setDigest(next);
+    onDigestChange?.(next);
   }
-
-  // One status line for the contact-email row: confirmed / awaiting the
-  // confirmation click / falling back to the login email / no address at all.
-  const emailStatus = savedEmail
-    ? emailVerified && emailDraft.trim() === savedEmail
-      ? wu.dgEmailVerified
-      : wu.dgEmailPending
-    : accountEmail
-      ? wu.dgEmailUsing.replace("{e}", accountEmail)
-      : wu.dgEmailNone;
 
   async function confirmDelete() {
     setBusy(true);
@@ -197,33 +171,28 @@ export default function AccountControls({
         </label>
       ) : null}
       {suppressError ? <span className="muted">{suppressError}</span> : null}
-      <label className="field-inline digest-toggle" title={wu.dgHint}>
-        <input type="checkbox" checked={digest} onChange={(e) => toggleDigest(e.target.checked)} />
+      <label className="field-inline digest-toggle">
+        <input
+          type="checkbox"
+          checked={digest.optIn}
+          aria-describedby="digest-hint"
+          onChange={(e) => toggleDigest(e.target.checked)}
+        />
         <span>{wu.dgLabel}</span>
       </label>
-      {/* The notification-address field exists only while digests are ON —
+      <p id="digest-hint" className="muted digest-hint">
+        {wu.dgHint}
+      </p>
+      {/* The notification-address field exists only while the updates are ON —
           opting in is what makes an address relevant (the user's requested UX). */}
-      {digest ? (
-        <span className="digest-email-row">
-          <input
-            type="email"
-            className="digest-email-input"
-            value={emailDraft}
-            placeholder="you@university.edu"
-            aria-label={wu.dgEmailLabel}
-            title={wu.dgEmailLabel}
-            onChange={(e) => setEmailDraft(e.target.value)}
-          />
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={saveContactEmail}
-            disabled={emailBusy || emailDraft.trim() === (savedEmail ?? "")}
-          >
-            {wu.dgEmailSave}
-          </button>
-          <span className="muted digest-email-status">{emailStatus}</span>
-        </span>
+      {digest.optIn ? (
+        <DigestAddress
+          contactEmail={digest.contactEmail}
+          contactEmailVerified={digest.contactEmailVerified}
+          accountEmail={accountEmail}
+          locale={locale}
+          onSaved={addressSaved}
+        />
       ) : null}
       <a className="link-btn" href="/api/account/export">
         {u.exportData}

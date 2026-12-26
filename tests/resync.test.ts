@@ -4,6 +4,9 @@ const mocks = vi.hoisted(() => ({
   findMany: vi.fn(),
   updateMany: vi.fn(),
   update: vi.fn(),
+  findUnique: vi.fn(),
+  userUpdateMany: vi.fn(),
+  isMailerConfigured: vi.fn(),
   syncCvForUser: vi.fn(),
 }));
 
@@ -13,10 +16,15 @@ vi.mock("@/lib/db", () => ({
       findMany: mocks.findMany,
       updateMany: mocks.updateMany,
       update: mocks.update,
+      findUnique: mocks.findUnique,
     },
+    user: { updateMany: mocks.userUpdateMany },
   },
 }));
 vi.mock("@/lib/cv/sync", () => ({ syncCvForUser: mocks.syncCvForUser }));
+
+vi.mock("@/lib/email/mailer", () => ({ isMailerConfigured: mocks.isMailerConfigured }));
+vi.mock("@/lib/log", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
 import { acquireResyncLock, resyncDueCvs } from "@/lib/cv/resync";
 
@@ -24,7 +32,10 @@ beforeEach(() => {
   mocks.findMany.mockReset();
   mocks.updateMany.mockReset().mockResolvedValue({ count: 1 });
   mocks.update.mockReset().mockResolvedValue({});
-  mocks.syncCvForUser.mockReset().mockResolvedValue(undefined);
+  mocks.syncCvForUser.mockReset().mockResolvedValue({ cv: null, report: null });
+  mocks.findUnique.mockReset();
+  mocks.userUpdateMany.mockReset().mockResolvedValue({ count: 1 });
+  mocks.isMailerConfigured.mockReset().mockReturnValue(true);
 });
 
 describe("acquireResyncLock", () => {
@@ -45,6 +56,7 @@ describe("resyncDueCvs", () => {
     ]);
     mocks.syncCvForUser.mockImplementation(async ({ userId }: { userId: string }) => {
       if (userId === "uc") throw new Error("boom");
+      return { cv: null, report: null };
     });
 
     const s = await resyncDueCvs({ paceMs: 0 });
@@ -83,5 +95,110 @@ describe("resyncDueCvs", () => {
     mocks.update.mockRejectedValue(new Error("release failed")); // release is best-effort
     const s = await resyncDueCvs({ paceMs: 1 }); // exercises the pacing delay
     expect(s.synced).toBe(1);
+  });
+});
+
+describe("resyncDueCvs and the email updates", () => {
+  const NOW = Date.parse("2026-06-11T12:00:00.000Z");
+  const DAY = 24 * 60 * 60 * 1000;
+  const doc = (...ids: string[]) => ({
+    schemaVersion: 2,
+    id: "cv1",
+    owner: { orcid: "0000-0002-7483-2489", openAlexAuthorIds: [], displayName: "A" },
+    display: {},
+    sections: [
+      {
+        id: "publications",
+        type: "publications",
+        title: "Publications",
+        visible: true,
+        order: 0,
+        items: ids.map((id) => ({
+          id,
+          source: "openalex",
+          sourceId: id,
+          included: true,
+          notMine: false,
+          order: 0,
+          authoredBySelf: true,
+          selfNameVariants: [],
+          meta: {},
+        })),
+      },
+    ],
+    provenance: { generatedAt: "2026-06-11T00:00:00.000Z", sources: ["openalex"] },
+  });
+  const row = (digestOptIn: boolean) => ({
+    id: "a",
+    userId: "ua",
+    lastSyncedAt: null,
+    user: { orcid: "0000-A", name: "A", digestOptIn },
+  });
+  const where = () =>
+    (mocks.findMany.mock.calls[0]![0] as { where: { OR: Array<Record<string, unknown>> } }).where
+      .OR;
+
+  it("also checks, weekly, the unpublished CVs whose owner an email can reach", async () => {
+    mocks.findMany.mockResolvedValue([]);
+    await resyncDueCvs({ now: NOW, paceMs: 0 });
+    expect(where()).toEqual([
+      {
+        published: true,
+        OR: [{ lastSyncedAt: null }, { lastSyncedAt: { lt: new Date(NOW - DAY) } }],
+      },
+      {
+        user: {
+          digestOptIn: true,
+          orcid: { not: null },
+          OR: [
+            { email: { not: null } },
+            { contactEmail: { not: null }, contactEmailVerifiedAt: { not: null } },
+          ],
+        },
+        OR: [{ lastSyncedAt: null }, { lastSyncedAt: { lt: new Date(NOW - 7 * DAY) } }],
+      },
+    ]);
+  });
+
+  it("checks no unpublished CV while no email can be sent", async () => {
+    mocks.isMailerConfigured.mockReturnValue(false);
+    mocks.findMany.mockResolvedValue([]);
+    await resyncDueCvs({ now: NOW, paceMs: 0 });
+    expect(where()).toHaveLength(1);
+  });
+
+  it("keeps what the sync found for an opted-in owner, and only for them", async () => {
+    mocks.findUnique.mockResolvedValue({ document: doc("W1") });
+    mocks.syncCvForUser.mockResolvedValue({ cv: doc("W1", "W2"), report: null });
+    mocks.findMany.mockResolvedValue([row(false)]);
+    await resyncDueCvs({ paceMs: 0 });
+    expect(mocks.findUnique).not.toHaveBeenCalled();
+    expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+    mocks.findMany.mockResolvedValue([row(true)]);
+    await resyncDueCvs({ paceMs: 0 });
+    expect(mocks.userUpdateMany).toHaveBeenCalledWith({
+      where: { id: "ua", digestOptIn: true },
+      data: { digestPendingIds: { push: ["W2"] } },
+    });
+  });
+
+  it("announces nothing when there is no earlier document to compare with", async () => {
+    mocks.findMany.mockResolvedValue([row(true)]);
+    mocks.syncCvForUser.mockResolvedValue({ cv: doc("W1"), report: null });
+    for (const before of [null, { document: { nonsense: true } }]) {
+      mocks.findUnique.mockResolvedValue(before);
+      expect((await resyncDueCvs({ paceMs: 0 })).synced).toBe(1);
+    }
+    expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("never lets the email's bookkeeping cost a CV its sync", async () => {
+    mocks.findMany.mockResolvedValue([row(true)]);
+    mocks.syncCvForUser.mockResolvedValue({ cv: doc("W1", "W2"), report: null });
+    mocks.findUnique.mockRejectedValueOnce(new Error("read"));
+    expect(await resyncDueCvs({ paceMs: 0 })).toMatchObject({ synced: 1, failed: 0 });
+    mocks.findUnique.mockResolvedValue({ document: doc("W1") });
+    mocks.userUpdateMany.mockRejectedValueOnce(new Error("write"));
+    expect(await resyncDueCvs({ paceMs: 0 })).toMatchObject({ synced: 1, failed: 0 });
   });
 });

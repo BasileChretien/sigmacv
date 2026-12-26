@@ -19,7 +19,6 @@ describe("digestEmail i18n", () => {
       "dgSubject",
       "dgAdded",
       "dgReview",
-      "dgRemoved",
       "dgMore",
     ];
     for (const loc of SUPPORTED_LOCALES) {

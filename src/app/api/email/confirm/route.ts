@@ -1,5 +1,6 @@
-import { NextResponse } from "next/server";
 import { confirmContactEmailByToken } from "@/lib/email/digest";
+import { emailLinkPage, linkLocale } from "@/lib/email/linkPage";
+import { digestEmail } from "@/lib/i18n/digestEmail";
 import { enforceRateLimit } from "@/lib/rateLimitStore";
 
 export const runtime = "nodejs";
@@ -7,17 +8,6 @@ export const dynamic = "force-dynamic";
 
 const CONFIRM_MAX = 10;
 const CONFIRM_WINDOW_MS = 60 * 60 * 1000;
-
-/** Tiny self-contained confirmation page (no session, no locale context). */
-const PAGE = (body: string) =>
-  `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>SigmaCV</title><style>body{font-family:system-ui,sans-serif;max-width:36rem;margin:4rem auto;padding:0 1rem;color:#1f2430}a{color:#1f4fd8}</style></head><body><h1>SigmaCV</h1><p>${body}</p><p><a href="/">sigmacv.org</a></p></body></html>`;
-
-function htmlResponse(body: string, status: number): NextResponse {
-  return new NextResponse(PAGE(body), {
-    status,
-    headers: { "content-type": "text/html; charset=utf-8" },
-  });
-}
 
 /**
  * Contact-email confirmation landing (double opt-in). Session-LESS by design —
@@ -27,20 +17,18 @@ function htmlResponse(body: string, status: number): NextResponse {
  * pending contact email, so a stale link can't verify a replaced address.
  */
 export async function GET(req: Request) {
-  const token = new URL(req.url).searchParams.get("token") ?? "";
+  const url = new URL(req.url);
+  const token = url.searchParams.get("token") ?? "";
+  const locale = linkLocale(url);
+  const s = digestEmail(locale);
   const rl = await enforceRateLimit(
     `confirm:${token.slice(0, 32)}`,
     CONFIRM_MAX,
     CONFIRM_WINDOW_MS,
   );
   if (!rl.ok) {
-    return htmlResponse("Too many requests — please try again later.", 429);
+    return emailLinkPage(s.linkBusy, 429, locale);
   }
   const ok = await confirmContactEmailByToken(token);
-  return ok
-    ? htmlResponse(
-        "Your notification email is confirmed — re-sync digests will be sent to this address.",
-        200,
-      )
-    : htmlResponse("This confirmation link is invalid or has expired.", 400);
+  return ok ? emailLinkPage(s.ceDone, 200, locale) : emailLinkPage(s.ceInvalid, 400, locale);
 }

@@ -3,21 +3,22 @@ import { getEnv } from "@/lib/env";
 import { logger } from "@/lib/log";
 import { asLocale } from "@/lib/i18n";
 import { digestEmail } from "@/lib/i18n/digestEmail";
-import { safeParseSyncReport, type SyncReport } from "@/lib/cv/syncReport";
+import { safeParseCanonicalCv } from "@/lib/canonical/schema";
 import { isMailerConfigured, sendMail } from "./mailer";
-import { buildConfirmToken, verifyConfirmToken } from "./confirmToken";
+import { buildConfirmToken, confirmTokenUserId, verifyConfirmToken } from "./confirmToken";
+import { digestFindings, type DigestFindings } from "./pendingDigest";
 import { buildUnsubscribeToken, verifyUnsubscribeToken } from "./unsubscribeToken";
 
 /**
- * The opt-in re-sync digest: "your living CV picked up N changes" — the
- * retention loop that gives a synced-and-forgotten account a reason to return
- * (and review the disambiguation candidates). Strictly opt-in (default OFF),
- * per-user monthly at most, only when the latest sync actually changed
- * something, one-click unsubscribe in every mail (RFC 8058).
+ * The opt-in "new entries found for your CV" email: what the scheduled
+ * re-syncs found while the owner was away. Strictly opt-in (default OFF), at
+ * most monthly per user, only when something new was found, one-click
+ * unsubscribe in every mail (RFC 8058), plain text (no tracking possible).
  *
- * The cron calls `sendDueDigests` daily; the per-user cadence below decides
- * who is due — so the schedule is robust to container restarts (a sleep-loop
- * cron that resets on deploy can never starve a 30-day interval).
+ * The findings are collected by the re-sync (`cv/resync.ts`) into
+ * `User.digestPendingIds`; see `pendingDigest.ts`. The cron calls
+ * `sendDueDigests` daily; the per-user cadence below decides who is due, so the
+ * schedule is robust to container restarts.
  */
 
 /** Per-user floor between two digests (~monthly, with slack for cron jitter). */
@@ -26,67 +27,45 @@ export const DIGEST_MIN_INTERVAL_MS = 25 * 24 * 60 * 60 * 1000;
 export const DIGEST_TITLES_MAX = 5;
 const DEFAULT_BATCH = 200;
 
-/**
- * Whether a user's latest sync report warrants a digest: it exists, is not the
- * first import (the user saw that in-session), reports actual changes, is
- * NEWER than the last digest, and the per-user monthly floor has passed.
- */
-export function digestEligible(
-  report: SyncReport | null,
-  digestSentAt: Date | null,
-  now: Date,
-): report is SyncReport {
-  if (!report || report.initial) return false;
-  if (report.addedTotal === 0 && report.removedTotal === 0 && report.reviewCandidates === 0) {
-    return false;
-  }
-  if (digestSentAt) {
-    if (now.getTime() - digestSentAt.getTime() < DIGEST_MIN_INTERVAL_MS) return false;
-    const syncedAt = Date.parse(report.syncedAt);
-    if (!Number.isFinite(syncedAt) || syncedAt <= digestSentAt.getTime()) return false;
-  }
-  return true;
-}
-
 export interface DigestContent {
   subject: string;
   text: string;
 }
 
-/** Compose the (plain-text) digest mail for one report, in the CV's language. */
+/**
+ * Compose the (plain-text) digest mail, in the CV's language. Entries added
+ * automatically are listed as information; only the flagged ones ask for a
+ * decision. Those are counted, not named: they may be someone else's work.
+ */
 export function buildDigestContent(opts: {
-  report: SyncReport;
+  findings: DigestFindings;
   locale: string;
   editorUrl: string;
   unsubscribeUrl: string;
-  /** The public `/p/` URL when the CV is published — leads the call-to-action. */
+  /** The public `/p/` URL when the CV is published. */
   publicUrl?: string;
 }): DigestContent {
-  const { report, editorUrl, unsubscribeUrl, publicUrl } = opts;
+  const { findings, editorUrl, unsubscribeUrl, publicUrl } = opts;
+  const { added, toReview } = findings;
   const dg = digestEmail(opts.locale);
   const n = (s: string, count: number) => s.replace("{n}", String(count));
 
   const lines: string[] = [dg.dgGreeting, "", dg.dgIntro, ""];
-  if (report.addedTotal > 0) {
-    lines.push(`• ${n(dg.dgAdded, report.addedTotal)}`);
-    for (const entry of report.added.slice(0, DIGEST_TITLES_MAX)) {
-      if (entry.title) lines.push(`    – ${entry.title}`);
+  if (added.length > 0) {
+    lines.push(n(dg.dgAdded, added.length));
+    const listed = added.filter((title) => title !== "").slice(0, DIGEST_TITLES_MAX);
+    for (const title of listed) lines.push(`  – ${title}`);
+    if (listed.length > 0 && added.length > listed.length) {
+      lines.push(`  ${n(dg.dgMore, added.length - listed.length)}`);
     }
-    if (report.addedTotal > DIGEST_TITLES_MAX) {
-      lines.push(`    ${n(dg.dgMore, report.addedTotal - DIGEST_TITLES_MAX)}`);
-    }
+    if (publicUrl) lines.push("", dg.dgViewPage, publicUrl);
+    lines.push("");
   }
-  if (report.reviewCandidates > 0) lines.push(`• ${n(dg.dgReview, report.reviewCandidates)}`);
-  if (report.removedTotal > 0) lines.push(`• ${n(dg.dgRemoved, report.removedTotal)}`);
-  // Lead with the public living page (what the user shares + is proud of) when it
-  // is published; the editor link follows for curation. Editor-only otherwise.
-  if (publicUrl) lines.push("", dg.dgViewPage, publicUrl);
-  lines.push("", dg.dgCta, editorUrl, "", "—", dg.dgUnsub, unsubscribeUrl, "");
+  if (toReview > 0) lines.push(n(dg.dgReview, toReview), "");
+  lines.push(toReview > 0 ? dg.dgCtaReview : dg.dgCta, editorUrl);
+  lines.push("", "—", dg.dgWhy, dg.dgUnsub, unsubscribeUrl, "");
 
-  return {
-    subject: n(dg.dgSubject, report.addedTotal + report.removedTotal),
-    text: lines.join("\n"),
-  };
+  return { subject: n(dg.dgSubject, added.length + toReview), text: lines.join("\n") };
 }
 
 /**
@@ -109,7 +88,7 @@ export interface DigestRunSummary {
   configured: boolean;
   considered: number;
   sent: number;
-  /** Opted-in users whose report wasn't due (no changes / too recent / stale). */
+  /** Users whose findings were all decided, hidden or withdrawn since. */
   notDue: number;
   /** Opted-in users with no deliverable address (no login email, no CONFIRMED
    *  contact email) — the gap the contact-email field exists to close. */
@@ -138,16 +117,21 @@ export async function sendDueDigests(
   const now = opts.now ?? new Date();
   const baseUrl = getEnv().AUTH_URL ?? "http://localhost:3000";
   const users = await prisma.user.findMany({
-    where: { digestOptIn: true },
+    where: {
+      digestOptIn: true,
+      digestPendingIds: { isEmpty: false },
+      OR: [
+        { digestSentAt: null },
+        { digestSentAt: { lte: new Date(now.getTime() - DIGEST_MIN_INTERVAL_MS) } },
+      ],
+    },
     select: {
       id: true,
       email: true,
       contactEmail: true,
       contactEmailVerifiedAt: true,
-      digestSentAt: true,
-      cv: {
-        select: { lastSyncReport: true, document: true, published: true, publicSlug: true },
-      },
+      digestPendingIds: true,
+      cv: { select: { document: true, published: true, publicSlug: true } },
     },
     take: opts.limit ?? DEFAULT_BATCH,
   });
@@ -159,24 +143,19 @@ export async function sendDueDigests(
       summary.noAddress++;
       continue;
     }
-    const report = safeParseSyncReport(user.cv?.lastSyncReport ?? null);
-    if (!digestEligible(report, user.digestSentAt, now)) {
+    const parsed = user.cv ? safeParseCanonicalCv(user.cv.document) : null;
+    const findings = parsed?.success ? digestFindings(parsed.data, user.digestPendingIds) : null;
+    if (!parsed?.success || !findings || findings.added.length + findings.toReview === 0) {
       summary.notDue++;
       continue;
     }
-    // The digest speaks the CV's own language. Read the locale leniently from
-    // the stored document (validated at write time); asLocale() neutralizes
-    // anything unexpected to en-US — no need to parse the whole document.
-    const rawLocale = (user.cv?.document as { display?: { locale?: unknown } } | null)?.display
-      ?.locale;
-    const locale = asLocale(typeof rawLocale === "string" ? rawLocale : undefined);
-
-    const unsubscribeUrl = `${baseUrl}/api/email/unsubscribe?token=${buildUnsubscribeToken(user.id)}`;
-    // A published CV gets its living public page surfaced as the primary CTA.
+    // The digest speaks the CV's own language.
+    const locale = asLocale(parsed.data.display.locale);
+    const unsubscribeUrl = `${baseUrl}/api/email/unsubscribe?token=${buildUnsubscribeToken(user.id)}&lang=${locale}`;
     const publicUrl =
       user.cv?.published && user.cv.publicSlug ? `${baseUrl}/p/${user.cv.publicSlug}` : undefined;
     const content = buildDigestContent({
-      report,
+      findings,
       locale,
       editorUrl: `${baseUrl}/cv`,
       unsubscribeUrl,
@@ -190,7 +169,7 @@ export async function sendDueDigests(
     });
     if (ok) {
       summary.sent++;
-      await prisma.user.update({ where: { id: user.id }, data: { digestSentAt: now } });
+      await markDigestSent(user.id, user.digestPendingIds, now);
     } else {
       summary.failed++;
     }
@@ -198,6 +177,21 @@ export async function sendDueDigests(
 
   logger.info("email.digest_run", { ...summary });
   return summary;
+}
+
+/** Stamp the send and drop what it announced, keeping any finding a re-sync
+ *  recorded while the mail was going out. */
+async function markDigestSent(userId: string, sentIds: string[], now: Date): Promise<void> {
+  const row = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { digestPendingIds: true },
+  });
+  const sent = new Set(sentIds);
+  const left = (row?.digestPendingIds ?? []).filter((id) => !sent.has(id));
+  await prisma.user.updateMany({
+    where: { id: userId },
+    data: { digestSentAt: now, digestPendingIds: left },
+  });
 }
 
 /** Everything the account-controls digest UI needs (zeroed for unknown users). */
@@ -225,9 +219,13 @@ export async function getDigestPrefs(userId: string): Promise<DigestPrefs> {
   };
 }
 
-/** Set the digest opt-in (account-settings toggle; authenticated route). */
+/** Set the digest opt-in (authenticated route). Either way the collection starts
+ *  afresh: off keeps nothing, on announces only what is found from then on. */
 export async function setDigestOptIn(userId: string, optIn: boolean): Promise<void> {
-  await prisma.user.update({ where: { id: userId }, data: { digestOptIn: optIn } });
+  await prisma.user.update({
+    where: { id: userId },
+    data: { digestOptIn: optIn, digestPendingIds: [] },
+  });
 }
 
 /**
@@ -257,7 +255,7 @@ export async function requestContactEmail(
 
   const dg = digestEmail(asLocale(locale));
   const baseUrl = getEnv().AUTH_URL ?? "http://localhost:3000";
-  const confirmUrl = `${baseUrl}/api/email/confirm?token=${buildConfirmToken(userId, email)}`;
+  const confirmUrl = `${baseUrl}/api/email/confirm?token=${buildConfirmToken(userId, email)}&lang=${asLocale(locale)}`;
   const confirmationSent = await sendMail({
     to: email,
     subject: dg.ceSubject,
@@ -268,18 +266,23 @@ export async function requestContactEmail(
 
 /**
  * Confirm a contact email from the mailed link (no session — the signed token
- * is the authorization). Only succeeds while the token's address is STILL the
- * user's pending contact email, so a stale link can never verify an address
- * the user has since replaced. Idempotent for repeat clicks.
+ * is the authorization). The token signs the address without carrying it, so it
+ * is checked against the user's CURRENT pending address: a stale link can never
+ * verify an address the user has since replaced. Idempotent for repeat clicks.
  */
 export async function confirmContactEmailByToken(
   token: unknown,
   now = Date.now(),
 ): Promise<boolean> {
-  const verified = verifyConfirmToken(token, now);
-  if (!verified) return false;
+  const userId = confirmTokenUserId(token);
+  if (userId === null) return false;
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { contactEmail: true },
+  });
+  if (!user?.contactEmail || !verifyConfirmToken(token, user.contactEmail, now)) return false;
   const { count } = await prisma.user.updateMany({
-    where: { id: verified.userId, contactEmail: verified.email },
+    where: { id: userId, contactEmail: user.contactEmail },
     data: { contactEmailVerifiedAt: new Date(now) },
   });
   return count > 0;
@@ -293,6 +296,9 @@ export async function confirmContactEmailByToken(
 export async function unsubscribeByToken(token: unknown): Promise<boolean> {
   const userId = verifyUnsubscribeToken(token);
   if (!userId) return false;
-  await prisma.user.updateMany({ where: { id: userId }, data: { digestOptIn: false } });
+  await prisma.user.updateMany({
+    where: { id: userId },
+    data: { digestOptIn: false, digestPendingIds: [] },
+  });
   return true;
 }

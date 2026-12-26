@@ -72,3 +72,33 @@ describe("digest contact-email field (gated behind the Email-updates toggle)", (
     expect(screen.getByText("Confirmed")).toBeTruthy();
   });
 });
+
+describe("the address field tells the truth about the confirmation", () => {
+  it("does not claim a confirmation was sent when it was not", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ ok: true, confirmationSent: false }),
+    });
+    render(<AccountControls digestOptIn={true} locale="en-US" />);
+    fireEvent.change(screen.getByLabelText("Send digests to"), {
+      target: { value: "me@lab.example" },
+    });
+    fireEvent.click(screen.getByText("Confirm address"));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.queryByText(/Confirmation sent/)).toBeNull();
+  });
+
+  it("can send an unconfirmed address its link again", () => {
+    render(
+      <AccountControls digestOptIn={true} digestContactEmail="me@lab.example" locale="en-US" />,
+    );
+    const button = screen.getByText("Confirm address") as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+  });
+
+  it("states the terms beside the checkbox, not only on hover", () => {
+    render(<AccountControls locale="en-US" />);
+    expect(screen.getByText(/at most once a month/)).toBeTruthy();
+    expect((screen.getByLabelText("Email updates") as HTMLInputElement).checked).toBe(false);
+  });
+});

@@ -41,7 +41,6 @@ import {
   buildDigestContent,
   confirmContactEmailByToken,
   digestAddress,
-  digestEligible,
   getDigestPrefs,
   requestContactEmail,
   sendDueDigests,
@@ -52,24 +51,56 @@ import { buildConfirmToken } from "@/lib/email/confirmToken";
 import { buildUnsubscribeToken, verifyUnsubscribeToken } from "@/lib/email/unsubscribeToken";
 import { isMailerConfigured, sendMail } from "@/lib/email/mailer";
 import { isAuthorizedInternalRequest, safeSecretEqual } from "@/lib/security/internalAuth";
-import type { SyncReport } from "@/lib/cv/syncReport";
+import { CanonicalCvSchema, type CanonicalCv } from "@/lib/canonical/schema";
+import { SUPPORTED_LOCALES } from "@/lib/i18n";
 
 const NOW = new Date("2026-06-11T12:00:00.000Z");
 
-function makeReport(over: Partial<SyncReport> = {}): SyncReport {
-  return {
-    syncedAt: "2026-06-10T00:00:00.000Z",
-    initial: false,
-    addedTotal: 3,
-    removedTotal: 1,
-    added: [
-      { sectionType: "publications", itemId: "W1", title: "A new paper" },
-      { sectionType: "grants", itemId: "G1", title: "A new grant", reviewFlag: "name-matched" },
-    ],
-    reviewCandidates: 1,
+/** A CV with one plain new paper, one flagged candidate and one older paper. */
+function makeCv(locale = "en-US"): CanonicalCv {
+  const item = (id: string, title: string, over: object = {}) => ({
+    id,
+    source: "openalex",
+    sourceId: `https://openalex.org/${id}`,
+    csl: { id, type: "article-journal", title },
+    included: true,
+    notMine: false,
+    order: 0,
+    authoredBySelf: true,
+    selfNameVariants: [],
+    meta: {},
     ...over,
-  };
+  });
+  return CanonicalCvSchema.parse({
+    schemaVersion: 2,
+    id: "cv1",
+    owner: { orcid: "0000-0002-7483-2489", openAlexAuthorIds: [], displayName: "B C" },
+    display: { locale },
+    sections: [
+      {
+        id: "publications",
+        type: "publications",
+        title: "Publications",
+        visible: true,
+        order: 0,
+        items: [
+          item("W0", "An older paper"),
+          item("W1", "A new paper"),
+          item("W2", "Someone else's paper", {
+            included: false,
+            meta: { reviewFlag: "orcid-doi" },
+          }),
+        ],
+      },
+    ],
+    provenance: { generatedAt: NOW.toISOString(), sources: ["openalex"] },
+  });
 }
+
+const URLS = {
+  editorUrl: "https://cv.example.org/cv",
+  unsubscribeUrl: "https://cv.example.org/api/email/unsubscribe?token=t",
+};
 
 beforeEach(() => {
   for (const m of Object.values(mocks)) m.mockReset();
@@ -143,101 +174,74 @@ describe("mailer", () => {
   });
 });
 
-describe("digestEligible", () => {
-  it("requires a real, changed, post-initial report", () => {
-    expect(digestEligible(null, null, NOW)).toBe(false);
-    expect(digestEligible(makeReport({ initial: true }), null, NOW)).toBe(false);
-    expect(
-      digestEligible(
-        makeReport({ addedTotal: 0, removedTotal: 0, reviewCandidates: 0, added: [] }),
-        null,
-        NOW,
-      ),
-    ).toBe(false);
-    expect(digestEligible(makeReport(), null, NOW)).toBe(true);
-  });
-
-  it("enforces the per-user monthly floor and report freshness", () => {
-    const recent = new Date(NOW.getTime() - DIGEST_MIN_INTERVAL_MS + 60_000);
-    expect(digestEligible(makeReport(), recent, NOW)).toBe(false);
-    const longAgo = new Date("2026-01-01T00:00:00.000Z");
-    expect(digestEligible(makeReport(), longAgo, NOW)).toBe(true);
-    // The report predates the last digest → already told; nothing new.
-    const afterReport = new Date("2026-06-10T06:00:00.000Z");
-    expect(
-      digestEligible(makeReport({ syncedAt: "2026-05-01T00:00:00.000Z" }), afterReport, NOW),
-    ).toBe(false);
-    // An unparseable syncedAt can never satisfy "newer than the last digest".
-    expect(digestEligible(makeReport({ syncedAt: "garbage" }), longAgo, NOW)).toBe(false);
-  });
-});
-
 describe("buildDigestContent", () => {
-  it("composes a localized plain-text mail with capped titles", () => {
-    const many = Array.from({ length: DIGEST_TITLES_MAX + 3 }, (_, i) => ({
-      sectionType: "publications" as const,
-      itemId: `W${i}`,
-      title: `Paper ${i}`,
-    }));
+  it("lists what was added as information, and only counts what waits for a decision", () => {
     const { subject, text } = buildDigestContent({
-      report: makeReport({ added: many, addedTotal: many.length }),
+      findings: { added: ["A new paper", "Another"], toReview: 1 },
       locale: "en-US",
-      editorUrl: "https://cv.example.org/cv",
-      unsubscribeUrl: "https://cv.example.org/api/email/unsubscribe?token=t",
+      ...URLS,
     });
-    expect(subject).toBe(`SigmaCV: ${many.length + 1} updates to your CV`); // added + removed
-    expect(text).toContain("Paper 0");
-    expect(text).toContain(`Paper ${DIGEST_TITLES_MAX - 1}`);
-    expect(text).not.toContain(`Paper ${DIGEST_TITLES_MAX}`); // capped
-    expect(text).toContain("…and 3 more");
-    expect(text).toContain("1 entries are waiting for your review");
-    expect(text).toContain("https://cv.example.org/cv");
+    expect(subject).toBe("SigmaCV: new entries found for your CV (3)");
+    expect(text).toContain("Added to your CV automatically, nothing to do: 2\n  – A new paper");
+    expect(text).toContain("Waiting for your decision: 1");
+    expect(text).toContain("Decide on them in the editor:\nhttps://cv.example.org/cv");
     expect(text).toContain("token=t");
   });
 
-  it("speaks the CV's language and skips empty lines/titles", () => {
-    const { subject, text } = buildDigestContent({
-      report: makeReport({
-        added: [{ sectionType: "publications", itemId: "W1", title: "" }],
-        addedTotal: 1,
-        removedTotal: 0,
-        reviewCandidates: 0,
-      }),
-      locale: "fr-FR",
-      editorUrl: "https://cv.example.org/cv",
-      unsubscribeUrl: "https://cv.example.org/u",
+  it("asks for nothing when every new entry is sound", () => {
+    const { text } = buildDigestContent({
+      findings: { added: ["A new paper"], toReview: 0 },
+      locale: "en-US",
+      ...URLS,
     });
-    expect(subject).toContain("nouveautés");
-    expect(text).toContain("1 nouvelles entrées");
-    expect(text).not.toContain("– "); // blank title not listed
-    expect(text).not.toContain("vérification"); // no review line when zero
+    expect(text).not.toMatch(/decision|decide|review|confirm|check them/i);
+    expect(text).toContain("Open your CV in the editor:");
   });
 
-  it("leads with the public living page when the CV is published", () => {
+  it("caps the titles, and skips blank ones", () => {
+    const added = Array.from({ length: DIGEST_TITLES_MAX + 3 }, (_, i) => `Paper ${i}`);
     const { text } = buildDigestContent({
-      report: makeReport(),
+      findings: { added, toReview: 0 },
       locale: "en-US",
-      editorUrl: "https://cv.example.org/cv",
-      unsubscribeUrl: "https://cv.example.org/u",
-      publicUrl: "https://cv.example.org/p/jane-doe",
+      ...URLS,
     });
-    expect(text).toContain("See it on your living public page:");
-    expect(text).toContain("https://cv.example.org/p/jane-doe");
-    // The public-page CTA precedes the editor "curate" CTA (compare the labels —
-    // the host "https://cv.example.org" itself contains "/cv").
-    expect(text.indexOf("living public page")).toBeLessThan(text.indexOf("in the editor"));
+    expect(text).toContain(`Paper ${DIGEST_TITLES_MAX - 1}`);
+    expect(text).not.toContain(`Paper ${DIGEST_TITLES_MAX}`);
+    expect(text).toContain("…and 3 more");
+    const blank = buildDigestContent({
+      findings: { added: [""], toReview: 0 },
+      locale: "en-US",
+      ...URLS,
+    });
+    expect(blank.text).not.toContain("  – ");
+    expect(blank.text).not.toContain("…and");
   });
 
-  it("omits the public-page CTA when there is no public URL", () => {
-    const { text } = buildDigestContent({
-      report: makeReport(),
-      locale: "en-US",
-      editorUrl: "https://cv.example.org/cv",
-      unsubscribeUrl: "https://cv.example.org/u",
-    });
-    expect(text).not.toContain("living public page");
-    expect(text).not.toContain("/p/");
-    expect(text).toContain("https://cv.example.org/cv");
+  it("links the public page only when the CV is published and something was added", () => {
+    const publicUrl = "https://cv.example.org/p/jane-doe";
+    const build = (added: string[], toReview: number, url?: string) =>
+      buildDigestContent({
+        findings: { added, toReview },
+        locale: "en-US",
+        ...URLS,
+        publicUrl: url,
+      }).text;
+    expect(build(["A"], 0, publicUrl)).toContain(publicUrl);
+    expect(build([], 1, publicUrl)).not.toContain(publicUrl);
+    expect(build(["A"], 0)).not.toContain("/p/");
+  });
+
+  it("never mentions the research study, in any language", () => {
+    for (const locale of SUPPORTED_LOCALES) {
+      const { subject, text } = buildDigestContent({
+        findings: { added: ["A"], toReview: 1 },
+        locale,
+        ...URLS,
+      });
+      expect(subject + text, locale).not.toMatch(
+        /research|study|participa|2026-0310|étude|estudio|Studie|研究|연구|исследован/i,
+      );
+    }
   });
 });
 
@@ -271,44 +275,83 @@ describe("digestAddress", () => {
 describe("sendDueDigests", () => {
   const baseUser = {
     id: "u1",
-    email: "a@example.org",
+    email: "a@example.org" as string | null,
     contactEmail: null as string | null,
     contactEmailVerifiedAt: null as Date | null,
-    digestSentAt: null as Date | null,
+    digestPendingIds: ["W1", "W2"],
     cv: {
-      lastSyncReport: makeReport(),
-      document: { display: { locale: "fr-FR" } },
+      document: makeCv("fr-FR") as unknown,
+      published: false,
+      publicSlug: null as string | null,
     },
   };
+  const sentMail = () =>
+    mocks.sendMail.mock.calls[0]![0] as { to: string; subject: string; text: string };
 
-  it("sends to due users, stamps digestSentAt, and skips the not-due", async () => {
-    mocks.findMany.mockResolvedValue([
-      baseUser,
-      { ...baseUser, id: "u2", cv: { lastSyncReport: null, document: null } }, // no report
-      {
-        ...baseUser,
-        id: "u3",
-        digestSentAt: new Date(NOW.getTime() - 1000), // told a second ago
-      },
-    ]);
+  beforeEach(() => mocks.findUnique.mockResolvedValue({ digestPendingIds: ["W1", "W2"] }));
+
+  it("asks only for opted-in owners with findings, past the monthly floor", async () => {
+    mocks.findMany.mockResolvedValue([]);
+    expect((await sendDueDigests({ now: NOW })).considered).toBe(0);
+    expect((mocks.findMany.mock.calls[0]![0] as { where: unknown }).where).toEqual({
+      digestOptIn: true,
+      digestPendingIds: { isEmpty: false },
+      OR: [
+        { digestSentAt: null },
+        { digestSentAt: { lte: new Date(NOW.getTime() - DIGEST_MIN_INTERVAL_MS) } },
+      ],
+    });
+    expect(mocks.sendMail).not.toHaveBeenCalled();
+  });
+
+  it("sends in the CV's language, stamps the send and empties what it announced", async () => {
+    mocks.findMany.mockResolvedValue([baseUser]);
     const summary = await sendDueDigests({ now: NOW });
     expect(summary).toEqual({
       configured: true,
-      considered: 3,
+      considered: 1,
       sent: 1,
-      notDue: 2,
+      notDue: 0,
       noAddress: 0,
       failed: 0,
     });
-    expect(mocks.sendMail).toHaveBeenCalledTimes(1);
-    const mail = mocks.sendMail.mock.calls[0]![0] as { to: string; subject: string; text: string };
+    const mail = sentMail();
     expect(mail.to).toBe("a@example.org");
-    expect(mail.subject).toContain("nouveautés"); // CV locale, not the default
-    expect(mail.text).toContain("https://cv.example.org/cv");
-    expect(mocks.update).toHaveBeenCalledWith({
+    expect(mail.subject).toBe("SigmaCV : nouvelles entrées trouvées pour votre CV (2)");
+    expect(mail.text).toContain("A new paper");
+    expect(mail.text).not.toContain("Someone else's paper");
+    expect(mail.text).not.toContain("An older paper");
+    expect(mail.text).toContain("&lang=fr-FR");
+    expect(mocks.updateMany).toHaveBeenCalledWith({
       where: { id: "u1" },
-      data: { digestSentAt: NOW },
+      data: { digestSentAt: NOW, digestPendingIds: [] },
     });
+  });
+
+  it("keeps a finding recorded while the mail was going out", async () => {
+    mocks.findMany.mockResolvedValue([baseUser]);
+    mocks.findUnique.mockResolvedValue({ digestPendingIds: ["W1", "W2", "W9"] });
+    await sendDueDigests({ now: NOW });
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { id: "u1" },
+      data: { digestSentAt: NOW, digestPendingIds: ["W9"] },
+    });
+  });
+
+  it("survives an account deleted while the mail was going out", async () => {
+    mocks.findMany.mockResolvedValue([baseUser]);
+    mocks.findUnique.mockResolvedValue(null);
+    expect((await sendDueDigests({ now: NOW })).sent).toBe(1);
+  });
+
+  it("sends nothing when the findings are gone, or the CV is missing or unreadable", async () => {
+    mocks.findMany.mockResolvedValue([
+      { ...baseUser, digestPendingIds: ["gone"] },
+      { ...baseUser, id: "u2", cv: null },
+      { ...baseUser, id: "u3", cv: { ...baseUser.cv, document: { nonsense: true } } },
+    ]);
+    expect(await sendDueDigests({ now: NOW })).toMatchObject({ sent: 0, notDue: 3 });
+    expect(mocks.sendMail).not.toHaveBeenCalled();
   });
 
   it("surfaces the public page URL when the CV is published", async () => {
@@ -316,8 +359,7 @@ describe("sendDueDigests", () => {
       { ...baseUser, cv: { ...baseUser.cv, published: true, publicSlug: "jane-doe" } },
     ]);
     await sendDueDigests({ now: NOW });
-    const mail = mocks.sendMail.mock.calls[0]![0] as { text: string };
-    expect(mail.text).toContain("https://cv.example.org/p/jane-doe");
+    expect(sentMail().text).toContain("https://cv.example.org/p/jane-doe");
   });
 
   it("delivers to a CONFIRMED contact email and counts addressless opt-ins", async () => {
@@ -329,28 +371,20 @@ describe("sendDueDigests", () => {
         contactEmailVerifiedAt: new Date("2026-06-01T00:00:00.000Z"), // …but a confirmed contact
       },
       { ...baseUser, id: "u2", email: null }, // opted in, nowhere to send
-      {
-        ...baseUser,
-        id: "u3",
-        email: null,
-        contactEmail: "pending@lab.example", // entered but never confirmed
-      },
+      { ...baseUser, id: "u3", email: null, contactEmail: "pending@lab.example" }, // unconfirmed
     ]);
     const summary = await sendDueDigests({ now: NOW });
     expect(summary.sent).toBe(1);
-    expect(summary.noAddress).toBe(2); // the unconfirmed address counts as none
-    const mail = mocks.sendMail.mock.calls[0]![0] as { to: string };
-    expect(mail.to).toBe("me@lab.example");
+    expect(summary.noAddress).toBe(2);
+    expect(sentMail().to).toBe("me@lab.example");
   });
 
-  it("does not stamp digestSentAt when the send fails (retries next run)", async () => {
+  it("stamps nothing when the send fails (retries next run)", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.findMany.mockResolvedValue([baseUser]);
     mocks.sendMail.mockRejectedValue(new Error("smtp down"));
-    const summary = await sendDueDigests({ now: NOW });
-    expect(summary.failed).toBe(1);
-    expect(summary.sent).toBe(0);
-    expect(mocks.update).not.toHaveBeenCalled();
+    expect(await sendDueDigests({ now: NOW })).toMatchObject({ failed: 1, sent: 0 });
+    expect(mocks.updateMany).not.toHaveBeenCalled();
   });
 
   it("reports unconfigured (and queries nothing) without SMTP env", async () => {
@@ -403,7 +437,7 @@ describe("opt-in helpers", () => {
     await setDigestOptIn("u1", true);
     expect(mocks.update).toHaveBeenCalledWith({
       where: { id: "u1" },
-      data: { digestOptIn: true },
+      data: { digestOptIn: true, digestPendingIds: [] },
     });
   });
 
@@ -413,7 +447,7 @@ describe("opt-in helpers", () => {
     expect(await unsubscribeByToken(buildUnsubscribeToken("u1"))).toBe(true);
     expect(mocks.updateMany).toHaveBeenCalledWith({
       where: { id: "u1" },
-      data: { digestOptIn: false },
+      data: { digestOptIn: false, digestPendingIds: [] },
     });
   });
 });
@@ -430,6 +464,8 @@ describe("contact-email flow (double opt-in)", () => {
     expect(mail.to).toBe("me@lab.example");
     expect(mail.subject).toContain("confirmez"); // CV-locale (fr) confirmation copy
     expect(mail.text).toContain("https://cv.example.org/api/email/confirm?token=");
+    expect(mail.text).toContain("&lang=fr-FR");
+    expect(mail.text).not.toContain("lab.example"); // the address is not in the link
   });
 
   it('clearing with "" wipes both fields and sends nothing', async () => {
@@ -443,6 +479,7 @@ describe("contact-email flow (double opt-in)", () => {
   });
 
   it("confirms only while the token's address is still the pending one", async () => {
+    mocks.findUnique.mockResolvedValue({ contactEmail: "me@lab.example" });
     const token = buildConfirmToken("u1", "me@lab.example");
     expect(await confirmContactEmailByToken(token)).toBe(true);
     const arg = mocks.updateMany.mock.calls[0]![0] as {
@@ -451,13 +488,23 @@ describe("contact-email flow (double opt-in)", () => {
     };
     expect(arg.where).toEqual({ id: "u1", contactEmail: "me@lab.example" });
     expect(arg.data.contactEmailVerifiedAt).toBeInstanceOf(Date);
-    // The user has since changed the address → updateMany matches nothing.
+    // The user has since changed or removed the address, or is gone.
+    mocks.updateMany.mockClear();
+    for (const row of [{ contactEmail: "new@lab.example" }, { contactEmail: null }, null]) {
+      mocks.findUnique.mockResolvedValue(row);
+      expect(await confirmContactEmailByToken(token)).toBe(false);
+    }
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+    // …or changed it between the read and the write: updateMany matches nothing.
+    mocks.findUnique.mockResolvedValue({ contactEmail: "me@lab.example" });
     mocks.updateMany.mockResolvedValue({ count: 0 });
     expect(await confirmContactEmailByToken(token)).toBe(false);
     // Garbage and CROSS-PURPOSE tokens never reach the database.
     mocks.updateMany.mockClear();
+    mocks.findUnique.mockClear();
     expect(await confirmContactEmailByToken("garbage")).toBe(false);
     expect(await confirmContactEmailByToken(buildUnsubscribeToken("u1"))).toBe(false);
+    expect(mocks.findUnique).not.toHaveBeenCalled();
     expect(mocks.updateMany).not.toHaveBeenCalled();
   });
 });
