@@ -2,19 +2,19 @@ import { resilientFetch } from "@/lib/http";
 import { logger } from "@/lib/log";
 import { normalizeOrcid } from "@/lib/openalex/types";
 import { getOpenaireAccessToken } from "./auth";
+import { OPENAIRE_PRODUCTS_API } from "./endpoint";
 
 /**
  * OpenAIRE Graph API — the researcher's datasets & software, matched by ORCID.
  *
- * `researchProducts?authorOrcid=…` returns a person's outputs (identifier-matched,
- * so reliable to auto-include). The product objects carry NO inline project /
+ * `research-products?authorId=…` returns a person's outputs (identifier-matched, so
+ * reliable to auto-include once {@link isConfirmedAuthor} has kept the confirmed ones). The product objects carry NO inline project /
  * funding links, so OpenAIRE is used for DATASETS + SOFTWARE (supplementing
  * DataCite), NOT grants — grants come from ORCID funding + Crossref + the
  * national funder APIs. Fails soft → []. Uses a cached access token for higher
  * rate limits when configured, else anonymous.
  */
 
-const GRAPH_API = "https://api.openaire.eu/graph/v1/researchProducts";
 const USER_AGENT = "SigmaCV (+https://github.com/BasileChretien/sigmacv)";
 const MAX_BYTES = 4_000_000;
 
@@ -46,6 +46,21 @@ function doiFromPids(pids: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * Whether OpenAIRE holds `orcid` as a confirmed iD of one of the product's authors.
+ * The search also matches `orcid_pending`, an iD read in another source's metadata and
+ * not confirmed by ORCID, which the versions before v3 left out. Those records come
+ * mostly from DataCite, which SigmaCV asks itself, with its own exclusions.
+ */
+function isConfirmedAuthor(product: unknown, orcid: string): boolean {
+  const authors = asRecord(product)?.authors;
+  if (!Array.isArray(authors)) return false;
+  return authors.some((a) => {
+    const id = asRecord(asRecord(asRecord(a)?.pid)?.id);
+    return id?.scheme === "orcid" && id.value === orcid;
+  });
+}
+
 function mapProduct(raw: unknown, type: "dataset" | "software"): OpenaireOutput | null {
   const p = asRecord(raw);
   const openaireId = typeof p?.id === "string" ? p.id : undefined;
@@ -68,8 +83,8 @@ async function fetchOutputsOfType(
   type: "dataset" | "software",
   token: string | null,
 ): Promise<OpenaireOutput[]> {
-  const url = new URL(GRAPH_API);
-  url.searchParams.set("authorOrcid", orcid);
+  const url = new URL(OPENAIRE_PRODUCTS_API);
+  url.searchParams.set("authorId", orcid);
   url.searchParams.set("type", type);
   url.searchParams.set("pageSize", "100");
   const headers: Record<string, string> = {
@@ -91,6 +106,7 @@ async function fetchOutputsOfType(
   const results = Array.isArray(data.results) ? data.results : [];
   const out: OpenaireOutput[] = [];
   for (const item of results) {
+    if (!isConfirmedAuthor(item, orcid)) continue;
     const mapped = mapProduct(item, type);
     if (mapped) out.push(mapped);
   }
