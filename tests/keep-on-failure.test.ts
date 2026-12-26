@@ -113,6 +113,57 @@ describe("keepItemsOfFailedSources", () => {
     expect([count(kept, "W999"), count(kept, "W998")]).toEqual([0, 1]);
   });
 
+  it.each([
+    ["Zenodo's version DOI", "10.5281/zenodo.2", "Zenodo"],
+    ["no DOI and another publisher name", undefined, "Zenodo (CERN)"],
+    ["the DOI of one file of the deposit", `${DEPOSIT.doi}/file1`, "Zenodo"],
+  ])("does not list the OpenAIRE copy that carries %s", (_case, doi, publisher) => {
+    const title = doi?.endsWith("file1") ? "measurements.csv" : DEPOSIT.title;
+    const copy = { ...OTHER, openaireId: "oa2", title, doi, publisher };
+    const rebuilt = build({ previous, openaireOutputs: [OTHER, copy] });
+    expect(ids(rebuilt, "datasets")).toContain("dataset:openaire:oa2");
+    const kept = keepItemsOfFailedSources(rebuilt, previous, failed("datacite"));
+    expect(ids(kept, "datasets")).toEqual(ids(previous, "datasets"));
+  });
+
+  it("puts several kept items back in the owner's order, and new ones last", () => {
+    const second = { ...DEPOSIT, doi: "10.5281/zenodo.50", title: "Kiln temperature logs" };
+    const third = { ...DEPOSIT, doi: "10.5281/zenodo.60", title: "Glaze recipes, tested" };
+    const all = build({ dataciteOutputs: [DEPOSIT, second, third], openaireOutputs: [OTHER] });
+    // The owner moved the OpenAIRE dataset to third place.
+    const rank = [ids(all, "datasets")[0]!, ids(all, "datasets")[1]!, "dataset:openaire:oa1"];
+    const arranged: CanonicalCv = {
+      ...all,
+      sections: all.sections.map((s) =>
+        s.type !== "datasets"
+          ? s
+          : {
+              ...s,
+              items: [...s.items]
+                .sort((a, b) => (rank.indexOf(a.id) + 1 || 9) - (rank.indexOf(b.id) + 1 || 9))
+                .map((it, order) => ({ ...it, order })),
+            },
+      ),
+    };
+    const fresh = { ...OTHER, openaireId: "oa9", title: "Something new entirely", doi: "10.9/new" };
+    const rebuilt = build({ previous: arranged, openaireOutputs: [OTHER, fresh] });
+    const kept = keepItemsOfFailedSources(rebuilt, arranged, failed("datacite"));
+    expect(ids(kept, "datasets")).toEqual([...ids(arranged, "datasets"), "dataset:openaire:oa9"]);
+  });
+
+  it("keeps a publication whose OpenAlex id changed, with what the owner decided", () => {
+    const paper = { key: "conf/x/1", title: "A talk", doi: "10.1/talk" };
+    const work = (n: string) =>
+      openAlexCopy({ id: `https://openalex.org/${n}`, doi: "https://doi.org/10.1/talk" });
+    const before = build({ dblpConferencePapers: [paper], works: [work("W1")] });
+    const oldId = ids(before, "publications")[0]!;
+    const decided = edit(before, oldId, { included: false, notMine: true });
+    const rebuilt = build({ previous: decided, works: [work("W2")] });
+    const kept = keepItemsOfFailedSources(rebuilt, decided, failed("dblp"));
+    expect(items(kept, "publications")).toMatchObject([{ notMine: true, included: false }]);
+    expect(ids(kept, "publications")[0]).not.toBe(oldId);
+  });
+
   it("keeps ORCID positions on a CV that also has one typed in by hand", () => {
     const withJob = build({ employments: [JOB] });
     const manual: CvItem = {
