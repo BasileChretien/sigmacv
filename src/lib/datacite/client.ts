@@ -312,9 +312,9 @@ function licenseOf(attr: any): string | undefined {
  * arrive and asked again from the start, holding a sync for 37 s and often ending with
  * nothing.
  */
-const DATACITE_BUDGET_MS = 30_000;
-/** One attempt's share: long enough for a slow answer, with time left to ask again
- *  when a request hangs. */
+const DATACITE_BUDGET_MS = 33_000;
+/** One attempt's share. It covers most slow answers, and leaves a second request the
+ *  12 s it had before when the first hangs or takes longer still. */
 const DATACITE_ATTEMPT_MS = 20_000;
 
 /** The first page (100 records) DataCite returns for `query`, by `deadline` (epoch ms). */
