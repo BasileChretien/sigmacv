@@ -2,7 +2,7 @@ import { asLocale, type Locale } from "./index";
 
 /**
  * Extra editor-chrome strings added for the grouped style panel, structured
- * manual entries, the mobile pane tabs, and the disambiguation coachmark.
+ * manual entries and the mobile pane tabs.
  * Kept in their own dictionary (typed Record<Locale, …> so a missing locale is
  * a compile error) to avoid threading every new key through the large ui.ts.
  */
@@ -47,9 +47,7 @@ export interface EditorExtraStrings {
   layoutLabel: string;
   layoutSideBySide: string;
   layoutStacked: string;
-  // First-run disambiguation coachmark.
-  coachTitle: string;
-  coachBody: string;
+  /** Closes a one-time hint on an entry row. */
   coachGotIt: string;
   langLabel: string;
   langLevel: string;
@@ -224,9 +222,6 @@ const EDITOR_UI: Record<Locale, EditorExtraStrings> = {
     layoutLabel: "Preview layout",
     layoutSideBySide: "Side by side",
     layoutStacked: "Stacked",
-    coachTitle: "Tip: check these are all yours",
-    coachBody:
-      "Author matching isn’t perfect. If an entry isn’t yours, open it and mark it “Not mine” — it’s hidden from your CV (never deleted) and improves matching.",
     coachGotIt: "Got it",
     langLabel: "Language",
     langLevel: "Level",
@@ -374,9 +369,6 @@ const EDITOR_UI: Record<Locale, EditorExtraStrings> = {
     layoutLabel: "预览布局",
     layoutSideBySide: "并排",
     layoutStacked: "上下堆叠",
-    coachTitle: "提示：确认这些都是您的成果",
-    coachBody:
-      "作者匹配并非完美。如果某条目不属于您，请打开它并标记为“不是我的”——它会从简历中隐藏（绝不删除），并有助于改进匹配。",
     coachGotIt: "知道了",
     langLabel: "语言",
     langLevel: "水平",
@@ -523,9 +515,6 @@ const EDITOR_UI: Record<Locale, EditorExtraStrings> = {
     layoutLabel: "Diseño de la vista previa",
     layoutSideBySide: "Lado a lado",
     layoutStacked: "Apilado",
-    coachTitle: "Consejo: comprueba que todo es tuyo",
-    coachBody:
-      "La identificación de autores no es perfecta. Si una entrada no es tuya, ábrela y márcala como «No es mía»: se oculta de tu CV (nunca se elimina) y mejora la identificación.",
     coachGotIt: "Entendido",
     langLabel: "Idioma",
     langLevel: "Nivel",
@@ -678,9 +667,6 @@ const EDITOR_UI: Record<Locale, EditorExtraStrings> = {
     layoutLabel: "Disposition de l'aperçu",
     layoutSideBySide: "Côte à côte",
     layoutStacked: "Empilé",
-    coachTitle: "Astuce : vérifiez que tout est bien à vous",
-    coachBody:
-      "L’appariement des auteurs n’est pas parfait. Si une entrée n’est pas la vôtre, ouvrez-la et marquez-la « Pas à moi » : elle est masquée de votre CV (jamais supprimée) et améliore l’appariement.",
     coachGotIt: "Compris",
     langLabel: "Langue",
     langLevel: "Niveau",
@@ -834,9 +820,6 @@ const EDITOR_UI: Record<Locale, EditorExtraStrings> = {
     layoutLabel: "Vorschau-Layout",
     layoutSideBySide: "Nebeneinander",
     layoutStacked: "Übereinander",
-    coachTitle: "Tipp: Prüfen Sie, ob alles von Ihnen stammt",
-    coachBody:
-      "Die Autorenzuordnung ist nicht perfekt. Wenn ein Eintrag nicht von Ihnen ist, öffnen Sie ihn und markieren Sie ihn als „Nicht von mir“ — er wird aus Ihrem Lebenslauf ausgeblendet (nie gelöscht) und verbessert die Zuordnung.",
     coachGotIt: "Verstanden",
     langLabel: "Sprache",
     langLevel: "Niveau",
@@ -989,9 +972,6 @@ const EDITOR_UI: Record<Locale, EditorExtraStrings> = {
     layoutLabel: "プレビューの配置",
     layoutSideBySide: "左右に並べる",
     layoutStacked: "上下に並べる",
-    coachTitle: "ヒント：すべてご自身の業績か確認してください",
-    coachBody:
-      "著者の自動照合は完全ではありません。ご自身のものでない項目は開いて「自分のものではない」に設定してください。履歴書から非表示になり（削除はされません）、照合の改善に役立ちます。",
     coachGotIt: "了解",
     langLabel: "言語",
     langLevel: "レベル",
@@ -1140,9 +1120,6 @@ const EDITOR_UI: Record<Locale, EditorExtraStrings> = {
     layoutLabel: "Layout da pré-visualização",
     layoutSideBySide: "Lado a lado",
     layoutStacked: "Empilhado",
-    coachTitle: "Dica: confirme que tudo é seu",
-    coachBody:
-      "A correspondência de autores não é perfeita. Se uma entrada não for sua, abra-a e marque como “Não é meu” — ela fica oculta no seu currículo (nunca é excluída) e melhora a correspondência.",
     coachGotIt: "Entendi",
     langLabel: "Idioma",
     langLevel: "Nível",
@@ -1295,9 +1272,6 @@ const EDITOR_UI: Record<Locale, EditorExtraStrings> = {
     layoutLabel: "Layout dell'anteprima",
     layoutSideBySide: "Affiancato",
     layoutStacked: "Impilato",
-    coachTitle: "Suggerimento: verifica che sia tutto tuo",
-    coachBody:
-      "L’abbinamento degli autori non è perfetto. Se una voce non è tua, aprila e contrassegnala come «Non è mia»: viene nascosta dal CV (mai eliminata) e migliora l’abbinamento.",
     coachGotIt: "Ho capito",
     langLabel: "Lingua",
     langLevel: "Livello",
@@ -1450,9 +1424,6 @@ const EDITOR_UI: Record<Locale, EditorExtraStrings> = {
     layoutLabel: "미리보기 배치",
     layoutSideBySide: "좌우 배치",
     layoutStacked: "상하 배치",
-    coachTitle: "팁: 모두 본인의 성과인지 확인하세요",
-    coachBody:
-      "저자 매칭은 완벽하지 않습니다. 본인의 항목이 아니라면 열어서 “내 것이 아님”으로 표시하세요. 이력서에서 숨겨지며(삭제되지 않음) 매칭 개선에 도움이 됩니다.",
     coachGotIt: "확인",
     langLabel: "언어",
     langLevel: "수준",
@@ -1602,9 +1573,6 @@ const EDITOR_UI: Record<Locale, EditorExtraStrings> = {
     layoutLabel: "Расположение предпросмотра",
     layoutSideBySide: "Рядом",
     layoutStacked: "Друг над другом",
-    coachTitle: "Совет: убедитесь, что всё это ваше",
-    coachBody:
-      "Сопоставление авторов несовершенно. Если запись не ваша, откройте её и отметьте «Не моя» — она скрывается из резюме (никогда не удаляется) и улучшает сопоставление.",
     coachGotIt: "Понятно",
     langLabel: "Язык",
     langLevel: "Уровень",

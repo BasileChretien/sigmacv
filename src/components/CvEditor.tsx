@@ -72,6 +72,8 @@ export interface CvEditorHandle {
   /** Deep-link from the Publish menu: switch to the Design part and reveal +
    *  scroll to the Public-page-style group. */
   jumpToPublicStyle: () => void;
+  /** Open one part of the regions layout and put the focus on its tab. */
+  openPart: (part: "content" | "design") => void;
 }
 
 const CvEditor = forwardRef<CvEditorHandle, CvEditorProps>(function CvEditor(
@@ -110,6 +112,8 @@ const CvEditor = forwardRef<CvEditorHandle, CvEditorProps>(function CvEditor(
   const tablistRef = useRef<HTMLDivElement>(null);
   // Bumped by jumpToPublicStyle() to (re)trigger the reveal effect below.
   const [publicStyleFocusTick, setPublicStyleFocusTick] = useState(0);
+  // A new object per request, so asking for the same part twice focuses it twice.
+  const [partToFocus, setPartToFocus] = useState<{ part: EditorPart } | null>(null);
 
   // The deposit routes' basis — each paper's affiliation, or the owner's
   // current one — lives here so the chips on the publication rows and the
@@ -205,7 +209,23 @@ const CvEditor = forwardRef<CvEditorHandle, CvEditorProps>(function CvEditor(
       setActivePart("design");
       setPublicStyleFocusTick((n) => n + 1);
     },
+    openPart: (part) => {
+      setActivePart(part);
+      setPartToFocus({ part });
+    },
   }));
+
+  // Focus the tab openPart() asked for. In an effect, because on a phone the host
+  // brings the editor pane back in the same update, and until that is rendered
+  // the tab is hidden and cannot take the focus.
+  useEffect(() => {
+    if (!partToFocus) return;
+    const tab = tablistRef.current?.querySelector<HTMLButtonElement>(
+      `#cv-part-tab-${partToFocus.part}`,
+    );
+    tab?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    tab?.focus({ preventScroll: true });
+  }, [partToFocus]);
 
   // Reveal + scroll to the public-page-style group after a jumpToPublicStyle().
   // The Design panel is always mounted (toggled via `hidden`), so we wait one
