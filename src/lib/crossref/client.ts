@@ -28,8 +28,6 @@ const MAX_BYTES = 200_000;
 const LIST_BUDGET_MS = 20_000;
 /** One attempt's share, so a request that hangs is asked again. */
 const LIST_ATTEMPT_MS = 12_000;
-/** Crossref refuses one list query too many with a 429, and takes it a moment later. */
-const LIST_RETRIES = 3;
 
 /** A list query's body, by `deadline` (epoch ms). Throws when Crossref does not answer. */
 async function requestList(url: URL, deadline: number, maxBytes: number): Promise<string> {
@@ -38,7 +36,6 @@ async function requestList(url: URL, deadline: number, maxBytes: number): Promis
     next: { revalidate: 86_400 },
     timeoutMs: Math.min(LIST_ATTEMPT_MS, left),
     totalMs: left,
-    retries: LIST_RETRIES,
   });
   if (!res.ok) throw new Error(`Crossref list request failed (${res.status})`);
   const body = await res.text();
