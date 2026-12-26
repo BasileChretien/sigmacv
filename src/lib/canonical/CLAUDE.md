@@ -10,3 +10,5 @@ The **single source of truth**. A `CanonicalCv` (curated data + display choices)
 - **`cvModels.ts`** — the catalog of one-click funder/job/industry CV layouts (58), applied reversibly. The R4RI/Royal-Society narrative modules are ordinary prose sections, not a separate subsystem.
 
 Invariant: **"not mine" sets `included:false`, it does not delete** — the correction is preserved for the disambiguation study.
+
+`curate.ts` is only the entry point: the operations are in `curation/`, one module per kind of edit. Import from `curate.ts`, never from `curation/`.
