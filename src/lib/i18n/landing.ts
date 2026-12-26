@@ -26,12 +26,11 @@ export interface AuthErrorStrings {
     OAuthCallback: string;
     Default: string;
   };
-  /** "Try again" primary action (returns to the homepage sign-in). */
-  tryAgain: string;
-  /** Hint suggesting the ORCID sign-in as the reliable path. */
-  useOrcidHint: string;
   /** Secondary "Back to home" link label. */
   backHome: string;
+  /** Shown instead of the error when the visitor turns out to be signed in. */
+  alreadySignedIn: string;
+  openCv: string;
 }
 
 export interface LandingStrings {
@@ -139,7 +138,7 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       intro: "We couldn’t finish signing you in.",
       messages: {
         Configuration:
-          "Sign-in is temporarily misconfigured on our side. Please try again in a moment.",
+          "The sign-in didn’t finish. This usually happens when it takes longer than 15 minutes, or when the page is reopened or reloaded. Nothing is wrong with your account: please sign in again.",
         AccessDenied:
           "Sign-in was cancelled or access wasn’t granted. You can try again whenever you’re ready.",
         Verification:
@@ -150,9 +149,9 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
           "Something went wrong while completing sign-in (often an expired or interrupted request). Please try again.",
         Default: "Something went wrong while signing in. Please try again.",
       },
-      tryAgain: "Try again",
-      useOrcidHint: "Signing in with your ORCID iD is the most reliable option.",
       backHome: "Back to home",
+      alreadySignedIn: "You are already signed in.",
+      openCv: "Open my CV",
     },
     fineprint:
       "Open source · Apache-2.0. SigmaCV reads only public research metadata and never logs your choices without explicit consent.",
@@ -239,16 +238,17 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       metaTitle: "登录出现问题",
       intro: "我们无法完成您的登录。",
       messages: {
-        Configuration: "我们这边的登录暂时配置有误。请稍后再试。",
+        Configuration:
+          "登录没有完成。这通常是因为登录过程超过了 15 分钟，或者页面被重新打开或刷新。您的账户没有问题，请重新登录。",
         AccessDenied: "登录已取消或未获授权。您可以在准备好后重试。",
         Verification: "该登录链接已过期或已被使用。请重新获取链接后再试。",
         OAuthSignin: "我们无法连接登录服务提供方。通常这是暂时性问题——请重试。",
         OAuthCallback: "完成登录时出错（通常是请求过期或被中断）。请重试。",
         Default: "登录时出错。请重试。",
       },
-      tryAgain: "重试",
-      useOrcidHint: "使用您的 ORCID iD 登录是最可靠的方式。",
       backHome: "返回首页",
+      alreadySignedIn: "您已经登录。",
+      openCv: "打开我的简历",
     },
     fineprint: "开源 · Apache-2.0。SigmaCV 仅读取公开的研究元数据，未经明确同意绝不记录您的选择。",
     about: "关于",
@@ -330,7 +330,7 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       intro: "No pudimos completar tu inicio de sesión.",
       messages: {
         Configuration:
-          "El inicio de sesión está temporalmente mal configurado por nuestra parte. Inténtalo de nuevo en un momento.",
+          "El inicio de sesión no se completó. Suele ocurrir cuando tarda más de 15 minutos o cuando la página se vuelve a abrir o a cargar. Tu cuenta no tiene ningún problema: inicia sesión de nuevo.",
         AccessDenied:
           "Se canceló el inicio de sesión o no se concedió el acceso. Puedes intentarlo de nuevo cuando quieras.",
         Verification:
@@ -341,9 +341,9 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
           "Algo salió mal al completar el inicio de sesión (a menudo una solicitud caducada o interrumpida). Inténtalo de nuevo.",
         Default: "Algo salió mal al iniciar sesión. Inténtalo de nuevo.",
       },
-      tryAgain: "Intentar de nuevo",
-      useOrcidHint: "Iniciar sesión con tu iD ORCID es la opción más fiable.",
       backHome: "Volver al inicio",
+      alreadySignedIn: "Ya has iniciado sesión.",
+      openCv: "Abrir mi CV",
     },
     fineprint:
       "Código abierto · Apache-2.0. SigmaCV solo lee metadatos públicos de investigación y nunca registra tus decisiones sin consentimiento explícito.",
@@ -433,7 +433,7 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       intro: "Nous n’avons pas pu finaliser votre connexion.",
       messages: {
         Configuration:
-          "La connexion est temporairement mal configurée de notre côté. Veuillez réessayer dans un instant.",
+          "La connexion n’a pas abouti. Cela arrive le plus souvent quand elle dure plus de 15 minutes, ou quand la page est rouverte ou rechargée. Votre compte n’a aucun problème : veuillez vous reconnecter.",
         AccessDenied:
           "La connexion a été annulée ou l’accès n’a pas été accordé. Vous pouvez réessayer quand vous le souhaitez.",
         Verification:
@@ -444,9 +444,9 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
           "Une erreur s’est produite lors de la finalisation de la connexion (souvent une requête expirée ou interrompue). Veuillez réessayer.",
         Default: "Une erreur s’est produite lors de la connexion. Veuillez réessayer.",
       },
-      tryAgain: "Réessayer",
-      useOrcidHint: "Se connecter avec votre iD ORCID est l’option la plus fiable.",
       backHome: "Retour à l’accueil",
+      alreadySignedIn: "Vous êtes déjà connecté(e).",
+      openCv: "Ouvrir mon CV",
     },
     fineprint:
       "Open source · Apache-2.0. SigmaCV ne lit que des métadonnées de recherche publiques et n’enregistre jamais vos choix sans consentement explicite.",
@@ -537,7 +537,7 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       intro: "Wir konnten Ihre Anmeldung nicht abschließen.",
       messages: {
         Configuration:
-          "Die Anmeldung ist auf unserer Seite vorübergehend falsch konfiguriert. Bitte versuchen Sie es gleich erneut.",
+          "Die Anmeldung wurde nicht abgeschlossen. Das passiert meist, wenn sie länger als 15 Minuten dauert oder wenn die Seite erneut geöffnet oder neu geladen wird. Mit Ihrem Konto ist alles in Ordnung: Bitte melden Sie sich noch einmal an.",
         AccessDenied:
           "Die Anmeldung wurde abgebrochen oder der Zugriff wurde nicht gewährt. Sie können es jederzeit erneut versuchen.",
         Verification:
@@ -548,9 +548,9 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
           "Beim Abschließen der Anmeldung ist etwas schiefgegangen (oft eine abgelaufene oder unterbrochene Anfrage). Bitte versuchen Sie es erneut.",
         Default: "Bei der Anmeldung ist etwas schiefgegangen. Bitte versuchen Sie es erneut.",
       },
-      tryAgain: "Erneut versuchen",
-      useOrcidHint: "Die Anmeldung mit Ihrer ORCID iD ist die zuverlässigste Option.",
       backHome: "Zurück zur Startseite",
+      alreadySignedIn: "Sie sind bereits angemeldet.",
+      openCv: "Meinen Lebenslauf öffnen",
     },
     fineprint:
       "Quelloffen · Apache-2.0. SigmaCV liest nur öffentliche Forschungsmetadaten und protokolliert Ihre Entscheidungen niemals ohne ausdrückliche Einwilligung.",
@@ -638,7 +638,7 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       intro: "サインインを完了できませんでした。",
       messages: {
         Configuration:
-          "現在こちら側でサインインの設定に一時的な不具合があります。しばらくしてからもう一度お試しください。",
+          "サインインが完了しませんでした。多くの場合、15分以上かかったか、ページを開き直したり再読み込みしたりしたことが原因です。アカウントに問題はありません。もう一度サインインしてください。",
         AccessDenied:
           "サインインがキャンセルされたか、アクセスが許可されませんでした。準備ができたらもう一度お試しください。",
         Verification:
@@ -649,9 +649,9 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
           "サインインの完了中に問題が発生しました（多くはリクエストの期限切れや中断によるものです）。もう一度お試しください。",
         Default: "サインイン中に問題が発生しました。もう一度お試しください。",
       },
-      tryAgain: "もう一度試す",
-      useOrcidHint: "ORCID iD でのサインインが最も確実です。",
       backHome: "ホームに戻る",
+      alreadySignedIn: "すでにサインインしています。",
+      openCv: "自分のCVを開く",
     },
     fineprint:
       "オープンソース · Apache-2.0。SigmaCV は公開された研究メタデータのみを読み取り、明示的な同意なしにあなたの選択を記録することはありません。",
@@ -740,7 +740,7 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       intro: "Não conseguimos concluir o seu login.",
       messages: {
         Configuration:
-          "O login está temporariamente mal configurado do nosso lado. Tente novamente em instantes.",
+          "O login não foi concluído. Isso costuma acontecer quando ele leva mais de 15 minutos ou quando a página é reaberta ou recarregada. Não há nada de errado com sua conta: faça login novamente.",
         AccessDenied:
           "O login foi cancelado ou o acesso não foi concedido. Você pode tentar novamente quando quiser.",
         Verification:
@@ -751,9 +751,9 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
           "Algo deu errado ao concluir o login (muitas vezes uma solicitação expirada ou interrompida). Tente novamente.",
         Default: "Algo deu errado ao entrar. Tente novamente.",
       },
-      tryAgain: "Tentar novamente",
-      useOrcidHint: "Entrar com o seu iD ORCID é a opção mais confiável.",
       backHome: "Voltar para o início",
+      alreadySignedIn: "Você já está conectado.",
+      openCv: "Abrir meu CV",
     },
     fineprint:
       "Código aberto · Apache-2.0. O SigmaCV lê apenas metadados públicos de pesquisa e nunca registra suas escolhas sem consentimento explícito.",
@@ -842,7 +842,7 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       intro: "Non siamo riusciti a completare l’accesso.",
       messages: {
         Configuration:
-          "L’accesso è temporaneamente configurato male dalla nostra parte. Riprova tra un momento.",
+          "L’accesso non è stato completato. Di solito succede quando richiede più di 15 minuti o quando la pagina viene riaperta o ricaricata. Il tuo account non ha problemi: accedi di nuovo.",
         AccessDenied:
           "L’accesso è stato annullato o non è stato concesso. Puoi riprovare quando vuoi.",
         Verification:
@@ -853,9 +853,9 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
           "Qualcosa è andato storto durante il completamento dell’accesso (spesso una richiesta scaduta o interrotta). Riprova.",
         Default: "Qualcosa è andato storto durante l’accesso. Riprova.",
       },
-      tryAgain: "Riprova",
-      useOrcidHint: "Accedere con il tuo iD ORCID è l’opzione più affidabile.",
       backHome: "Torna alla home",
+      alreadySignedIn: "Hai già effettuato l’accesso.",
+      openCv: "Apri il mio CV",
     },
     fineprint:
       "Open source · Apache-2.0. SigmaCV legge solo metadati di ricerca pubblici e non registra mai le tue scelte senza consenso esplicito.",
@@ -943,7 +943,7 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       intro: "로그인을 완료하지 못했습니다.",
       messages: {
         Configuration:
-          "현재 저희 측 로그인 설정에 일시적인 문제가 있습니다. 잠시 후 다시 시도하세요.",
+          "로그인이 완료되지 않았습니다. 보통 15분 넘게 걸렸거나 페이지를 다시 열거나 새로 고쳤을 때 발생합니다. 계정에는 문제가 없으니 다시 로그인해 주세요.",
         AccessDenied:
           "로그인이 취소되었거나 접근이 허용되지 않았습니다. 원하실 때 다시 시도하세요.",
         Verification:
@@ -954,9 +954,9 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
           "로그인을 완료하는 중 문제가 발생했습니다(대개 요청이 만료되었거나 중단된 경우입니다). 다시 시도하세요.",
         Default: "로그인 중 문제가 발생했습니다. 다시 시도하세요.",
       },
-      tryAgain: "다시 시도",
-      useOrcidHint: "ORCID iD로 로그인하는 것이 가장 안정적입니다.",
       backHome: "홈으로 돌아가기",
+      alreadySignedIn: "이미 로그인되어 있습니다.",
+      openCv: "내 CV 열기",
     },
     fineprint:
       "오픈소스 · Apache-2.0. SigmaCV는 공개된 연구 메타데이터만 읽으며, 명시적 동의 없이 회원님의 선택을 기록하지 않습니다.",
@@ -1042,7 +1042,7 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       intro: "Не удалось завершить вход.",
       messages: {
         Configuration:
-          "Вход временно настроен неправильно на нашей стороне. Пожалуйста, повторите попытку через мгновение.",
+          "Вход не был завершён. Обычно это происходит, если он длится дольше 15 минут либо если страницу открыли заново или обновили. С вашей учётной записью всё в порядке: войдите ещё раз.",
         AccessDenied:
           "Вход был отменён или доступ не предоставлен. Вы можете повторить попытку в любое время.",
         Verification:
@@ -1053,9 +1053,9 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
           "При завершении входа произошла ошибка (часто из-за истёкшего или прерванного запроса). Пожалуйста, повторите попытку.",
         Default: "При входе произошла ошибка. Пожалуйста, повторите попытку.",
       },
-      tryAgain: "Повторить попытку",
-      useOrcidHint: "Вход через ваш ORCID iD — самый надёжный вариант.",
       backHome: "На главную",
+      alreadySignedIn: "Вы уже вошли в систему.",
+      openCv: "Открыть моё CV",
     },
     fineprint:
       "Открытый код · Apache-2.0. SigmaCV читает только публичные метаданные исследований и никогда не записывает ваши действия без явного согласия.",

@@ -1,9 +1,15 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import Link from "next/link";
+import { auth } from "@/auth";
+import { signInWithOrcid } from "@/app/auth-actions";
 import "@/components/landing/home.css";
 import AuthErrorPing from "@/components/AuthErrorPing";
+import SignInButton from "@/components/SignInButton";
 import { DEFAULT_UI_LOCALE } from "@/lib/i18n";
+import { localeFromAcceptLanguage } from "@/lib/i18n/acceptLanguage";
 import { landingStrings } from "@/lib/i18n/landing";
+import { logger } from "@/lib/log";
 
 /**
  * Sign-in error page (Auth.js `pages.error`). Auth.js redirects here with
@@ -11,9 +17,16 @@ import { landingStrings } from "@/lib/i18n/landing";
  * user-denied, expired link…). We map the known codes to friendly, branded copy
  * and offer a clear way forward — instead of Auth.js's bare default error screen.
  *
+ * "Configuration" is Auth.js's code for every failure it will not name, and here
+ * it is almost always a round trip to ORCID that took longer than the 15 minutes
+ * its state cookie lives, or a callback address opened a second time. Two things
+ * follow: the retry signs in from this page, in one click, and a visitor whose
+ * first round trip did succeed is told they are signed in, not that it failed.
+ *
  * Conventions matched to the rest of the app:
- *  - Static, en-US copy (the single root <html lang="en"> covers it); `lang` is
- *    declared on the wrapper like the localized marketing components.
+ *  - The redirect here carries no language, so the copy follows the browser's
+ *    Accept-Language; `lang` is declared on the wrapper like the localized
+ *    marketing components.
  *  - `noindex` — an error URL must never be crawled or surfaced in search.
  *  - Accessible: a single <h1>, the message carries `role="alert"`.
  *
@@ -63,14 +76,25 @@ function resolveCode(raw: string | undefined): ErrorCode {
 
 type SearchParams = { searchParams: Promise<{ error?: string | string[] }> };
 
+/** Whether the visitor holds a session. A failed lookup must not break the error page. */
+async function isSignedIn(): Promise<boolean> {
+  try {
+    return !!(await auth())?.user;
+  } catch (err) {
+    logger.warn("auth.error_page_session_failed", { err });
+    return false;
+  }
+}
+
 export default async function AuthErrorPage({ searchParams }: SearchParams) {
-  const loc = DEFAULT_UI_LOCALE;
+  const loc = localeFromAcceptLanguage((await headers()).get("accept-language"));
   const s = landingStrings(loc);
   const e = s.authError;
 
   const { error } = await searchParams;
   const raw = Array.isArray(error) ? error[0] : error;
   const code = resolveCode(raw);
+  const signedIn = await isSignedIn();
 
   return (
     <div className="hp2 hp2-auth-page" lang={loc}>
@@ -79,20 +103,35 @@ export default async function AuthErrorPage({ searchParams }: SearchParams) {
         <span className="hp2-brand-mark hp2-auth-mark" aria-hidden="true">
           Σ
         </span>
-        <h1 className="hp2-auth-title">{e.metaTitle}</h1>
-        <p className="hp2-auth-intro">{e.intro}</p>
-        <p className="hp2-auth-msg" role="alert">
-          {e.messages[code]}
-        </p>
-        <p className="hp2-auth-hint">{e.useOrcidHint}</p>
-        <div className="hp2-auth-actions">
-          <Link className="hp2-btn hp2-btn-primary hp2-auth-btn" href="/">
-            {e.tryAgain}
-          </Link>
-          <Link className="hp2-auth-link" href="/">
-            {e.backHome}
-          </Link>
-        </div>
+        <h1 className="hp2-auth-title">{signedIn ? e.alreadySignedIn : e.metaTitle}</h1>
+        {signedIn ? (
+          <div className="hp2-auth-actions">
+            <Link className="hp2-btn hp2-btn-primary hp2-auth-btn" href="/cv">
+              {e.openCv}
+            </Link>
+          </div>
+        ) : (
+          <>
+            <p className="hp2-auth-intro">{e.intro}</p>
+            <p className="hp2-auth-msg" role="alert">
+              {e.messages[code]}
+            </p>
+            <div className="hp2-auth-actions">
+              <form action={signInWithOrcid}>
+                <SignInButton
+                  method="orcid"
+                  className="hp2-btn hp2-btn-primary hp2-auth-btn"
+                  pendingLabel={s.signingIn}
+                >
+                  {s.signInOrcid}
+                </SignInButton>
+              </form>
+              <Link className="hp2-auth-link" href="/">
+                {e.backHome}
+              </Link>
+            </div>
+          </>
+        )}
       </main>
     </div>
   );
