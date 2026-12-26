@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { CanonicalCvSchema } from "@/lib/canonical/schema";
 import { CvNotFoundError, CvTooLargeError, getCvForUser, saveCvForUser } from "@/lib/cv/sync";
-import { contentHashOf } from "@/lib/cv/snapshotHash";
 import { validateStyleXml } from "@/lib/citeproc/engine";
 import { logger } from "@/lib/log";
 import { readJsonBodyWithLimit } from "@/lib/readBody";
@@ -77,8 +76,7 @@ export async function PATCH(req: Request) {
 
   try {
     const cv = await saveCvForUser(session.user.id, parsed.data);
-    // The editor compares it with a sync's `mergedFrom` (`OwnerSyncResult`).
-    return NextResponse.json({ cv, version: contentHashOf(cv) });
+    return NextResponse.json({ cv });
   } catch (err) {
     if (err instanceof CvNotFoundError) {
       return NextResponse.json({ error: err.message }, { status: 409 });

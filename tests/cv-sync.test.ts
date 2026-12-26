@@ -211,7 +211,6 @@ import {
   syncCvForUser,
 } from "@/lib/cv/sync";
 import { setItemIncluded, updateDisplay } from "@/lib/canonical/curate";
-import { contentHashOf } from "@/lib/cv/snapshotHash";
 import { harvestExposure, harvestRecord, harvestWrite } from "@/lib/cv/oaiState";
 import {
   NOT_SERVED_FINGERPRINT,
@@ -2037,18 +2036,9 @@ describe("syncCvForUser — edits saved while it runs", () => {
   const sync = () => syncCvForUser({ userId: "u1", orcid: RESOLVED.orcid });
 
   it("keeps an edit saved while the sources were being asked", async () => {
-    const { cv, mergedFrom } = await sync();
+    const { cv } = await sync();
     expect(included(row!.document)).toBe(false);
     expect(included(cv)).toBe(false);
-    // The editor recognises its own save by it.
-    expect(mergedFrom).toBe(contentHashOf(hidden));
-    expect(mergedFrom).not.toBe(contentHashOf(DOC));
-  });
-
-  it("says it started from no document on a first sync", async () => {
-    row = null;
-    duringFetch = () => {};
-    expect((await sync()).mergedFrom).toBeNull();
   });
 
   it("keeps an edit saved between its last read and its write", async () => {

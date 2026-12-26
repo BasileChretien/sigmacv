@@ -7,6 +7,7 @@ import {
   removeSection,
   renameSection,
   reorderSections,
+  setItemFeatured,
   setItemIncluded,
   setItemNotMine,
   updateOwner,
@@ -231,8 +232,15 @@ describe("mergeOwnerEdits", () => {
       expect(allIds(mergeOwnerEdits(before, deleted, found))).toEqual(["W9"]);
       const hidden = setItemIncluded(before, "publications", "M1", false);
       expect(byId(mergeOwnerEdits(before, hidden, found), "W9")).toMatchObject({ included: true });
-      const both = removeItem(deleted, "publications", "M2");
-      expect(allIds(mergeOwnerEdits(before, both, found))).toEqual([]);
+      const edited = setItemFeatured(before, "publications", "M2", true);
+      expect(byId(mergeOwnerEdits(before, edited, found), "W9")).toMatchObject({ featured: true });
+    });
+
+    it("keeps a work found with the DOI of an entry the owner deleted", () => {
+      const before = makeCv([typed("M1")]);
+      const deleted = removeItem(before, "publications", "M1");
+      const found = makeCv([item("W9", 0, { csl: csl("W9") })]);
+      expect(allIds(mergeOwnerEdits(before, deleted, found))).toEqual(["W9"]);
     });
 
     it("keeps once a work claimed under the new id the sync gives it", () => {

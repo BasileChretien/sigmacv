@@ -13,7 +13,6 @@ import { enrichCvWithDepositRepositories } from "@/lib/archiving/depositReposito
 import { enrichCvWithRepositoryCopies } from "@/lib/archiving/repositoryCopiesPass";
 import { enrichCvWithGuidelineCitations } from "@/lib/pubmed/guidelineCitationsPass";
 import { CanonicalCvSchema, safeParseCanonicalCv, type CanonicalCv } from "@/lib/canonical/schema";
-import { contentHashOf } from "@/lib/cv/snapshotHash";
 import { mergeOwnerEdits } from "@/lib/canonical/mergeEdits";
 import { recordWorkFunders } from "@/lib/openalex/funders";
 import { logCvSave } from "@/lib/research/log";
@@ -89,11 +88,6 @@ interface SyncOptions {
   fallbackName?: string;
 }
 
-/** `mergedFrom` is the content hash of the stored document the result includes the
- *  owner's edits of, null when there was none: PATCH /api/cv returns the same hash of
- *  what it stored, so the editor knows which of its saves the sync had seen. */
-export type OwnerSyncResult = SyncResult & { mergedFrom: string | null };
-
 /** How often a sync tries its write again when the row changed under it. One try takes
  *  milliseconds, so only a row written without pause would use them up. */
 const WRITE_ATTEMPTS = 5;
@@ -110,7 +104,7 @@ async function storeSyncedCv(opts: {
   previous: CanonicalCv | null;
   built: CanonicalCv;
   report: SyncReport;
-}): Promise<Pick<OwnerSyncResult, "cv" | "mergedFrom">> {
+}): Promise<CanonicalCv> {
   const { userId, id, previous, built, report } = opts;
   for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
     const row = await prisma.cv.findUnique({
@@ -169,7 +163,7 @@ async function storeSyncedCv(opts: {
     // and a set it took across the floor moves its other members (oaiSetFloor.ts).
     await applyOaiDeletions(harvest, now);
     await applySetCrossings(floor, row?.id ?? id, now);
-    return { cv, mergedFrom: stored ? contentHashOf(stored) : null };
+    return cv;
   }
   throw new Error("The CV kept changing while its sync was being saved");
 }
@@ -180,7 +174,7 @@ async function storeSyncedCv(opts: {
  * {@link SyncReport} of what changed (surfaced in the editor). The heavy lifting is
  * {@link buildCvFromOrcid}; this adds the DB read (for prior curation) and the write.
  */
-export async function syncCvForUser(opts: SyncOptions): Promise<OwnerSyncResult> {
+export async function syncCvForUser(opts: SyncOptions): Promise<SyncResult> {
   const { userId, orcid, fallbackName } = opts;
 
   const existing = await prisma.cv.findUnique({ where: { userId } });
@@ -217,7 +211,7 @@ export async function syncCvForUser(opts: SyncOptions): Promise<OwnerSyncResult>
   // capped, budgeted, fail-soft (`pubmed/guidelineCitationsPass.ts`). Owner sync
   // only, like the three passes above; adds or removes no item.
   const complete = await enrichCvWithGuidelineCitations(withCopies, getEnv().OPENALEX_MAILTO);
-  const { cv, mergedFrom } = await storeSyncedCv({ userId, id, previous, built: complete, report });
+  const cv = await storeSyncedCv({ userId, id, previous, built: complete, report });
 
   // AFTER the write: the OpenAlex funder crosswalk for the funders printed on
   // the owner's works (the owner worklist's funder join reads it). Reference
@@ -227,7 +221,7 @@ export async function syncCvForUser(opts: SyncOptions): Promise<OwnerSyncResult>
   // authenticated sync, never on the anonymous preview build.
   await recordWorkFunders(cv, new Date());
 
-  return { cv, report, mergedFrom };
+  return { cv, report };
 }
 
 /** The persisted report of the user's last sync, or null (never synced, or a

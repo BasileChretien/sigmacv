@@ -32,8 +32,6 @@ interface PendingSave {
   displayName: string;
   notes: string | undefined;
   itemIds: string[];
-  /** What the server calls this document, in its answer and in a sync's. */
-  version: string;
   succeed: () => Promise<void>;
   fail: () => Promise<void>;
 }
@@ -41,9 +39,8 @@ interface PendingSave {
 /** Every PATCH /api/cv made so far; each stays in flight until the test ends it. */
 let saves: PendingSave[] = [];
 
-/** Ends the sync in flight with the document the server built, and the version of the
- *  stored one it merged in. */
-let endSync: (cv: CanonicalCv, mergedFrom?: string) => Promise<void> = async () => {};
+/** Ends the sync in flight with the document the server built. */
+let endSync: (cv: CanonicalCv) => Promise<void> = async () => {};
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
@@ -88,20 +85,18 @@ beforeEach(() => {
     vi.fn((url: string, init?: RequestInit) => {
       if (url === "/api/cv/sync") {
         return new Promise<Response>((resolve) => {
-          endSync = (cv, mergedFrom) => act(async () => resolve(json({ cv, mergedFrom })));
+          endSync = (cv) => act(async () => resolve(json({ cv })));
         });
       }
       if (url !== "/api/cv" || init?.method !== "PATCH") return Promise.resolve(json({}));
       const { document: saved } = JSON.parse(String(init.body)) as { document: CanonicalCv };
       return new Promise<Response>((resolve) => {
         const end = (response: Response) => act(async () => resolve(response));
-        const version = `version ${saves.length + 1}`;
         saves.push({
           displayName: saved.owner.displayName,
           notes: saved.notes,
           itemIds: saved.sections.flatMap((s) => s.items.map((it) => it.id)),
-          version,
-          succeed: () => end(json({ version })),
+          succeed: () => end(json({ ok: true })),
           fail: () => end(json({ error: "Server is down" }, 500)),
         });
       });
@@ -147,7 +142,7 @@ describe("CvWorkspace — a sync that ends while the owner edits", () => {
     await wait(PAST_AUTOSAVE_MS);
     await saves[0]!.succeed();
     edit("undo");
-    await endSync(withFirstEdit, saves[0]!.version);
+    await endSync(withFirstEdit);
     await wait(PAST_AUTOSAVE_MS);
     expect(savedNames()).toEqual(["First edit", "Before"]);
     expect(saves[1]!.notes).toBe("from the sync");
@@ -158,7 +153,7 @@ describe("CvWorkspace — a sync that ends while the owner edits", () => {
     edit("edit 1");
     await wait(PAST_AUTOSAVE_MS);
     edit("undo");
-    await endSync(withFirstEdit, saves[0]!.version);
+    await endSync(withFirstEdit);
     await saves[0]!.succeed();
     await wait(PAST_AUTOSAVE_MS);
     expect(savedNames()).toEqual(["First edit", "Before"]);
@@ -170,7 +165,7 @@ describe("CvWorkspace — a sync that ends while the owner edits", () => {
     edit("edit 1");
     await wait(PAST_AUTOSAVE_MS);
     edit("undo");
-    await endSync(synced, "the first document");
+    await endSync(synced);
     expect(statusLine()).not.toContain(t("en-US", "syncedStatus"));
     await saves[0]!.succeed();
     expect(statusLine()).toContain(t("en-US", "syncedStatus"));
@@ -182,7 +177,7 @@ describe("CvWorkspace — a sync that ends while the owner edits", () => {
     renderWorkspace({ autoSync: true });
     edit("edit 1");
     await wait(PAST_AUTOSAVE_MS);
-    await endSync(synced, "the first document");
+    await endSync(synced);
     await saves[0]!.fail();
     await wait(PAST_AUTOSAVE_MS);
     expect(savedNames()).toEqual(["First edit", "First edit"]);
@@ -218,7 +213,7 @@ describe("CvWorkspace — a sync that ends while the owner edits", () => {
     edit("delete");
     await wait(PAST_AUTOSAVE_MS);
     await saves[0]!.succeed();
-    await endSync(holding("W9", "openalex"), saves[0]!.version);
+    await endSync(holding("W9", "openalex"));
     await wait(PAST_AUTOSAVE_MS);
     expect(saves.map((s) => s.itemIds)).toEqual([[], ["W9"]]);
   });
@@ -226,7 +221,7 @@ describe("CvWorkspace — a sync that ends while the owner edits", () => {
   it("does not take what was saved elsewhere for something the owner removed here", async () => {
     renderWorkspace({ autoSync: true });
     const elsewhere = { ...synced, owner: { ...synced.owner, displayName: "Elsewhere" } };
-    await endSync(elsewhere, "saved in another tab");
+    await endSync(elsewhere);
     edit("no-op edit");
     await wait(PAST_AUTOSAVE_MS);
     expect(savedNames()).toEqual(["Elsewhere"]);

@@ -108,7 +108,10 @@ const itemsById = (cv: CanonicalCv | null): Map<string, CvItem> =>
  * For each entry of `built`, by id, the entry of `base` it comes from. OpenAlex
  * sometimes gives a work a new id: an entry in neither other version then stands for
  * one with its DOI that the sync no longer has. One for one: entries may share a DOI,
- * and of those the one the owner still shows comes first, one they deleted last.
+ * and of those one the owner shows comes first, and there one they just edited.
+ *
+ * Never for one they deleted: only an entry typed in by hand can be, and a work a
+ * source has under its DOI is new to the CV, as at the next sync.
  */
 function originsOf(
   base: ReadonlyMap<string, CvItem>,
@@ -116,13 +119,13 @@ function originsOf(
   built: ReadonlyMap<string, CvItem>,
 ): Map<string, CvItem> {
   const origins = new Map<string, CvItem>();
-  const rank = ({ id }: CvItem) => {
-    const own = edited.get(id);
-    if (!own) return 2;
-    return own.included && !own.notMine ? 0 : 1;
+  const rank = (it: CvItem) => {
+    const own = edited.get(it.id);
+    if (!own?.included || own.notMine) return 2;
+    return same(it, own) ? 1 : 0;
   };
   let gone = [...base.values()]
-    .filter((it) => !built.has(it.id) && doiOf(it) !== "")
+    .filter((it) => edited.has(it.id) && !built.has(it.id) && doiOf(it) !== "")
     .sort((a, b) => rank(a) - rank(b));
   for (const it of built.values()) {
     const isNew = !base.has(it.id) && !edited.has(it.id);
@@ -209,26 +212,13 @@ export function mergeOwnerEdits(
   };
 }
 
-/** A document the editor sent to the server, with the version it was stored under. */
-export interface SentCv {
-  cv: CanonicalCv;
-  version?: string;
-}
-
 /**
- * A sync's answer with what the owner changed after the stored document it already
- * includes, `mergedFrom`. `sent` is what the server may have held since the sync
- * started, oldest first. When none of it is that document (another tab saved, or
- * the first one is still there), all of it is applied in turn.
+ * A sync's answer with what the owner changed since it started. `versions` is what
+ * the server may have held since then, oldest first, and last what is on screen. The
+ * answer may include any of them, so each change is applied in turn: one that was
+ * saved, then undone, ends undone whether or not the sync had seen it.
  */
-export function withLaterEdits(
-  answer: CanonicalCv,
-  mergedFrom: string | null | undefined,
-  sent: readonly SentCv[],
-  onScreen: CanonicalCv,
-): CanonicalCv {
-  const seen = sent.findLastIndex((s) => s.version !== undefined && s.version === mergedFrom);
-  const versions = [...sent.slice(Math.max(0, seen)).map((s) => s.cv), onScreen];
+export function withLaterEdits(answer: CanonicalCv, versions: readonly CanonicalCv[]): CanonicalCv {
   return versions
     .slice(1)
     .reduce((cv, version, i) => mergeOwnerEdits(versions[i]!, version, cv), answer);
