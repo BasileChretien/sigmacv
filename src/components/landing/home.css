@@ -738,7 +738,7 @@
   width: 100%;
   border-radius: var(--radius-lg);
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.55), transparent 26%),
+    linear-gradient(180deg, color-mix(in srgb, var(--surface) 55%, transparent), transparent 26%),
     radial-gradient(120% 80% at 50% -10%, var(--accent-50), transparent 60%), var(--surface);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-lg);
@@ -1871,7 +1871,7 @@
   flex: none;
   font-size: var(--text-2xs);
   font-weight: var(--weight-semibold);
-  color: var(--accent);
+  color: var(--accent-hover);
   background: var(--accent-soft);
   border: 1px solid var(--accent-100);
   border-radius: var(--radius-full);
@@ -2029,7 +2029,7 @@
   font-style: normal;
   font-size: var(--text-2xs);
   font-weight: var(--weight-semibold);
-  color: var(--accent);
+  color: var(--accent-hover);
   background: var(--accent-soft);
   border: 1px solid var(--accent-100);
   border-radius: var(--radius-full);
@@ -2048,7 +2048,7 @@
   flex: none;
   font-size: var(--text-2xs);
   font-weight: var(--weight-semibold);
-  color: var(--accent);
+  color: var(--accent-hover);
   background: var(--accent-soft);
   border: 1px solid var(--accent-100);
   border-radius: var(--radius-full);

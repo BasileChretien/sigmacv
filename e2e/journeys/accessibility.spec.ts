@@ -36,6 +36,17 @@ async function openAllDetails(page: Page, part: EditorPart): Promise<void> {
   });
 }
 
+/** Expand every collapsed section: a collapsed one has no rows in the page. */
+async function expandAllSections(page: Page): Promise<void> {
+  // Each click takes a toggle out of the set, so always click the first that is left.
+  const collapsed = page.locator('.section-toggle[aria-expanded="false"]');
+  for (let left = await collapsed.count(); left > 0; left--) {
+    await collapsed.first().click();
+    await expect(collapsed).toHaveCount(left - 1);
+  }
+  await expect(page.locator(".cv-item-row")).not.toHaveCount(0);
+}
+
 for (const theme of THEMES) {
   test.describe(`${theme} palette`, () => {
     test.use({ colorScheme: theme });
@@ -80,6 +91,7 @@ for (const theme of THEMES) {
       await expect(anonPage.getByTestId("preview-banner")).toBeVisible({ timeout: 60_000 });
       for (const part of ["profile", "design", "content"] as const) {
         await openEditorPart(anonPage, part);
+        if (part === "content") await expandAllSections(anonPage);
         await openAllDetails(anonPage, part);
         await expectAccessible(anonPage, testInfo, { label: `preview: ${part}, ${theme}` });
       }
@@ -99,9 +111,7 @@ for (const theme of THEMES) {
       for (const name of await add.allTextContents()) {
         await page.getByRole("button", { name, exact: true }).click();
       }
-      for (const toggle of await page.locator('.section-toggle[aria-expanded="false"]').all()) {
-        await toggle.click();
-      }
+      await expandAllSections(page);
 
       for (const part of ["profile", "design", "content", "openAccess"] as const) {
         await openEditorPart(page, part);
