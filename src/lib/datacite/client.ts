@@ -312,7 +312,7 @@ function licenseOf(attr: any): string | undefined {
  * two retries gave up on answers about to arrive and asked again from the start,
  * holding a sync for 37 s and often ending with nothing.
  */
-export const DATACITE_BUDGET_MS = 30_000;
+const DATACITE_BUDGET_MS = 30_000;
 
 /** The first page (100 records) DataCite returns for `query`, by `deadline` (epoch ms). */
 function requestDois(query: string, deadline: number): Promise<Response> {
