@@ -308,11 +308,14 @@ function licenseOf(attr: any): string | undefined {
 /**
  * How long a sync waits for DataCite in all. Its search answers in under a second on
  * a good day and in 8 to 29 s on a bad one (100 records, measured 2026-12-26), nearly
- * all of it server time. One attempt may use the whole budget: a 12 s timeout with
- * two retries gave up on answers about to arrive and asked again from the start,
- * holding a sync for 37 s and often ending with nothing.
+ * all of it server time. A 12 s timeout with two retries gave up on answers about to
+ * arrive and asked again from the start, holding a sync for 37 s and often ending with
+ * nothing.
  */
-const DATACITE_BUDGET_MS = 30_000;
+const DATACITE_BUDGET_MS = 33_000;
+/** One attempt's share. It covers most slow answers, and leaves a second request the
+ *  12 s it had before when the first hangs or takes longer still. */
+const DATACITE_ATTEMPT_MS = 20_000;
 
 /** The first page (100 records) DataCite returns for `query`, by `deadline` (epoch ms). */
 function requestDois(query: string, deadline: number): Promise<Response> {
@@ -327,7 +330,7 @@ function requestDois(query: string, deadline: number): Promise<Response> {
       "User-Agent": "SigmaCV (+https://github.com/BasileChretien/sigmacv)",
     },
     next: { revalidate: 3600 },
-    timeoutMs: left,
+    timeoutMs: Math.min(DATACITE_ATTEMPT_MS, left),
     totalMs: left,
   });
 }
