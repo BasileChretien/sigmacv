@@ -59,9 +59,21 @@ export async function expectAccessible(
   const builder = new AxeBuilder({ page }).withTags(WCAG_21_AA);
   const results = await (include ? builder.include(include) : builder).analyze();
   await testInfo.attach(`axe: ${label}`, {
-    body: JSON.stringify(results.violations, null, 2),
+    body: JSON.stringify(
+      { violations: results.violations, undecided: results.incomplete },
+      null,
+      2,
+    ),
     contentType: "application/json",
   });
+  // What axe could not decide (text over a gradient, mostly) does not fail the
+  // check, but it is named in the report: someone has to look at it.
+  for (const { id, nodes } of results.incomplete) {
+    testInfo.annotations.push({
+      type: `undecided in "${label}"`,
+      description: `${id}: ${nodes.map((node) => node.target.flat().join(" >> ")).join(", ")}`,
+    });
+  }
 
   const used = new Set<AxeException>();
   const failures: string[] = [];
