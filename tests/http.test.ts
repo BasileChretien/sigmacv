@@ -98,4 +98,53 @@ describe("resilientFetch", () => {
     vi.stubGlobal("fetch", f);
     await expect(resilientFetch("https://x.test", { retries: 0, timeoutMs: 30 })).rejects.toThrow();
   });
+
+  describe("totalMs", () => {
+    const hang = () =>
+      vi.fn(
+        (_url: string | URL, init: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            (init.signal as AbortSignal).addEventListener("abort", () =>
+              reject(Object.assign(new Error("aborted"), { name: "AbortError" })),
+            );
+          }),
+      );
+
+    it("lets one attempt use the whole budget, and does not ask again after it", async () => {
+      vi.useFakeTimers();
+      const f = hang();
+      vi.stubGlobal("fetch", f);
+      const t0 = Date.now();
+      const failed = expect(
+        resilientFetch("https://x.test", { timeoutMs: 30_000, totalMs: 30_000 }),
+      ).rejects.toThrow("aborted");
+      await vi.runAllTimersAsync();
+      await failed;
+      expect(f).toHaveBeenCalledTimes(1);
+      expect(Date.now() - t0).toBe(30_000);
+    });
+
+    it("still retries a quick failure, and cuts the last attempt at the budget", async () => {
+      vi.useFakeTimers();
+      const f = hang();
+      f.mockImplementationOnce(async () => res(503));
+      vi.stubGlobal("fetch", f);
+      const t0 = Date.now();
+      const failed = expect(
+        resilientFetch("https://x.test", { timeoutMs: 30_000, totalMs: 30_000 }),
+      ).rejects.toThrow("aborted");
+      await vi.runAllTimersAsync();
+      await failed;
+      expect(f).toHaveBeenCalledTimes(2);
+      expect(Date.now() - t0).toBe(30_000);
+    });
+
+    it("returns the refusal when waiting to retry would outlast the budget", async () => {
+      const f = vi.fn(async () => res(429, { "retry-after": "20" }));
+      vi.stubGlobal("fetch", f);
+      const answer = await resilientFetch("https://x.test", { totalMs: 10_000 });
+      expect(answer.status).toBe(429);
+      expect(f).toHaveBeenCalledTimes(1);
+    });
+  });
 });

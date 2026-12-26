@@ -114,6 +114,29 @@ describe("logger", () => {
       });
     });
 
+    it("shows a source's durations and counts, whose key only names ORCID", () => {
+      setNodeEnv("production");
+      logger.info("cv.build.completed", {
+        timingsMs: { "orcid.works": 812, "orcid.peerReviews": 0, datacite: 5 },
+      });
+      expect(log).toHaveBeenCalledWith(
+        '{"level":"info","event":"cv.build.completed","timingsMs":{"orcid.works":812,"orcid.peerReviews":0,"datacite":5}}',
+      );
+    });
+
+    it("still redacts an identifier under such a key, as text or as a number", () => {
+      setNodeEnv("production");
+      logger.info("evt", {
+        "orcid.works": "0000-0002-1825-0097",
+        "orcid.id": 218250097,
+        orcid: 12,
+        n: { "orcid.email": "a@b.c" },
+      });
+      expect(log).toHaveBeenCalledWith(
+        '{"level":"info","event":"evt","orcid.works":"[redacted]","orcid.id":"[redacted]","orcid":"[redacted]","n":{"orcid.email":"[redacted]"}}',
+      );
+    });
+
     it("matches sensitive substrings case-insensitively", () => {
       setNodeEnv("production");
       logger.info("evt", { userEmail: "a@b.com", AccessToken: "t" });

@@ -8,7 +8,7 @@ All external clients live under `src/lib/<source>/`, send a polite-pool `mailto`
 - **ORCID public API** — free, non-commercial; OAuth for authenticated iD + public data. _(Member API / write = deferred, paid.)_
 - **Crossref** — bibliographic gap-fill by DOI **and** grants via the Grant Linking System (`fetchCrossrefGrantsByOrcid`, ORCID-matched). What a sync asks about the works themselves (missing journal, abstract, relations, retraction, CRediT roles) comes from one batched lookup shared by every pass (`src/lib/crossref/works.ts`, 100 DOIs per request). `select` works on the list route only: `/works/<doi>?select=…` answers 400.
 - **Open Editors Plus** — editorial roles (owner's dataset, Postgres table).
-- **DataCite** + **OpenAIRE** — datasets & software (ORCID-matched, merged + deduped by DOI). OpenAIRE uses a cached refresh-token (`OPENAIRE_REFRESH_TOKEN`, optional → anonymous).
+- **DataCite** + **OpenAIRE** — datasets & software (ORCID-matched, merged + deduped by DOI). DataCite's search time varies from under 1 s to about 30 s: a sync gives it one 30 s budget (`DATACITE_BUDGET_MS`) that a single attempt may use whole, and loads its Crossref records while it waits. OpenAIRE uses a cached refresh-token (`OPENAIRE_REFRESH_TOKEN`, optional → anonymous).
 - **DBLP** — conference papers (SPARQL ORCID→PID→XML, auto-included).
 - **UKRI / NIH / NSF** — national funder grants (name+org review candidates; keyless).
 - **ClinicalTrials.gov** (v2) + **EU CTIS** (`ctis-public-api`, undocumented) + **WHO ICTRP** — clinical trials (name+org review candidates) into the Clinical Trials section. ICTRP has no live API → a **dormant** `IctrpTrial` table fed by `npm run ictrp:import` (see go-live checklist).
