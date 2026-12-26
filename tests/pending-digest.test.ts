@@ -1,0 +1,160 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ updateMany: vi.fn(), findUnique: vi.fn() }));
+vi.mock("@/lib/db", () => ({
+  prisma: { user: { updateMany: mocks.updateMany, findUnique: mocks.findUnique } },
+}));
+
+import {
+  PENDING_IDS_MAX,
+  clearPendingFindings,
+  digestFindings,
+  newItemIds,
+  recordScheduledSync,
+} from "@/lib/email/pendingDigest";
+import { CanonicalCvSchema, type CanonicalCv } from "@/lib/canonical/schema";
+
+interface ItemSpec {
+  id: string;
+  title?: string;
+  doi?: string;
+  included?: boolean;
+  notMine?: boolean;
+  flag?: string;
+  reviewedAt?: string;
+}
+
+function makeCv(items: ItemSpec[], visible = true): CanonicalCv {
+  return CanonicalCvSchema.parse({
+    schemaVersion: 2,
+    id: "cv1",
+    owner: { orcid: "0000-0002-7483-2489", openAlexAuthorIds: [], displayName: "B C" },
+    display: {},
+    sections: [
+      {
+        id: "publications",
+        type: "publications",
+        title: "Publications",
+        visible,
+        order: 0,
+        items: items.map((it) => ({
+          id: it.id,
+          source: "openalex",
+          sourceId: it.id,
+          csl: { id: it.id, type: "article-journal", title: it.title, DOI: it.doi },
+          included: it.included ?? true,
+          notMine: it.notMine ?? false,
+          reviewedAt: it.reviewedAt,
+          order: 0,
+          authoredBySelf: true,
+          selfNameVariants: [],
+          meta: it.flag ? { reviewFlag: it.flag } : {},
+        })),
+      },
+    ],
+    provenance: { generatedAt: "2026-06-11T00:00:00.000Z", sources: ["openalex"] },
+  });
+}
+
+beforeEach(() => mocks.updateMany.mockReset().mockResolvedValue({ count: 1 }));
+
+const FRESH = { known: [], pending: [] };
+
+describe("newItemIds", () => {
+  it("returns what the previous document did not have", () => {
+    const prev = makeCv([{ id: "W1" }, { id: "W2" }]);
+    expect(newItemIds(prev, makeCv([{ id: "W1" }, { id: "W3" }]), FRESH)).toEqual(["W3"]);
+    expect(newItemIds(prev, prev, FRESH)).toEqual([]);
+  });
+
+  it("does not take a record OpenAlex merged under a new id for a new work", () => {
+    const prev = makeCv([{ id: "W1", doi: "10.1/ABC" }]);
+    const next = makeCv([
+      { id: "W9", doi: "https://doi.org/10.1/abc" },
+      { id: "W3", doi: "10.1/new" },
+    ]);
+    expect(newItemIds(prev, next, FRESH)).toEqual(["W3"]);
+    // …unless the earlier id was still waiting to be announced.
+    expect(newItemIds(prev, next, { known: [], pending: ["W1"] })).toEqual(["W9", "W3"]);
+  });
+});
+
+describe("digestFindings", () => {
+  it("separates what is on the CV from what waits for a decision", () => {
+    const cv = makeCv([
+      { id: "old", title: "Old" },
+      { id: "a", title: "On <i>the</i> CV" },
+      { id: "b", title: "Candidate", included: false, flag: "name-matched" },
+      { id: "c", title: "Shown but doubtful", flag: "orcid-conflict" },
+    ]);
+    expect(digestFindings(cv, ["a", "b", "c", "gone"])).toEqual({
+      added: ["On the CV"],
+      toReview: 2,
+    });
+  });
+
+  it("drops what the owner rejected or hid, or does not show", () => {
+    const cv = makeCv([
+      { id: "a", notMine: true, flag: "name-matched" },
+      { id: "b", included: false },
+    ]);
+    expect(digestFindings(cv, ["a", "b"])).toEqual({ added: [], toReview: 0 });
+    const hidden = makeCv([{ id: "a", title: "A" }], false);
+    expect(digestFindings(hidden, ["a"])).toEqual({ added: [], toReview: 0 });
+  });
+
+  it("drops a candidate the owner has already settled", () => {
+    const cv = makeCv([{ id: "a", flag: "orcid-doi", reviewedAt: "2026-06-11T00:00:00.000Z" }]);
+    expect(digestFindings(cv, ["a"])).toEqual({ added: [], toReview: 0 });
+  });
+
+  it("counts an entry without a title", () => {
+    expect(digestFindings(makeCv([{ id: "a" }]), ["a"]).added).toHaveLength(1);
+  });
+});
+
+describe("the stored findings", () => {
+  const stored = (digestKnownIds: string[], digestPendingIds: string[] = []) =>
+    mocks.findUnique.mockResolvedValue({ digestKnownIds, digestPendingIds });
+
+  it("are written only while the opt-in stands, and capped", async () => {
+    stored([]);
+    const ids = Array.from({ length: PENDING_IDS_MAX + 5 }, (_, i) => `W${i}`);
+    await recordScheduledSync("u1", makeCv([{ id: "old" }]), makeCv(ids.map((id) => ({ id }))));
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { id: "u1", digestOptIn: true },
+      data: {
+        digestKnownIds: ["old", ...ids],
+        digestPendingIds: { push: ids.slice(0, PENDING_IDS_MAX) },
+      },
+    });
+  });
+
+  it("do not announce entries back after their source failed for one sync", async () => {
+    const full = makeCv([{ id: "W1" }, { id: "position:1" }]);
+    const outage = makeCv([{ id: "W1" }]);
+    stored([]);
+    await recordScheduledSync("u1", full, outage);
+    // Nothing found, but what the CV held is remembered.
+    const data = mocks.updateMany.mock.calls[0]![0].data as { digestKnownIds: string[] };
+    expect(data).toEqual({ digestKnownIds: ["W1", "position:1"] });
+    mocks.updateMany.mockClear();
+    stored(data.digestKnownIds);
+    await recordScheduledSync("u1", outage, full);
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("are left alone when the account is gone", async () => {
+    mocks.findUnique.mockResolvedValue(null);
+    await recordScheduledSync("u1", makeCv([]), makeCv([{ id: "W1" }]));
+    expect(mocks.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("are cleared when the owner opens the editor", async () => {
+    await clearPendingFindings("u1");
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { id: "u1", digestPendingIds: { isEmpty: false } },
+      data: { digestPendingIds: [] },
+    });
+  });
+});

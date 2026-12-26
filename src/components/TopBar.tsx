@@ -3,6 +3,7 @@
 import { LOCALE_LABELS, SUPPORTED_LOCALES, t } from "@/lib/i18n";
 import { ui } from "@/lib/i18n/ui";
 import AccountMenu from "./AccountMenu";
+import type { DigestSettings } from "./DigestAddress";
 import PublishMenu from "./PublishMenu";
 import type { PublishStateChange } from "./PublishControls";
 import type { InstitutionPageState } from "@/lib/cv/institutionConsent";
@@ -86,6 +87,7 @@ export interface TopBarProps {
   digestOptIn?: boolean;
   digestContactEmail?: string | null;
   digestContactEmailVerified?: boolean;
+  onDigestChange?: (next: DigestSettings) => void;
   accountEmail?: string | null;
   signOutAction: () => Promise<void>;
 }
@@ -129,6 +131,7 @@ export default function TopBar({
   digestOptIn,
   digestContactEmail,
   digestContactEmailVerified,
+  onDigestChange,
   accountEmail,
   signOutAction,
 }: TopBarProps) {
@@ -274,6 +277,7 @@ export default function TopBar({
           digestOptIn={digestOptIn}
           digestContactEmail={digestContactEmail}
           digestContactEmailVerified={digestContactEmailVerified}
+          onDigestChange={onDigestChange}
           accountEmail={accountEmail}
           signOutAction={signOutAction}
         />

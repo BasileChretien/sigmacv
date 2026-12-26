@@ -43,9 +43,16 @@ model User {
   // stamped by the emailed confirmation link and cleared on every change.
   contactEmail           String?
   contactEmailVerifiedAt DateTime?
-  // When the last digest was sent — per-user monthly cadence + dedupe (only a
-  // report newer than this is ever mailed).
+  // When the last digest was sent: the per-user monthly cadence.
   digestSentAt           DateTime?
+  // Ids of the CV items the scheduled re-syncs found since the owner was last
+  // told (by a digest) or last opened the editor. Written only while
+  // digestOptIn is on; ids alone, the titles are read from the CV when the
+  // email is composed.
+  digestPendingIds       String[]  @default([])
+  // Every item id a scheduled re-sync has seen on the CV while digestOptIn is
+  // on, so an entry back after its source failed is not announced as new.
+  digestKnownIds         String[]  @default([])
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
 

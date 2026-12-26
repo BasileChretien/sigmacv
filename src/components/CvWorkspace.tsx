@@ -24,6 +24,8 @@ import { isPromptDismissed, shouldOfferInstitutionPrompt } from "@/lib/cv/instit
 import { isIndexingPromptDismissed, shouldOfferIndexingPrompt } from "@/lib/cv/indexingPrompt";
 import CvEditor, { type CvEditorHandle } from "./CvEditor";
 import CvPreview from "./CvPreview";
+import type { DigestSettings } from "./DigestAddress";
+import DigestPrompt, { DIGEST_PROMPT_DISMISS_KEY } from "./DigestPrompt";
 import DisambiguationCoachmark, { COACHMARK_DISMISS_KEY } from "./DisambiguationCoachmark";
 import FreezeRequestBanner from "./FreezeRequestBanner";
 import InstitutionListingPrompt from "./InstitutionListingPrompt";
@@ -176,6 +178,13 @@ export default function CvWorkspace({
     setStatus(message);
     setStatusKind(message ? kind : "");
   }, []);
+  // Owned here, as the account menu forgets its own state when it closes and the
+  // one-time offer below changes the same settings.
+  const [digest, setDigest] = useState<DigestSettings>({
+    optIn: digestOptIn,
+    contactEmail: digestContactEmail,
+    contactEmailVerified: digestContactEmailVerified,
+  });
   const [exportFormat, setExportFormat] = useState<ExportFormat>("pdf");
   // True while an export is being produced + downloaded (the PDF render is the
   // slow one) so the Export button can disable + show progress instead of looking
@@ -456,6 +465,13 @@ export default function CvWorkspace({
   // The open study is reachable by all; a closed one only by those who can stop.
   const researchReachable = researchEnabled || researchConsent;
   const [freezeRequestOpen, setFreezeRequestOpen] = useState(false);
+  // A yes to one of the two page asks leaves its confirmation on screen: the
+  // offer of the email updates, which would replace it, waits for another visit.
+  const [pageAskAnswered, setPageAskAnswered] = useState(false);
+  const answerPublishPrompt = useCallback((next: typeof publishState) => {
+    setPageAskAnswered(true);
+    setPublishState(next);
+  }, []);
   useEffect(() => {
     const read = (key: string): string | null => {
       try {
@@ -482,10 +498,25 @@ export default function CvWorkspace({
             publishState,
             isPromptDismissed(publishState.institutionPage.visibleCurrentRorIds),
           ),
+        digest:
+          !researchOpen &&
+          !freezeRequestOpen &&
+          !pageAskAnswered &&
+          !digest.optIn &&
+          read(DIGEST_PROMPT_DISMISS_KEY) !== "1",
       }),
     );
     // onboardingTick re-reads localStorage after a dismissal advances the queue.
-  }, [syncReport, hasPublications, onboardingTick, publishState, researchOpen, freezeRequestOpen]);
+  }, [
+    syncReport,
+    hasPublications,
+    onboardingTick,
+    publishState,
+    researchOpen,
+    freezeRequestOpen,
+    pageAskAnswered,
+    digest.optIn,
+  ]);
 
   const handleExport = useCallback(async () => {
     // Export uses the SAVED document — don't download a stale file if the
@@ -581,9 +612,10 @@ export default function CvWorkspace({
           onPublishStateChange={setPublishState}
           onEditPublicStyle={handleEditPublicStyle}
           onOpenResearch={researchReachable ? openResearch : undefined}
-          digestOptIn={digestOptIn}
-          digestContactEmail={digestContactEmail}
-          digestContactEmailVerified={digestContactEmailVerified}
+          digestOptIn={digest.optIn}
+          digestContactEmail={digest.contactEmail}
+          digestContactEmailVerified={digest.contactEmailVerified}
+          onDigestChange={setDigest}
           accountEmail={accountEmail}
           signOutAction={signOutAction}
         />
@@ -619,7 +651,9 @@ export default function CvWorkspace({
           <PublishNudge
             published={publishState.published}
             locale={uiLocale}
-            suppressed={!exportNudgeArmed || activeOnboarding !== null}
+            suppressed={
+              !exportNudgeArmed || (activeOnboarding !== null && activeOnboarding !== "digest")
+            }
             onDismissed={() => setExportNudgeArmed(false)}
           />
           {/* The one-time institution ask — OWNER ONLY (this workspace never
@@ -637,13 +671,22 @@ export default function CvWorkspace({
               (activeOnboarding !== null || researchOpen || freezeRequestOpen)
             }
             onDismissed={advanceOnboarding}
-            onPublishStateChange={setPublishState}
+            onPublishStateChange={answerPublishPrompt}
           />
           <InstitutionListingPrompt
             locale={uiLocale}
             state={publishState}
             suppressed={activeOnboarding !== "institution"}
-            onPublishStateChange={setPublishState}
+            onPublishStateChange={answerPublishPrompt}
+          />
+          {/* The email updates, offered once, after every other prompt. */}
+          <DigestPrompt
+            settings={digest}
+            accountEmail={accountEmail}
+            locale={uiLocale}
+            suppressed={activeOnboarding !== "digest" || exportNudgeArmed}
+            onSettingsChange={setDigest}
+            onDismissed={advanceOnboarding}
           />
           {/* Mobile-only pane switch: on a phone the two panes stack and only
               the active one shows, so you don't scroll past the whole editor to

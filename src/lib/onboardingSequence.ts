@@ -14,7 +14,7 @@
  * dismissed) and asks here which one wins.
  */
 
-export type OnboardingStep = "syncReport" | "coachmark" | "indexing" | "institution";
+export type OnboardingStep = "syncReport" | "coachmark" | "indexing" | "institution" | "digest";
 
 /**
  * Priority order, highest first:
@@ -26,18 +26,21 @@ export type OnboardingStep = "syncReport" | "coachmark" | "indexing" | "institut
  *     ask because listing REQUIRES indexing: the two are asked in the order
  *     they can apply, never together.
  *  4. `institution` — the one-time "List yourself under {institution}?" ask.
- *     Last, because it is a choice about a page that is already live: it waits
+ *     Late, because it is a choice about a page that is already live: it waits
  *     for everything about the CV itself. Its `active` flag is also false while
  *     the research-consent prompt or a freeze-request banner is on screen —
  *     those two are answered on their own terms and are NOT steps here (making
  *     them steps would hold the sync banner back for a whole session), so the
  *     editor folds them into this step's condition instead.
+ *  5. `digest`      — the one-time offer of the email updates. Last: it is
+ *     about coming back, so it waits for everything about this visit.
  */
 export const ONBOARDING_PRIORITY: readonly OnboardingStep[] = [
   "syncReport",
   "coachmark",
   "indexing",
   "institution",
+  "digest",
 ];
 
 /** Each step is "active" when its own condition is met AND it isn't dismissed. */

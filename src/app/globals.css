@@ -1116,6 +1116,9 @@ input[type="radio"] {
   padding: var(--space-2) var(--space-3);
   text-align: left;
 }
+.account-panel .digest-hint {
+  padding: 0 var(--space-3) var(--space-2);
+}
 .account-panel .digest-email-row {
   display: flex;
   flex-direction: column;
@@ -4657,7 +4660,8 @@ button.cv-review-badge.is-duplicate[aria-expanded="true"] {
 
 /* ── Publish nudge (F1): a gentle, dismissible prompt above the editor panes,
       shown only while the CV is unpublished. ── */
-.publish-nudge {
+.publish-nudge,
+.digest-prompt {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -4669,22 +4673,26 @@ button.cv-review-badge.is-duplicate[aria-expanded="true"] {
   border: 1px solid var(--accent-200);
   border-radius: var(--radius-md);
 }
-.publish-nudge-text {
+.publish-nudge-text,
+.digest-prompt-text {
   min-width: 0;
   flex: 1 1 24rem;
 }
-.publish-nudge-text strong {
+.publish-nudge-text strong,
+.digest-prompt-text strong {
   display: block;
   font-size: var(--text-base);
   color: var(--text);
 }
-.publish-nudge-text p {
+.publish-nudge-text p,
+.digest-prompt-text p {
   margin: var(--space-1) 0 0;
   font-size: var(--text-sm);
   line-height: 1.45;
   color: var(--text-secondary);
 }
-.publish-nudge-actions {
+.publish-nudge-actions,
+.digest-prompt-actions {
   display: flex;
   flex-shrink: 0;
   align-items: center;
@@ -5293,6 +5301,11 @@ button.src-prov-chip.is-actionable:focus-visible {
 }
 
 /* ── Digest contact-email row (visible only while the toggle is on) ────────── */
+.digest-hint {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
 .digest-email-row {
   display: inline-flex;
   align-items: center;
