@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   fetchPeerReviews: vi.fn(),
   fetchCrossrefPeerReviews: vi.fn(),
   fetchJournalNames: vi.fn(),
+  fetchDatacite: vi.fn(),
   fetchOpenaire: vi.fn(),
   fetchDblp: vi.fn(),
   fetchCrossrefGrants: vi.fn(),
@@ -118,7 +119,7 @@ vi.mock("@/lib/orcid/client", () => ({
   fetchOrcidPeerReviews: mocks.fetchPeerReviews,
   fetchOrcidWorkTypes: mocks.fetchOrcidWorkTypes,
 }));
-vi.mock("@/lib/datacite/client", () => ({ fetchDataciteOutputs: vi.fn(async () => []) }));
+vi.mock("@/lib/datacite/client", () => ({ fetchDataciteOutputs: mocks.fetchDatacite }));
 // New external-source clients have their own tests; stub them here so this
 // orchestration test makes no network calls. Controllable via the hoisted mocks.
 vi.mock("@/lib/openaire/client", () => ({ fetchOpenaireOutputs: mocks.fetchOpenaire }));
@@ -302,6 +303,7 @@ beforeEach(() => {
   mocks.fetchPeerReviews.mockResolvedValue([]);
   mocks.fetchCrossrefPeerReviews.mockResolvedValue([]);
   mocks.fetchJournalNames.mockResolvedValue(new Map<string, string>());
+  mocks.fetchDatacite.mockResolvedValue([]);
   mocks.fetchOpenaire.mockResolvedValue([]);
   mocks.fetchDblp.mockResolvedValue([]);
   mocks.fetchCrossrefGrants.mockResolvedValue([]);
@@ -413,6 +415,62 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
     expect(mocks.enrichCvWithDataLinks.mock.calls[0]![1]).toBe(lookup);
     expect(mocks.enrichCvWithRetractions.mock.calls[0]![1]).toBe(lookup);
     expect(mocks.enrichCvWithCreditRoles.mock.calls[0]![2]).toBe(lookup);
+  });
+
+  describe("while DataCite is slow", () => {
+    const DEPOSIT = { doi: "10.5281/zenodo.1", title: "Data", type: "Dataset", year: 2024 };
+
+    /** A build whose DataCite answer is held until `release`. */
+    function heldBuild() {
+      mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+      mocks.fetchWorks.mockResolvedValue(works);
+      let release: () => void = () => {};
+      mocks.fetchDatacite.mockImplementation(
+        () => new Promise((resolve) => (release = () => resolve([DEPOSIT]))),
+      );
+      crossrefLoad.mockClear();
+      const building = buildCvFromOrcid({ orcid: RESOLVED.orcid, id: "cv_1" });
+      return { building, release: () => release() };
+    }
+
+    it("asks Crossref about the works already known, without waiting for it", async () => {
+      const { building, release } = heldBuild();
+      await vi.waitFor(() => expect(crossrefLoad).toHaveBeenCalledTimes(1));
+      expect(crossrefLoad.mock.calls[0]![0]).toContain("10.1/target");
+      expect(mocks.enrichCvWithForrtReplications).not.toHaveBeenCalled();
+      release();
+      await building;
+    });
+
+    it("never runs two Crossref loads at once", async () => {
+      const { building, release } = heldBuild();
+      let finishEarly: () => void = () => {};
+      crossrefLoad.mockImplementationOnce(
+        () => new Promise((resolve) => (finishEarly = () => resolve(new Map()))),
+      );
+      await vi.waitFor(() => expect(crossrefLoad).toHaveBeenCalledTimes(1));
+      release();
+      await vi.waitFor(() => expect(mocks.enrichCvWithSciety).toHaveBeenCalled());
+      expect(crossrefLoad).toHaveBeenCalledTimes(1);
+      finishEarly();
+      await building;
+      expect(crossrefLoad).toHaveBeenCalledTimes(2);
+    });
+
+    it("builds the same CV as when DataCite answers first", async () => {
+      const { building, release } = heldBuild();
+      await vi.waitFor(() => expect(crossrefLoad).toHaveBeenCalled());
+      release();
+      const late = await building;
+      mocks.fetchDatacite.mockResolvedValue([DEPOSIT]);
+      const early = await buildCvFromOrcid({ orcid: RESOLVED.orcid, id: "cv_1" });
+      expect(late.cv.sections.some((s) => s.type === "datasets")).toBe(true);
+      expect(late.cv.sections).toEqual(
+        JSON.parse(
+          JSON.stringify(early.cv.sections).replaceAll(early.report.syncedAt, late.report.syncedAt),
+        ),
+      );
+    });
   });
 });
 

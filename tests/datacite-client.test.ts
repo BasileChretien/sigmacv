@@ -482,3 +482,50 @@ describe("fetchDataciteOutputs — file-level DOIs", () => {
     expect(f).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("fetchDataciteOutputs when DataCite is slow", () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** A DataCite that answers `ms` after being asked, unless the caller gives up. */
+  const answersAfter = (ms: number) =>
+    vi.fn(
+      (_url: string | URL, init: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          const timer = setTimeout(() => resolve(res(BODY)), ms);
+          (init.signal as AbortSignal).addEventListener("abort", () => {
+            clearTimeout(timer);
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+          });
+        }),
+    );
+
+  async function timedFetch(ms: number, thenMs = ms) {
+    vi.useFakeTimers();
+    const later = answersAfter(thenMs);
+    const f = vi.fn(later).mockImplementationOnce(answersAfter(ms));
+    vi.stubGlobal("fetch", f);
+    const t0 = Date.now();
+    const pending = fetchDataciteOutputs("0000-0002-1825-0097").then((out) => ({
+      found: out.length,
+      waited: Date.now() - t0,
+    }));
+    await vi.runAllTimersAsync();
+    return { ...(await pending), asked: f.mock.calls.length };
+  }
+
+  it("waits for a 15 s answer instead of dropping it and asking again", async () => {
+    expect(await timedFetch(15_000)).toEqual({ found: 2, waited: 15_000, asked: 1 });
+  });
+
+  it("asks again when the first request hangs", async () => {
+    expect(await timedFetch(3_600_000, 1_000)).toEqual({ found: 2, waited: 21_400, asked: 2 });
+  });
+
+  it("leaves the second request the 12 s a slow answer can need", async () => {
+    expect(await timedFetch(3_600_000, 11_900)).toEqual({ found: 2, waited: 32_300, asked: 2 });
+  });
+
+  it("gives up after 33 s in all", async () => {
+    expect(await timedFetch(120_000)).toEqual({ found: 0, waited: 33_000, asked: 2 });
+  });
+});

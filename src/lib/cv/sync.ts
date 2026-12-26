@@ -73,7 +73,7 @@ import {
   fetchOrcidWorks,
   fetchOrcidWorkTypes,
 } from "@/lib/orcid/client";
-import { fetchDataciteOutputs } from "@/lib/datacite/client";
+import { fetchDataciteOutputs, type DataciteOutput } from "@/lib/datacite/client";
 import { fetchEditorialRoleCandidates, fetchEditorialRoles } from "@/lib/oep/client";
 import { fetchOpenaireOutputs } from "@/lib/openaire/client";
 import { fetchDblpConferencePapers } from "@/lib/dblp/client";
@@ -276,6 +276,11 @@ interface BuildCvInput {
   onProgress?: (event: SourceProgress) => void;
 }
 
+/** Every DOI the Crossref passes of a build will ask about. */
+function crossrefDoisOf(cv: CanonicalCv): string[] {
+  return [...crossrefTargetDois(cv), ...relationCandidateDois(cv)];
+}
+
 /**
  * Resolve OpenAlex author id(s) from the ORCID iD, pull every source, (re)build
  * the canonical object — preserving prior curation + display choices — enrich it,
@@ -333,6 +338,13 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
   );
   const employmentsPromise = timed("orcid.positions", fetchOrcidPositions(orcid));
 
+  // DataCite is awaited on its own: its search can take half a minute when every
+  // other source takes a few seconds, and what does not need it goes ahead meanwhile.
+  let dataciteSettled = false;
+  const dataciteOutputsPromise = timed("datacite", fetchDataciteOutputs(orcid)).finally(() => {
+    dataciteSettled = true;
+  });
+
   const firstWave = Promise.all([
     worksPromise,
     timed("oep", fetchEditorialRoles(orcid)),
@@ -343,7 +355,6 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
     timed("orcid.distinctions", fetchOrcidDistinctions(orcid)),
     timed("orcid.service", fetchOrcidService(orcid)),
     timed("orcid.peerReviews", fetchOrcidPeerReviews(orcid)),
-    timed("datacite", fetchDataciteOutputs(orcid)),
     // ORCID-matched supplements (auto-included): datasets/software, conference
     // papers, Crossref grants; plus the owner's Wikidata identity for the page.
     timed("openaire", fetchOpenaireOutputs(orcid)),
@@ -426,7 +437,6 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
       distinctions,
       service,
       peerReviews,
-      dataciteOutputs,
       openaireOutputs,
       dblpConferencePapers,
       crossrefGrants,
@@ -482,41 +492,55 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
   // only source of a public institution name (pages, sitemap, ListSets). Fail-soft.
   await recordInstitutions(rorOrgs);
 
-  let cv = buildCanonicalCv({
-    id,
-    resolved: resolved
-      ? { ...resolved, affiliations: inst.affiliations }
-      : {
-          orcid: normalizeOrcid(orcid),
-          authorIds: [],
-          displayName: fallbackName ?? "",
-        },
-    works,
-    orcidDiscoveredWorks,
-    orcidWorkTypes,
-    now,
-    previous,
-    // Scraped ORCID matches (auto-included) + inferred matches (review
-    // candidates); buildEditorialSection drops a candidate that duplicates one.
-    editorialRoles: [...editorialRoles, ...editorialRoleCandidates],
-    employments: inst.employments,
-    fundings,
-    invitedPositions: inst.invitedPositions,
-    education: inst.education,
-    distinctions: inst.distinctions,
-    service: inst.service,
-    peerReviews: resolvedPeerReviews,
-    dataciteOutputs,
-    openaireOutputs,
-    dblpConferencePapers,
-    crossrefGrants,
-    crossrefPeerReviews,
-    nationalGrants: [...ukriGrants, ...nihGrants, ...nsfGrants],
-    clinicalTrials: [...ctgovTrials, ...ctisTrials, ...ictrpTrials],
-    // ORCID self-asserted patents (auto-included) + EPO name-matched candidates
-    // (review); buildPatentsSection drops an EPO hit that duplicates an ORCID one.
-    patents: [...orcidPatents, ...epoPatents],
-  });
+  const buildWith = (dataciteOutputs: DataciteOutput[]): CanonicalCv =>
+    buildCanonicalCv({
+      id,
+      resolved: resolved
+        ? { ...resolved, affiliations: inst.affiliations }
+        : {
+            orcid: normalizeOrcid(orcid),
+            authorIds: [],
+            displayName: fallbackName ?? "",
+          },
+      works,
+      orcidDiscoveredWorks,
+      orcidWorkTypes,
+      now,
+      previous,
+      // Scraped ORCID matches (auto-included) + inferred matches (review
+      // candidates); buildEditorialSection drops a candidate that duplicates one.
+      editorialRoles: [...editorialRoles, ...editorialRoleCandidates],
+      employments: inst.employments,
+      fundings,
+      invitedPositions: inst.invitedPositions,
+      education: inst.education,
+      distinctions: inst.distinctions,
+      service: inst.service,
+      peerReviews: resolvedPeerReviews,
+      dataciteOutputs,
+      openaireOutputs,
+      dblpConferencePapers,
+      crossrefGrants,
+      crossrefPeerReviews,
+      nationalGrants: [...ukriGrants, ...nihGrants, ...nsfGrants],
+      clinicalTrials: [...ctgovTrials, ...ctisTrials, ...ictrpTrials],
+      // ORCID self-asserted patents (auto-included) + EPO name-matched candidates
+      // (review); buildPatentsSection drops an EPO hit that duplicates an ORCID one.
+      patents: [...orcidPatents, ...epoPatents],
+    });
+
+  // Every per-work question the Crossref passes below ask is put to Crossref once for
+  // all of them, through this lookup, which requests no DOI twice.
+  const crossref = createCrossrefLookup(mailto);
+  // Still waiting for DataCite: ask Crossref now about the works already known. Its
+  // own list queries of the first wave are over, so its concurrency limit holds. The
+  // draft only names the DOIs; the document is built below, from every source.
+  const crossrefEarly = dataciteSettled
+    ? Promise.resolve()
+    : crossref.load(crossrefDoisOf(buildWith([])));
+  const dataciteOutputs = await dataciteOutputsPromise;
+
+  let cv = buildWith(dataciteOutputs);
   if (usedRor) cv = withRorProvenance(cv);
 
   // Wikidata is an OWNER-LEVEL identity enrichment (sameAs links for the public
@@ -536,14 +560,15 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
     };
   }
 
-  // Every per-work question the Crossref passes below ask, put to Crossref once for
-  // all of them: each pass then reads its fields from the records already loaded.
-  // The passes that ask someone else, and change nothing this load or a later pass
+  // Each Crossref pass below reads its fields from the records loaded here. The
+  // passes that ask someone else, and change nothing this load or a later pass
   // depends on, run meanwhile. The load never rejects (an outage loads nothing).
-  const crossref = createCrossrefLookup(mailto);
+  // The second load follows the early one, never beside it: together they would pass
+  // Crossref's concurrency limit.
+  const crossrefDois = crossrefDoisOf(cv);
   const crossrefLoaded = timed(
     "enrich.crossrefWorks",
-    crossref.load([...crossrefTargetDois(cv), ...relationCandidateDois(cv)]),
+    crossrefEarly.then(() => crossref.load(crossrefDois)),
   );
 
   // FORRT / FReD: fold replication evidence onto works (DOI-matched, auto-included).
