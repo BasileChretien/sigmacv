@@ -318,14 +318,9 @@
   color: var(--text-secondary);
 }
 .hp2-auth-msg {
-  margin: 0 0 var(--space-4);
+  margin: 0 0 var(--space-5);
   font-size: var(--text-base);
   line-height: 1.6;
-  color: var(--muted);
-}
-.hp2-auth-hint {
-  margin: 0 0 var(--space-5);
-  font-size: var(--text-sm);
   color: var(--muted);
 }
 .hp2-auth-actions {
