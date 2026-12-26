@@ -52,6 +52,7 @@ export async function GET() {
         digestOptIn: true,
         digestSentAt: true,
         digestPendingIds: true,
+        digestKnownIds: true,
         contactEmail: true,
         contactEmailVerifiedAt: true,
         createdAt: true,

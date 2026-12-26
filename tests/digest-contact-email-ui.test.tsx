@@ -101,4 +101,44 @@ describe("the address field tells the truth about the confirmation", () => {
     expect(screen.getByText(/at most once a month/)).toBeTruthy();
     expect((screen.getByLabelText("Email updates") as HTMLInputElement).checked).toBe(false);
   });
+
+  it("reports the stored address even when its confirmation could not be sent", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ ok: true, confirmationSent: false, verified: false }),
+    });
+    const onDigestChange = vi.fn();
+    render(
+      <AccountControls
+        digestOptIn={true}
+        digestContactEmail="old@lab.example"
+        digestContactEmailVerified={true}
+        onDigestChange={onDigestChange}
+        locale="en-US"
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Send digests to"), {
+      target: { value: "new@lab.example" },
+    });
+    fireEvent.click(screen.getByText("Confirm address"));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(onDigestChange).toHaveBeenCalledWith({
+      optIn: true,
+      contactEmail: "new@lab.example",
+      contactEmailVerified: false,
+    });
+  });
+
+  it("learns that the address was confirmed from the mailbox meanwhile", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ ok: true, confirmationSent: false, verified: true }),
+    });
+    render(
+      <AccountControls digestOptIn={true} digestContactEmail="me@lab.example" locale="en-US" />,
+    );
+    fireEvent.click(screen.getByText("Confirm address"));
+    expect(await screen.findByText("Confirmed")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });

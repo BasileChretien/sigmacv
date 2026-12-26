@@ -137,9 +137,9 @@ export default function AccountControls({
     }
   }
 
-  function addressSaved(contactEmail: string | null) {
+  function addressSaved(contactEmail: string | null, contactEmailVerified: boolean) {
     // A new or changed address is pending until its owner confirms it.
-    const next = { ...digest, contactEmail, contactEmailVerified: false };
+    const next = { ...digest, contactEmail, contactEmailVerified };
     setDigest(next);
     onDigestChange?.(next);
   }

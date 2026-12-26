@@ -224,7 +224,7 @@ export async function getDigestPrefs(userId: string): Promise<DigestPrefs> {
 export async function setDigestOptIn(userId: string, optIn: boolean): Promise<void> {
   await prisma.user.update({
     where: { id: userId },
-    data: { digestOptIn: optIn, digestPendingIds: [] },
+    data: { digestOptIn: optIn, digestPendingIds: [], digestKnownIds: [] },
   });
 }
 
@@ -239,13 +239,23 @@ export async function requestContactEmail(
   userId: string,
   email: string,
   locale: string,
-): Promise<{ confirmationSent: boolean }> {
+): Promise<{ confirmationSent: boolean; verified: boolean }> {
   if (email === "") {
     await prisma.user.update({
       where: { id: userId },
       data: { contactEmail: null, contactEmailVerifiedAt: null },
     });
-    return { confirmationSent: false };
+    return { confirmationSent: false, verified: false };
+  }
+
+  // Already confirmed, perhaps from the mailbox while the editor stayed open:
+  // asking again must not undo it.
+  const current = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { contactEmail: true, contactEmailVerifiedAt: true },
+  });
+  if (current?.contactEmail === email && current.contactEmailVerifiedAt) {
+    return { confirmationSent: false, verified: true };
   }
 
   await prisma.user.update({
@@ -261,7 +271,7 @@ export async function requestContactEmail(
     subject: dg.ceSubject,
     text: [dg.dgGreeting, "", dg.ceIntro, confirmUrl, "", dg.ceIgnore, ""].join("\n"),
   });
-  return { confirmationSent };
+  return { confirmationSent, verified: false };
 }
 
 /**
@@ -298,7 +308,7 @@ export async function unsubscribeByToken(token: unknown): Promise<boolean> {
   if (!userId) return false;
   await prisma.user.updateMany({
     where: { id: userId },
-    data: { digestOptIn: false, digestPendingIds: [] },
+    data: { digestOptIn: false, digestPendingIds: [], digestKnownIds: [] },
   });
   return true;
 }

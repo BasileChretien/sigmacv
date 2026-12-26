@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   updateMany: vi.fn(),
   update: vi.fn(),
   findUnique: vi.fn(),
-  userUpdateMany: vi.fn(),
+  recordScheduledSync: vi.fn(),
   isMailerConfigured: vi.fn(),
   syncCvForUser: vi.fn(),
 }));
@@ -18,11 +18,11 @@ vi.mock("@/lib/db", () => ({
       update: mocks.update,
       findUnique: mocks.findUnique,
     },
-    user: { updateMany: mocks.userUpdateMany },
   },
 }));
 vi.mock("@/lib/cv/sync", () => ({ syncCvForUser: mocks.syncCvForUser }));
 
+vi.mock("@/lib/email/pendingDigest", () => ({ recordScheduledSync: mocks.recordScheduledSync }));
 vi.mock("@/lib/email/mailer", () => ({ isMailerConfigured: mocks.isMailerConfigured }));
 vi.mock("@/lib/log", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
@@ -34,7 +34,7 @@ beforeEach(() => {
   mocks.update.mockReset().mockResolvedValue({});
   mocks.syncCvForUser.mockReset().mockResolvedValue({ cv: null, report: null });
   mocks.findUnique.mockReset();
-  mocks.userUpdateMany.mockReset().mockResolvedValue({ count: 1 });
+  mocks.recordScheduledSync.mockReset().mockResolvedValue(undefined);
   mocks.isMailerConfigured.mockReset().mockReturnValue(true);
 });
 
@@ -173,13 +173,14 @@ describe("resyncDueCvs and the email updates", () => {
     mocks.findMany.mockResolvedValue([row(false)]);
     await resyncDueCvs({ paceMs: 0 });
     expect(mocks.findUnique).not.toHaveBeenCalled();
-    expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.recordScheduledSync).not.toHaveBeenCalled();
     mocks.findMany.mockResolvedValue([row(true)]);
     await resyncDueCvs({ paceMs: 0 });
-    expect(mocks.userUpdateMany).toHaveBeenCalledWith({
-      where: { id: "ua", digestOptIn: true },
-      data: { digestPendingIds: { push: ["W2"] } },
-    });
+    expect(mocks.recordScheduledSync).toHaveBeenCalledTimes(1);
+    const [userId, before, after] = mocks.recordScheduledSync.mock.calls[0]!;
+    expect(userId).toBe("ua");
+    expect(before.sections[0].items).toHaveLength(1);
+    expect(after.sections[0].items).toHaveLength(2);
   });
 
   it("announces nothing when there is no earlier document to compare with", async () => {
@@ -189,7 +190,7 @@ describe("resyncDueCvs and the email updates", () => {
       mocks.findUnique.mockResolvedValue(before);
       expect((await resyncDueCvs({ paceMs: 0 })).synced).toBe(1);
     }
-    expect(mocks.userUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.recordScheduledSync).not.toHaveBeenCalled();
   });
 
   it("never lets the email's bookkeeping cost a CV its sync", async () => {
@@ -198,7 +199,7 @@ describe("resyncDueCvs and the email updates", () => {
     mocks.findUnique.mockRejectedValueOnce(new Error("read"));
     expect(await resyncDueCvs({ paceMs: 0 })).toMatchObject({ synced: 1, failed: 0 });
     mocks.findUnique.mockResolvedValue({ document: doc("W1") });
-    mocks.userUpdateMany.mockRejectedValueOnce(new Error("write"));
+    mocks.recordScheduledSync.mockRejectedValueOnce(new Error("write"));
     expect(await resyncDueCvs({ paceMs: 0 })).toMatchObject({ synced: 1, failed: 0 });
   });
 });

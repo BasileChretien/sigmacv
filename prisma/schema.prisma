@@ -50,6 +50,9 @@ model User {
   // digestOptIn is on; ids alone, the titles are read from the CV when the
   // email is composed.
   digestPendingIds       String[]  @default([])
+  // Every item id a scheduled re-sync has seen on the CV while digestOptIn is
+  // on, so an entry back after its source failed is not announced as new.
+  digestKnownIds         String[]  @default([])
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
 

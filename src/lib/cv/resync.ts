@@ -1,7 +1,7 @@
 import { safeParseCanonicalCv, type CanonicalCv } from "@/lib/canonical/schema";
 import { prisma } from "@/lib/db";
 import { isMailerConfigured } from "@/lib/email/mailer";
-import { newItemIds, recordPendingFindings } from "@/lib/email/pendingDigest";
+import { recordScheduledSync } from "@/lib/email/pendingDigest";
 import { logger } from "@/lib/log";
 import { syncCvForUser } from "./sync";
 
@@ -128,7 +128,7 @@ async function rememberFindings(
   after: CanonicalCv,
 ): Promise<void> {
   try {
-    await recordPendingFindings(userId, newItemIds(before, after));
+    await recordScheduledSync(userId, before, after);
   } catch (err) {
     logger.error("resync.digest_record_failed", { err });
   }

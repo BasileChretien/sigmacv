@@ -437,7 +437,7 @@ describe("opt-in helpers", () => {
     await setDigestOptIn("u1", true);
     expect(mocks.update).toHaveBeenCalledWith({
       where: { id: "u1" },
-      data: { digestOptIn: true, digestPendingIds: [] },
+      data: { digestOptIn: true, digestPendingIds: [], digestKnownIds: [] },
     });
   });
 
@@ -447,7 +447,7 @@ describe("opt-in helpers", () => {
     expect(await unsubscribeByToken(buildUnsubscribeToken("u1"))).toBe(true);
     expect(mocks.updateMany).toHaveBeenCalledWith({
       where: { id: "u1" },
-      data: { digestOptIn: false, digestPendingIds: [] },
+      data: { digestOptIn: false, digestPendingIds: [], digestKnownIds: [] },
     });
   });
 });
@@ -466,6 +466,19 @@ describe("contact-email flow (double opt-in)", () => {
     expect(mail.text).toContain("https://cv.example.org/api/email/confirm?token=");
     expect(mail.text).toContain("&lang=fr-FR");
     expect(mail.text).not.toContain("lab.example"); // the address is not in the link
+  });
+
+  it("asking again for an address already confirmed does not undo it", async () => {
+    mocks.findUnique.mockResolvedValue({
+      contactEmail: "me@lab.example",
+      contactEmailVerifiedAt: new Date("2026-06-01T00:00:00.000Z"),
+    });
+    expect(await requestContactEmail("u1", "me@lab.example", "en-US")).toEqual({
+      confirmationSent: false,
+      verified: true,
+    });
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.sendMail).not.toHaveBeenCalled();
   });
 
   it('clearing with "" wipes both fields and sends nothing', async () => {

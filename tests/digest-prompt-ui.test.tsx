@@ -71,6 +71,15 @@ describe("DigestPrompt", () => {
     expect(screen.queryByRole("note")).toBeNull();
   });
 
+  it("goes away when the updates are turned off again in the account menu", async () => {
+    const { rerender, props } = setup();
+    fireEvent.click(screen.getByText("Email me"));
+    rerender(<DigestPrompt {...props} settings={{ ...OFF, optIn: true }} suppressed />);
+    expect(await screen.findByText(/Email updates are on/)).toBeTruthy();
+    rerender(<DigestPrompt {...props} settings={OFF} suppressed />);
+    expect(screen.queryByText(/Email updates are on/)).toBeNull();
+  });
+
   it("says so when the choice could not be saved", async () => {
     fetchMock.mockResolvedValue({ ok: false });
     const { onSettingsChange } = setup();

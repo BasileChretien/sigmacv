@@ -26,19 +26,36 @@ function allItems(cv: CanonicalCv): CvItem[] {
   return cv.sections.flatMap((s) => s.items);
 }
 
+/** What an account's earlier scheduled syncs left behind. */
+export interface DigestMemory {
+  /** Ids those syncs saw, whether or not the CV still holds them. */
+  known: readonly string[];
+  /** Ids waiting to be announced. */
+  pending: readonly string[];
+}
+
 /**
- * Ids of the items in `next` the previous document did not have. An item whose
- * DOI was already listed is the same work under a new id (OpenAlex merges its
- * records), not a finding.
+ * Ids to announce after a sync took the CV from `prev` to `next`: items never
+ * seen before. Absent from `prev` is not enough. A source that failed once
+ * drops its entries until the next sync, hence `known`; and OpenAlex merges its
+ * records, so a DOI already listed is the same work under a new id. That new id
+ * takes over only from one still waiting to be announced.
  */
-export function newItemIds(prev: CanonicalCv, next: CanonicalCv): string[] {
+export function newItemIds(prev: CanonicalCv, next: CanonicalCv, memory: DigestMemory): string[] {
   const before = allItems(prev);
-  const ids = new Set(before.map((it) => it.id));
-  const dois = new Set(before.map(doiKey).filter((d) => d !== null));
+  const seen = new Set([...before.map((it) => it.id), ...memory.known]);
+  const pending = new Set(memory.pending);
+  const idByDoi = new Map<string, string>();
+  for (const it of before) {
+    const doi = doiKey(it);
+    if (doi !== null) idByDoi.set(doi, it.id);
+  }
   return allItems(next)
     .filter((it) => {
+      if (seen.has(it.id)) return false;
       const doi = doiKey(it);
-      return !ids.has(it.id) && !(doi !== null && dois.has(doi));
+      const earlierId = doi === null ? undefined : idByDoi.get(doi);
+      return earlierId === undefined || pending.has(earlierId);
     })
     .map((it) => it.id);
 }
@@ -47,7 +64,7 @@ export function newItemIds(prev: CanonicalCv, next: CanonicalCv): string[] {
 export interface DigestFindings {
   /** Titles now shown on the CV: nothing to do. */
   added: string[];
-  /** How many carry a review flag: the owner decides. A count, no titles. */
+  /** How many carry a review flag nobody has settled yet. A count, no titles. */
   toReview: number;
 }
 
@@ -57,7 +74,7 @@ export function digestFindings(cv: CanonicalCv, pendingIds: readonly string[]): 
   const findings: DigestFindings = { added: [], toReview: 0 };
   for (const section of cv.sections) {
     for (const item of section.items) {
-      if (!pending.has(item.id) || item.notMine) continue;
+      if (!pending.has(item.id) || item.notMine || item.reviewedAt) continue;
       if (item.meta.reviewFlag) findings.toReview++;
       else if (item.included && section.visible) {
         const title = item.csl?.title ?? itemDisplayText(item) ?? "";
@@ -68,13 +85,31 @@ export function digestFindings(cv: CanonicalCv, pendingIds: readonly string[]): 
   return findings;
 }
 
-/** Remember findings for the next digest. The opt-in is part of the write's own
- *  condition, so one withdrawn while the sync ran records nothing. */
-export async function recordPendingFindings(userId: string, ids: readonly string[]): Promise<void> {
-  if (ids.length === 0) return;
+/** Keep what a scheduled sync found for the next digest. The opt-in is part of
+ *  the write's own condition, so one withdrawn meanwhile records nothing. */
+export async function recordScheduledSync(
+  userId: string,
+  before: CanonicalCv,
+  after: CanonicalCv,
+): Promise<void> {
+  const row = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { digestKnownIds: true, digestPendingIds: true },
+  });
+  if (!row) return;
+  const found = newItemIds(before, after, {
+    known: row.digestKnownIds,
+    pending: row.digestPendingIds,
+  });
+  const known = new Set(row.digestKnownIds);
+  for (const it of [...allItems(before), ...allItems(after)]) known.add(it.id);
+  if (known.size === row.digestKnownIds.length) return; // nothing new, a fortiori nothing found
   await prisma.user.updateMany({
     where: { id: userId, digestOptIn: true },
-    data: { digestPendingIds: { push: ids.slice(0, PENDING_IDS_MAX) } },
+    data: {
+      digestKnownIds: [...known],
+      ...(found.length > 0 ? { digestPendingIds: { push: found.slice(0, PENDING_IDS_MAX) } } : {}),
+    },
   });
 }
 

@@ -18,8 +18,8 @@ interface DigestAddressProps {
   /** Auth.js login email: the fallback delivery address (often null for ORCID). */
   accountEmail: string | null;
   locale: string;
-  /** A new address was stored; it is pending until its owner confirms it. */
-  onSaved: (email: string | null) => void;
+  /** The address was stored; unverified until its owner confirms it. */
+  onSaved: (email: string | null, verified: boolean) => void;
 }
 
 /** Save the email-updates choice; throws when the server refuses it. */
@@ -61,9 +61,14 @@ export default function DigestAddress({
         body: JSON.stringify({ email, locale }),
       });
       if (!res.ok) throw new Error("contact email update failed");
-      const data = (await res.json()) as { confirmationSent?: boolean };
-      if (email && data.confirmationSent === false) throw new Error("confirmation not sent");
-      onSaved(email || null);
+      const data = (await res.json()) as {
+        confirmationSent?: boolean;
+        verified?: boolean;
+      };
+      const verified = data.verified === true;
+      // Stored even when the confirmation could not go out: report both.
+      onSaved(email || null, verified);
+      if (email && !verified && data.confirmationSent === false) setFailed(true);
     } catch {
       setFailed(true);
     } finally {

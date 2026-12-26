@@ -39,7 +39,8 @@ export default function DigestPrompt({
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  if (suppressed && !accepted) return null;
+  // Turned off again in the account menu: there is nothing left to say here.
+  if (accepted ? !settings.optIn : suppressed) return null;
 
   const remember = () => {
     try {
@@ -79,8 +80,8 @@ export default function DigestPrompt({
               contactEmailVerified={settings.contactEmailVerified}
               accountEmail={accountEmail}
               locale={locale}
-              onSaved={(contactEmail) =>
-                onSettingsChange({ ...settings, contactEmail, contactEmailVerified: false })
+              onSaved={(contactEmail, contactEmailVerified) =>
+                onSettingsChange({ ...settings, contactEmail, contactEmailVerified })
               }
             />
           </>

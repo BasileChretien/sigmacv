@@ -100,6 +100,7 @@ describe("GET /api/account/export (GDPR / APPI data export)", () => {
       "digestOptIn",
       "digestSentAt",
       "digestPendingIds",
+      "digestKnownIds",
       "contactEmail",
       "contactEmailVerifiedAt",
       "image",
