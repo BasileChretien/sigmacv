@@ -6,7 +6,7 @@ All domain logic. This is the **only** tree the coverage gate measures (`src/lib
 
 `canonical/schema.ts` defines the **single source of truth** — one Zod-validated `CanonicalCv` = curated data + display choices (`schemaVersion` is pinned and migrations are explicit). Everything downstream is a pure function of it:
 
-- `canonical/build.ts` assembles a `CanonicalCv` from external data; `canonical/curate.ts` holds the **pure, immutable** curation ops (toggle "not mine", reorder, show/hide, rename) — never mutate in place, always return a new object. `canonical/enrich.ts` adds ROR/Crossref data; `canonical/assertions.ts` separates the "not mine" research signal from display hiding.
+- `canonical/build.ts` assembles a `CanonicalCv` from external data (code in `canonical/builders/`); `canonical/curate.ts` exposes the **pure, immutable** curation ops (toggle "not mine", reorder, show/hide, rename; code in `canonical/curation/`) — never mutate in place, always return a new object. `canonical/enrich.ts` adds ROR/Crossref data; `canonical/assertions.ts` separates the "not mine" research signal from display hiding.
 - `render/` turns the canonical object into every output format (see `render/CLAUDE.md`).
 
 ## Load-bearing invariants

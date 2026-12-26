@@ -70,12 +70,12 @@ export function authorRoleLabel(a: OpenAlexAuthorship | undefined): string | und
   return parts.length ? parts.join(", ") : undefined;
 }
 
-/** Build the identifier matcher for the account holder. */
 /** How an authorship matched the account holder — the crux signal for the
  *  author-disambiguation-error study (an ORCID match is far stronger than an
  *  OpenAlex-author-id match). null = no match. */
 export type MatchBasis = "orcid" | "openalex-id" | "both";
 
+/** Build the identifier matcher for the account holder. */
 export function makeSelfMatcher(resolved: ResolvedAuthor) {
   const selfOrcid = normalizeOrcid(resolved.orcid);
   const selfAuthorIds = new Set(resolved.authorIds.map(shortId).filter(Boolean));
