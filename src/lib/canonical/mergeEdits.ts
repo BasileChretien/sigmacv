@@ -107,7 +107,8 @@ const itemsById = (cv: CanonicalCv | null): Map<string, CvItem> =>
 /**
  * For each entry of `built`, by id, the entry of `base` it comes from. OpenAlex
  * sometimes gives a work a new id: an entry in neither other version then stands for
- * one with its DOI that the sync no longer has. One for one: entries may share a DOI.
+ * one with its DOI that the sync no longer has. One for one: entries may share a DOI,
+ * and of those the one the owner still shows comes first, one they deleted last.
  */
 function originsOf(
   base: ReadonlyMap<string, CvItem>,
@@ -115,7 +116,14 @@ function originsOf(
   built: ReadonlyMap<string, CvItem>,
 ): Map<string, CvItem> {
   const origins = new Map<string, CvItem>();
-  let gone = [...base.values()].filter((it) => !built.has(it.id) && doiOf(it) !== "");
+  const rank = ({ id }: CvItem) => {
+    const own = edited.get(id);
+    if (!own) return 2;
+    return own.included && !own.notMine ? 0 : 1;
+  };
+  let gone = [...base.values()]
+    .filter((it) => !built.has(it.id) && doiOf(it) !== "")
+    .sort((a, b) => rank(a) - rank(b));
   for (const it of built.values()) {
     const isNew = !base.has(it.id) && !edited.has(it.id);
     const from =
@@ -199,4 +207,29 @@ export function mergeOwnerEdits(
     ...(mergeValue(base, edited, built) as CanonicalCv),
     sections: arrange(rows, added, keysOf(base?.sections ?? []), keysOf(edited.sections)),
   };
+}
+
+/** A document the editor sent to the server, with the version it was stored under. */
+export interface SentCv {
+  cv: CanonicalCv;
+  version?: string;
+}
+
+/**
+ * A sync's answer with what the owner changed after the stored document it already
+ * includes, `mergedFrom`. `sent` is what the server may have held since the sync
+ * started, oldest first. When none of it is that document (another tab saved, or
+ * the first one is still there), all of it is applied in turn.
+ */
+export function withLaterEdits(
+  answer: CanonicalCv,
+  mergedFrom: string | null | undefined,
+  sent: readonly SentCv[],
+  onScreen: CanonicalCv,
+): CanonicalCv {
+  const seen = sent.findLastIndex((s) => s.version !== undefined && s.version === mergedFrom);
+  const versions = [...sent.slice(Math.max(0, seen)).map((s) => s.cv), onScreen];
+  return versions
+    .slice(1)
+    .reduce((cv, version, i) => mergeOwnerEdits(versions[i]!, version, cv), answer);
 }

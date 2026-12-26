@@ -224,6 +224,17 @@ describe("mergeOwnerEdits", () => {
       expect(allIds(mergeOwnerEdits(before, edited, found))).toEqual(["W9", "M1"]);
     });
 
+    it("takes a work that replaces two of them for the one the owner kept", () => {
+      const before = makeCv([typed("M1"), typed("M2", 1)]);
+      const found = makeCv([item("W9", 0, { csl: csl("W9") })]);
+      const deleted = removeItem(before, "publications", "M1");
+      expect(allIds(mergeOwnerEdits(before, deleted, found))).toEqual(["W9"]);
+      const hidden = setItemIncluded(before, "publications", "M1", false);
+      expect(byId(mergeOwnerEdits(before, hidden, found), "W9")).toMatchObject({ included: true });
+      const both = removeItem(deleted, "publications", "M2");
+      expect(allIds(mergeOwnerEdits(before, both, found))).toEqual([]);
+    });
+
     it("keeps once a work claimed under the new id the sync gives it", () => {
       const before = makeCv([item("W2", 0, { csl: csl("W2") })]);
       const claimed = item("W22", 1, { csl: csl("W22"), included: false });

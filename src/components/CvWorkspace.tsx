@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { mergeOwnerEdits } from "@/lib/canonical/mergeEdits";
+import { withLaterEdits, type SentCv } from "@/lib/canonical/mergeEdits";
 import type { CanonicalCv } from "@/lib/canonical/schema";
 import { safeParseSyncReport, type SyncReport } from "@/lib/cv/syncReport";
 import { NO_INSTITUTION_PAGE, type InstitutionPageState } from "@/lib/cv/institutionConsent";
@@ -271,9 +271,11 @@ export default function CvWorkspace({
   cvRef.current = cv;
   const savingRef = useRef(false);
   // What the server may hold, oldest first: the last document it is known to have
-  // stored, then every one sent since. They tell an edit from what a sync brings.
-  const sentRef = useRef<CanonicalCv[]>(initialCv ? [initialCv] : []);
+  // stored, then every one sent since, with the version the server gave it. They
+  // tell an edit from what a sync brings.
+  const sentRef = useRef<SentCv[]>(initialCv ? [{ cv: initialCv }] : []);
   const syncRunningRef = useRef(false);
+  const saveInFlightRef = useRef<Promise<unknown> | null>(null);
   // The document whose save last failed: the auto-save must not retry it.
   const failedSaveRef = useRef<CanonicalCv | null>(null);
   // Lets the sync banner jump the editor to a "to review" item across components.
@@ -366,7 +368,9 @@ export default function CvWorkspace({
   // and stay clean (no pending save) rather than marking the doc dirty.
   const handleClaimAdded = useCallback(
     (next: CanonicalCv) => {
-      sentRef.current = syncRunningRef.current ? [...sentRef.current, next] : [next];
+      sentRef.current = syncRunningRef.current
+        ? [...sentRef.current, { cv: next }]
+        : [{ cv: next }];
       setCv(next);
       setDirty(false);
       showStatus(t(uiLocale, "savedStatus"), "ok");
@@ -378,13 +382,19 @@ export default function CvWorkspace({
     if (!cv || savingRef.current) return false;
     const snapshot = cv;
     savingRef.current = true;
-    sentRef.current = [...sentRef.current, snapshot];
+    const sent: SentCv = { cv: snapshot };
+    sentRef.current = [...sentRef.current, sent];
     setSaving(true);
     showStatus("");
     try {
-      await apiFetch("/api/cv", "PATCH", { document: snapshot });
+      const request = apiFetch("/api/cv", "PATCH", { document: snapshot });
+      saveInFlightRef.current = request;
+      const { version } = (await request) as { version?: string };
       failedSaveRef.current = null;
-      if (!syncRunningRef.current) sentRef.current = [snapshot];
+      const stored: SentCv = { cv: snapshot, version };
+      sentRef.current = syncRunningRef.current
+        ? sentRef.current.map((s) => (s === sent ? stored : s))
+        : [stored];
       // Only report the document as saved if nothing was edited while the save
       // was in flight; otherwise the auto-save persists the newer one next.
       if (cvRef.current === snapshot) {
@@ -443,18 +453,18 @@ export default function CvWorkspace({
       const data = (await apiFetch("/api/cv/sync", "POST")) as {
         cv: CanonicalCv;
         report?: unknown;
+        mergedFrom?: string | null;
       };
+      // The version of a save is known once it ends; a failed one has none.
+      await saveInFlightRef.current?.catch(() => undefined);
       // A sync takes seconds, and runs by itself when the editor opens: what was
-      // edited meanwhile stays, and the auto-save stores it. Its answer may or may
-      // not include each save made since it started, so every one is applied to it in
-      // turn: an edit made, saved, then undone ends undone either way.
+      // edited meanwhile stays, and the auto-save stores it.
       const sent = sentRef.current;
-      const versions = cvRef.current ? [...sent, cvRef.current] : [];
-      const next = versions.reduce(
-        (cv, version, i) => mergeOwnerEdits(versions[i - 1] ?? version, version, cv),
-        data.cv,
-      );
-      sentRef.current = [data.cv];
+      const next = cvRef.current
+        ? withLaterEdits(data.cv, data.mergedFrom, sent, cvRef.current)
+        : data.cv;
+      sentRef.current = [{ cv: data.cv }];
+      cvRef.current = next;
       setCv(next);
       // Shape-validated: a report the client can't parse degrades to "none".
       setSyncReport(safeParseSyncReport(data.report));
