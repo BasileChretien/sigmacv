@@ -86,8 +86,15 @@ export function digestFindings(cv: CanonicalCv, pendingIds: readonly string[]): 
   return findings;
 }
 
-/** Keep what a scheduled sync found for the next digest. The opt-in is part of
- *  the write's own condition, so one withdrawn meanwhile records nothing. */
+/**
+ * Keep what a scheduled sync found for the next digest. The opt-in is part of
+ * the write's own condition, so one withdrawn meanwhile records nothing.
+ *
+ * The first scheduled sync after an opt-in announces nothing and only records
+ * what the CV holds. The stored CV may be a year old, so most of what that sync
+ * brings is not new, and news read off it would be false. The price: an entry
+ * that really is new in it is never announced, only shown in the editor.
+ */
 export async function recordScheduledSync(
   userId: string,
   before: CanonicalCv,
@@ -98,10 +105,10 @@ export async function recordScheduledSync(
     select: { digestKnownIds: true, digestPendingIds: true },
   });
   if (!row) return;
-  const found = newItemIds(before, after, {
-    known: row.digestKnownIds,
-    pending: row.digestPendingIds,
-  });
+  const isFirstCheck = row.digestKnownIds.length === 0;
+  const found = isFirstCheck
+    ? []
+    : newItemIds(before, after, { known: row.digestKnownIds, pending: row.digestPendingIds });
   const known = new Set(row.digestKnownIds);
   for (const it of [...allItems(before), ...allItems(after)]) known.add(it.id);
   if (known.size === row.digestKnownIds.length) return; // nothing new, a fortiori nothing found

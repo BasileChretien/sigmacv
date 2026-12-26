@@ -156,7 +156,7 @@ describe("the stored findings", () => {
     mocks.findUnique.mockResolvedValue({ digestKnownIds, digestPendingIds });
 
   it("are written only while the opt-in stands, and capped", async () => {
-    stored([]);
+    stored(["old"]);
     const ids = Array.from({ length: PENDING_IDS_MAX + 5 }, (_, i) => `W${i}`);
     await recordScheduledSync("u1", makeCv([{ id: "old" }]), makeCv(ids.map((id) => ({ id }))));
     expect(mocks.updateMany).toHaveBeenCalledWith({
@@ -165,6 +165,24 @@ describe("the stored findings", () => {
         digestKnownIds: ["old", ...ids],
         digestPendingIds: { push: ids.slice(0, PENDING_IDS_MAX) },
       },
+    });
+  });
+
+  it("announce nothing from the first check, which has nothing to compare with", async () => {
+    // Left alone for a year: what the first check brings is mostly not new.
+    stored([]);
+    const stale = makeCv([{ id: "W1" }]);
+    const first = makeCv([{ id: "W1" }, { id: "older" }]);
+    await recordScheduledSync("u1", stale, first);
+    const data = mocks.updateMany.mock.calls[0]![0].data as { digestKnownIds: string[] };
+    expect(data).toEqual({ digestKnownIds: ["W1", "older"] });
+    mocks.updateMany.mockClear();
+    // From the second check on, a new entry is news.
+    stored(data.digestKnownIds);
+    await recordScheduledSync("u1", first, makeCv([{ id: "W1" }, { id: "older" }, { id: "W2" }]));
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: { id: "u1", digestOptIn: true },
+      data: { digestKnownIds: ["W1", "older", "W2"], digestPendingIds: { push: ["W2"] } },
     });
   });
 
