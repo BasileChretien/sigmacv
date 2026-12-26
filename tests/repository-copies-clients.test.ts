@@ -191,7 +191,7 @@ describe("OpenAIRE (Graph API)", () => {
       ],
     });
     const url = new URL(fetch.mock.calls[0]![0] as string);
-    expect(url.origin + url.pathname).toBe("https://api.openaire.eu/graph/v1/researchProducts");
+    expect(url.origin + url.pathname).toBe("https://api.openaire.eu/graph/v3/research-products");
     expect(url.searchParams.get("pid")).toBe("10.1111/bjh.17863");
     const init = fetch.mock.calls[0]![1] as RequestInit;
     expect((init.headers as Record<string, string>).Authorization).toBe("Bearer tok-123");
