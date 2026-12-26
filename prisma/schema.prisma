@@ -52,6 +52,7 @@ model User {
   digestPendingIds       String[]  @default([])
   // Every item id a scheduled re-sync has seen on the CV while digestOptIn is
   // on, so an entry back after its source failed is not announced as new.
+  // Empty until the first one, which announces nothing.
   digestKnownIds         String[]  @default([])
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
