@@ -1,0 +1,161 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  CROSSREF_BATCH_SIZE,
+  CROSSREF_LOAD_BUDGET_MS,
+  createCrossrefLookup,
+  workFor,
+} from "@/lib/crossref/works";
+
+const MAILTO = "ci@example.org";
+
+/** Stub `fetch`; `answer` sees the parsed URL and the DOIs of a batch (none for a single). */
+function stubFetch(answer: (url: URL, dois: string[]) => Response | Promise<Response>) {
+  const f = vi.fn(async (input: URL | string) => {
+    const url = new URL(String(input));
+    const filter = url.searchParams.get("filter") ?? "";
+    return answer(url, filter ? filter.split(",").map((x) => x.replace(/^doi:/, "")) : []);
+  });
+  vi.stubGlobal("fetch", f);
+  return { f, urls: () => f.mock.calls.map((c) => new URL(String(c[0]))) };
+}
+const list = (items: unknown) => new Response(JSON.stringify({ message: { items } }));
+const load = (dois: string[]) => createCrossrefLookup(MAILTO).load(dois);
+const many = (n: number) => Array.from({ length: n }, (_, i) => `10.1234/w${i}`);
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe("createCrossrefLookup", () => {
+  it("asks the list route for every DOI at once, with every field the readers use", async () => {
+    const { urls } = stubFetch((url) =>
+      url.searchParams.has("filter")
+        ? list([{ DOI: "10.1234/A", volume: "1" }, "junk", {}])
+        : new Response("", { status: 404 }),
+    );
+    const works = await load(["https://doi.org/10.1234/A", "10.1234/b", "10.1234/a"]);
+    expect(urls().filter((u) => u.searchParams.has("filter"))).toHaveLength(1);
+    const url = urls()[0]!;
+    expect(url.pathname).toBe("/works");
+    expect(url.searchParams.get("filter")).toBe("doi:10.1234/a,doi:10.1234/b");
+    expect(url.searchParams.get("rows")).toBe("2");
+    expect(url.searchParams.get("select")).toBe(
+      "DOI,container-title,volume,issue,page,ISSN,publisher,abstract,relation,updated-by,author",
+    );
+    expect(url.searchParams.get("mailto")).toBe(MAILTO);
+    // A record for the DOI Crossref holds, null for the one it answered without.
+    expect(workFor(works, "10.1234/A")).toMatchObject({ volume: "1" });
+    expect(workFor(works, "10.1234/b")).toBeNull();
+  });
+
+  it("splits a long list into batches", async () => {
+    const { urls } = stubFetch((_url, dois) => list(dois.map((DOI) => ({ DOI }))));
+    const works = await load(many(CROSSREF_BATCH_SIZE * 2 + 1));
+    expect(urls().map((u) => u.searchParams.get("rows"))).toEqual(["100", "100", "1"]);
+    expect(works.size).toBe(CROSSREF_BATCH_SIZE * 2 + 1);
+  });
+
+  it("requests a DOI once per build, even when Crossref did not answer for it", async () => {
+    const { f } = stubFetch((_url, dois) =>
+      dois.includes("10.1234/down")
+        ? new Response("", { status: 403 })
+        : list(dois.map((DOI) => ({ DOI }))),
+    );
+    const lookup = createCrossrefLookup(MAILTO);
+    expect(workFor(await lookup.load(["10.1234/down"]), "10.1234/down")).toBeUndefined();
+    const again = await lookup.load(["10.1234/down", "10.1234/new"]);
+    expect(f).toHaveBeenCalledTimes(2);
+    expect([...again.keys()]).toEqual(["10.1234/new"]);
+  });
+
+  it("makes no request without a well-formed DOI, which is never a pending answer", async () => {
+    const { f } = stubFetch(() => list([]));
+    const works = await load(["not-a-doi", ""]);
+    expect(f).not.toHaveBeenCalled();
+    expect(workFor(works, "not-a-doi")).toBeNull();
+  });
+
+  it("fetches a DOI with a comma, which a filter cannot carry, on its own and whole", async () => {
+    const { urls } = stubFetch((url) =>
+      url.searchParams.has("filter")
+        ? list([])
+        : new Response(JSON.stringify({ message: { DOI: "10.1234/a,b", volume: "9" } })),
+    );
+    const works = await load(["10.1234/a,b", "10.1234/c"]);
+    const single = urls().find((u) => !u.searchParams.has("filter"))!;
+    expect(single.pathname).toBe("/works/10.1234%2Fa%2Cb");
+    // The single-record route refuses `select`.
+    expect(single.searchParams.has("select")).toBe(false);
+    expect(workFor(works, "10.1234/a,b")).toMatchObject({ volume: "9" });
+  });
+
+  it("asks on its own for a DOI the batch left out, which may be another record's alias", async () => {
+    const { urls } = stubFetch((url) => {
+      if (url.searchParams.has("filter")) return list([{ DOI: "10.1234/a" }]);
+      return url.pathname.endsWith("old")
+        ? new Response(JSON.stringify({ message: { DOI: "10.5678/new", volume: "9" } }))
+        : new Response("", { status: url.pathname.endsWith("none") ? 404 : 403 });
+    });
+    const works = await load(["10.1234/a", "10.1234/old", "10.1234/none", "10.1234/down"]);
+    expect(urls()).toHaveLength(4);
+    expect(workFor(works, "10.1234/old")).toMatchObject({ DOI: "10.5678/new", volume: "9" });
+    expect(workFor(works, "10.1234/none")).toBeNull();
+    expect(workFor(works, "10.1234/down")).toBeUndefined();
+  });
+
+  it("asks one by one when Crossref refuses a batch", async () => {
+    stubFetch((url) => {
+      if (url.searchParams.has("filter")) return new Response("bad", { status: 400 });
+      if (url.pathname.endsWith("gone")) return new Response("", { status: 404 });
+      if (url.pathname.endsWith("odd")) return new Response("", { status: 400 });
+      if (url.pathname.endsWith("shut")) return new Response("", { status: 403 });
+      return new Response(JSON.stringify({ message: { volume: "2" } }));
+    });
+    const works = await load(["10.1234/ok", "10.1234/gone", "10.1234/odd", "10.1234/shut"]);
+    expect(workFor(works, "10.1234/ok")).toEqual({ volume: "2" });
+    expect(workFor(works, "10.1234/gone")).toBeNull();
+    expect(workFor(works, "10.1234/odd")).toBeNull();
+    expect(workFor(works, "10.1234/shut")).toBeUndefined();
+  });
+
+  it("asks again without the author lists when they make a batch too large", async () => {
+    const { urls } = stubFetch((url) =>
+      url.searchParams.get("select")!.includes("author")
+        ? new Response("x".repeat(8_000_001))
+        : list([{ DOI: "10.1234/a", volume: "4" }]),
+    );
+    const works = await load(["10.1234/a"]);
+    expect(urls()).toHaveLength(2);
+    expect(workFor(works, "10.1234/a")).toMatchObject({ volume: "4" });
+  });
+
+  it("leaves the works unanswered on malformed JSON, an odd shape or a network error", async () => {
+    vi.useFakeTimers();
+    const answers: Array<() => Response> = [
+      () => new Response("<html>"),
+      () => new Response("[]"),
+      () => list("nope"),
+      () => {
+        throw new Error("offline");
+      },
+    ];
+    for (const answer of answers) {
+      stubFetch(answer);
+      const pending = load(["10.1234/a"]);
+      await vi.runAllTimersAsync();
+      expect((await pending).size).toBe(0);
+    }
+  });
+
+  it("starts no further batch once the budget is spent", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { f } = stubFetch((_url, dois) => {
+      vi.setSystemTime(Date.now() + CROSSREF_LOAD_BUDGET_MS);
+      return list(dois.map((DOI) => ({ DOI })));
+    });
+    const works = await load(many(CROSSREF_BATCH_SIZE * 4));
+    expect(f.mock.calls.length).toBeLessThan(4);
+    expect(works.size).toBeLessThan(CROSSREF_BATCH_SIZE * 4);
+  });
+});

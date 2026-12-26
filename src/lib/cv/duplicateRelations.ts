@@ -4,7 +4,8 @@ import {
   relationCandidateDois,
   type DoiRelation,
 } from "@/lib/canonical/duplicates";
-import { fetchCrossrefRelations } from "@/lib/crossref/client";
+import { versionRelationsOf } from "@/lib/crossref/record";
+import { workFor, type CrossrefLookup } from "@/lib/crossref/works";
 
 /**
  * Layer the Crossref `relation` (Tier-2) signal onto the duplicate annotations.
@@ -20,21 +21,20 @@ import { fetchCrossrefRelations } from "@/lib/crossref/client";
  */
 export async function annotateDuplicatesWithRelations(
   cv: CanonicalCv,
-  mailto: string,
+  crossref: CrossrefLookup,
 ): Promise<CanonicalCv> {
   const dois = relationCandidateDois(cv);
   if (dois.length === 0) return cv;
 
-  // Per-call fail-soft: one failing lookup never loses the others, and a total
-  // outage just leaves the build-time (identifier + heuristic) annotations.
-  const results = await Promise.all(
-    dois.map((d) => fetchCrossrefRelations(d, mailto).catch(() => [] as DoiRelation[])),
-  );
+  // Fail-soft: an unanswered DOI just keeps its build-time (identifier +
+  // heuristic) annotation.
+  const works = await crossref.load(dois);
   const relations = new Map<string, readonly DoiRelation[]>();
-  dois.forEach((doi, i) => {
-    const rels = results[i];
-    if (rels && rels.length > 0) relations.set(doi, rels);
-  });
+  for (const doi of dois) {
+    const work = workFor(works, doi);
+    const rels = work ? versionRelationsOf(work) : [];
+    if (rels.length > 0) relations.set(doi, rels);
+  }
   if (relations.size === 0) return cv;
 
   return annotateDuplicates(cv, { relations });

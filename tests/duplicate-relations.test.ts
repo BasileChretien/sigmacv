@@ -1,8 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
-vi.mock("@/lib/crossref/client", () => ({ fetchCrossrefRelations: vi.fn() }));
-
-import { fetchCrossrefRelations } from "@/lib/crossref/client";
+import { describe, expect, it, vi } from "vitest";
+import type { CrossrefWork } from "@/lib/crossref/record";
 import { annotateDuplicatesWithRelations } from "@/lib/cv/duplicateRelations";
 import {
   CANONICAL_SCHEMA_VERSION,
@@ -12,9 +9,15 @@ import {
   type CvSectionType,
 } from "@/lib/canonical/schema";
 
-const mockRelations = vi.mocked(fetchCrossrefRelations);
 const DISPLAY = DisplayChoicesSchema.parse({});
-const MAILTO = "ci@example.org";
+
+/** A Crossref lookup over fixed records; a DOI without one was not answered for. */
+const lookup = (records: Record<string, CrossrefWork>) => ({
+  load: vi.fn(async (_dois: readonly string[]) => new Map(Object.entries(records))),
+});
+const relation = (key: string, doi: string): CrossrefWork => ({
+  relation: { [key]: [{ "id-type": "doi", id: doi }] },
+});
 
 function cite(id: string, title: string, doi: string, year: number, peerReviewed = false): CvItem {
   return {
@@ -36,7 +39,7 @@ function cvWithPair(): CanonicalCv {
     {
       id: "publications",
       type: "publications",
-      items: [cite("W_pub", "Shared Title", "10.1/pub", 2024, true)],
+      items: [cite("W_pub", "Shared Title", "10.1234/pub", 2024, true)],
     },
     {
       id: "preprints",
@@ -73,27 +76,25 @@ function preprintHint(cv: CanonicalCv) {
   return pre.meta.duplicateOf;
 }
 
-beforeEach(() => mockRelations.mockReset());
-
 describe("annotateDuplicatesWithRelations", () => {
   it("upgrades an ambiguous pair to the 'related' tier from a Crossref relation", async () => {
-    mockRelations.mockImplementation(async (doi: string) =>
-      doi === "10.1101/pre" ? [{ target: "10.1/pub", kind: "preprint-pair" }] : [],
-    );
-    const out = await annotateDuplicatesWithRelations(cvWithPair(), MAILTO);
+    const crossref = lookup({
+      "10.1101/pre": relation("is-preprint-of", "10.1234/pub"),
+      "10.1234/pub": {},
+    });
+    const out = await annotateDuplicatesWithRelations(cvWithPair(), crossref);
     expect(preprintHint(out)).toMatchObject({
       tier: "related",
       relationship: "preprint-of",
       itemId: "W_pub",
     });
     // Only the two candidate DOIs were looked up.
-    expect(mockRelations).toHaveBeenCalledTimes(2);
+    expect([...crossref.load.mock.calls[0]![0]].sort()).toEqual(["10.1101/pre", "10.1234/pub"]);
   });
 
   it("returns the CV unchanged when Crossref reports no relations", async () => {
-    mockRelations.mockResolvedValue([]);
     const input = cvWithPair();
-    const out = await annotateDuplicatesWithRelations(input, MAILTO);
+    const out = await annotateDuplicatesWithRelations(input, lookup({ "10.1234/pub": {} }));
     expect(out).toBe(input);
   });
 
@@ -102,17 +103,14 @@ describe("annotateDuplicatesWithRelations", () => {
       ...cvWithPair(),
       sections: [cvWithPair().sections[0]!], // a single work, no partner
     };
-    const out = await annotateDuplicatesWithRelations(noDup, MAILTO);
-    expect(out).toBe(noDup);
-    expect(mockRelations).not.toHaveBeenCalled();
+    const crossref = lookup({});
+    expect(await annotateDuplicatesWithRelations(noDup, crossref)).toBe(noDup);
+    expect(crossref.load).not.toHaveBeenCalled();
   });
 
-  it("ignores a failing lookup but still applies a successful one (per-call fail-soft)", async () => {
-    mockRelations.mockImplementation(async (doi: string) => {
-      if (doi === "10.1101/pre") throw new Error("network down"); // one lookup fails
-      return [{ target: "10.1101/pre", kind: "preprint-pair" }]; // the other asserts the link
-    });
-    const out = await annotateDuplicatesWithRelations(cvWithPair(), MAILTO);
+  it("applies the relation of one work when the other was not answered for", async () => {
+    const crossref = lookup({ "10.1234/pub": relation("has-preprint", "10.1101/pre") });
+    const out = await annotateDuplicatesWithRelations(cvWithPair(), crossref);
     expect(preprintHint(out)).toMatchObject({ tier: "related", relationship: "preprint-of" });
   });
 });

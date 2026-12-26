@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/auth";
 import { CanonicalCvSchema } from "@/lib/canonical/schema";
+import { CITATIONS_RETRY_AFTER_SEC, CitationsBusyError } from "@/lib/citeproc/warm";
 import { MAX_TOTAL_CV_ITEMS, cvItemCount, getPublishState } from "@/lib/cv/sync";
 import { absoluteUrl } from "@/lib/siteUrl";
 import { logger } from "@/lib/log";
@@ -10,6 +11,7 @@ import { enforceRateLimit } from "@/lib/rateLimitStore";
 import { isSameOrigin } from "@/lib/security/origin";
 import { renderCvHtml } from "@/lib/render/html";
 import { renderPublicCvHtml } from "@/lib/render/publicStyles";
+import { warmCitations } from "@/lib/render/warmCitations";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -71,8 +73,11 @@ export async function POST(req: Request) {
     // `surface: "public"` previews the living public page (applies the chosen
     // animated publicStyle, or the document template when "match"); the default
     // ("document") previews the render the exports use.
+    // The citations are formatted right before each render, after anything else that
+    // is awaited: other CVs could push them out of the cache in the meantime.
     let html: string;
     if (surface === "public") {
+      await warmCitations(parsed.data, "html");
       html = renderPublicCvHtml(parsed.data);
     } else {
       // So the editor's document preview shows the opt-in QR exactly as the export
@@ -82,10 +87,17 @@ export async function POST(req: Request) {
       const ps = await getPublishState(session.user.id);
       const publicPageUrl =
         ps.published && ps.publicSlug ? absoluteUrl(`p/${ps.publicSlug}`) : undefined;
+      await warmCitations(parsed.data, "html");
       html = renderCvHtml(parsed.data, { publicPageUrl, editorPreview: true });
     }
     return NextResponse.json({ html });
   } catch (err) {
+    if (err instanceof CitationsBusyError) {
+      return NextResponse.json(
+        { error: "The server is busy. Please try again in a moment." },
+        { status: 503, headers: { "Retry-After": CITATIONS_RETRY_AFTER_SEC } },
+      );
+    }
     logger.error("api.cv_preview_failed", { err });
     return NextResponse.json({ error: "Failed to render preview" }, { status: 500 });
   }

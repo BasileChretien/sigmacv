@@ -9,7 +9,8 @@
  *
  * Freshness: publish / unpublish / indexing changes call `invalidatePublicPage`
  * for immediate effect; owner edits and the scheduled re-sync reflect within the
- * TTL. The public page is a scheduled "living" page (not real-time), so brief
+ * TTL, which the route counts from when it READ the CV, not from the end of the
+ * render (a visitor who joins a render still running gets the CV that render read). The public page is a scheduled "living" page (not real-time), so brief
  * staleness is acceptable and unpublish is never delayed.
  *
  * Single-process only (matches the MVP's single container). A flood spread
@@ -93,7 +94,8 @@ export function getCachedPublicPage(
   return { html: rec.html, indexable: rec.indexable, signposting: rec.signposting };
 }
 
-/** Cache a rendered page for a slug (only ever called for a published 200). */
+/** Cache a rendered page for a slug (only ever called for a published 200). `now` is
+ *  when its CV was read. */
 export function setCachedPublicPage(
   slug: string,
   entry: PublicPageEntry,
@@ -130,18 +132,26 @@ const inFlightRenders = new Map<string, Promise<PublicPageEntry>>();
  * Run `render` for `slug` unless one is already in flight, in which case await
  * the existing one and return its result. The in-flight entry clears when the
  * render settles (success or failure), so a later request renders fresh.
+ *
+ * A large CV's render waits seconds for its citations, long enough for the owner to
+ * unpublish the page or change its settings meanwhile. `invalidatePublicPage`
+ * therefore also forgets the render in flight: later requests don't join it, and
+ * `isCurrent()` turns false, so that it must not be cached.
  */
 export function dedupePublicRender(
   slug: string,
-  render: () => Promise<PublicPageEntry>,
+  render: (isCurrent: () => boolean) => Promise<PublicPageEntry>,
 ): Promise<PublicPageEntry> {
   const existing = inFlightRenders.get(slug);
   if (existing) return existing;
-  const p = (async () => {
+  const isCurrent = (): boolean => inFlightRenders.get(slug) === p;
+  const p: Promise<PublicPageEntry> = (async () => {
+    // Start after `p` is registered, so `isCurrent` holds from the first line.
+    await Promise.resolve();
     try {
-      return await render();
+      return await render(isCurrent);
     } finally {
-      inFlightRenders.delete(slug);
+      if (isCurrent()) inFlightRenders.delete(slug);
     }
   })();
   inFlightRenders.set(slug, p);
@@ -257,6 +267,7 @@ export function dedupeOgImage(
  *  clears the negative cache so a freshly-published slug appears at once. */
 export function invalidatePublicPage(slug: string): void {
   cache.delete(slug);
+  inFlightRenders.delete(slug);
   missCache.delete(slug);
   ogImageStore.delete(slug);
 }

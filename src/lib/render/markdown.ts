@@ -11,6 +11,7 @@ import { prepareSections } from "./prepare";
 import { itemAnchorId } from "./templates/shared";
 import { researchAreasLine } from "./textMarks";
 import type { Renderer, RenderInput, RenderOpts, RenderResult } from "./types";
+import { warmCitations } from "./warmCitations";
 
 function yamlString(s: string): string {
   // Double-quoted YAML scalar. Collapse newlines / control chars to a space so a
@@ -125,6 +126,7 @@ export function renderCvMarkdown(cv: CanonicalCv, opts?: RenderOpts): string {
 export const markdownRenderer: Renderer = {
   format: "markdown",
   async render({ cv, opts }: RenderInput): Promise<RenderResult> {
+    await warmCitations(cv, "text");
     const text = renderCvMarkdown(cv, opts);
     return {
       format: "markdown",
