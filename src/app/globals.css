@@ -1383,15 +1383,15 @@ input[type="radio"] {
   font-size: var(--text-xs);
 }
 /* "What becomes public" summary shown at the publish toggle. */
-/* A link inside a sentence needs more than its colour to be seen (WCAG 1.4.1). */
-.publish-summary a,
-.preview-app-banner-promise a {
-  text-decoration: underline;
-}
 .publish-summary {
   margin: var(--space-1) var(--space-3) var(--space-2);
   font-size: var(--text-xs);
   line-height: 1.45;
+}
+/* A link inside a sentence needs more than its colour to be seen (WCAG 1.4.1). */
+.publish-summary a,
+.preview-app-banner-promise a {
+  text-decoration: underline;
 }
 /* The publish on/off row — the panel's most consequential, privacy-significant
    control — gets an emphasis box + a slightly bolder label so it reads as the
