@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchCrossrefCreditRoles, fetchCrossrefPeerReviewsByOrcid } from "@/lib/crossref/client";
+import { fetchCrossrefPeerReviewsByOrcid } from "@/lib/crossref/client";
 
 const ORCID = "0000-0002-7483-2489";
 const MAILTO = "test@example.org";
@@ -179,69 +179,5 @@ describe("fetchCrossrefPeerReviewsByOrcid", () => {
       throw new Error("network down");
     });
     expect(await fetchCrossrefPeerReviewsByOrcid(ORCID, MAILTO)).toEqual([]);
-  });
-});
-
-describe("fetchCrossrefCreditRoles", () => {
-  const work = (author: unknown) =>
-    new Response(JSON.stringify({ status: "ok", message: { author } }), { status: 200 });
-
-  it("returns null without fetching for a bad DOI or a missing ORCID", async () => {
-    const spy = vi.fn();
-    vi.stubGlobal("fetch", spy);
-    expect(await fetchCrossrefCreditRoles("not-a-doi", ORCID, MAILTO)).toBeNull();
-    expect(await fetchCrossrefCreditRoles("10.1000/x", "", MAILTO)).toBeNull();
-    expect(spy).not.toHaveBeenCalled();
-  });
-
-  it("selects only the author list and returns the OWNER's normalised roles (matched by ORCID)", async () => {
-    let calledUrl = "";
-    mockFetch((url) => {
-      calledUrl = url;
-      return work([
-        { given: "Other", family: "Person", role: ["Conceptualization", "Software"] },
-        {
-          given: "Basile",
-          family: "Chrétien",
-          ORCID: `http://orcid.org/${ORCID}`,
-          role: [
-            { value: "Writing – review & editing", vocab: "CRediT" },
-            { value: "Formal analysis", vocab: "credit" },
-            { value: "Wizardry", vocab: "credit" },
-          ],
-        },
-      ]);
-    });
-    const roles = await fetchCrossrefCreditRoles("https://doi.org/10.1000/ABC", ORCID, MAILTO);
-    const decoded = decodeURIComponent(calledUrl);
-    expect(decoded).toContain("/works/10.1000/abc?");
-    expect(decoded).toContain("select=author");
-    expect(decoded).toContain("mailto=test@example.org");
-    expect(roles).toEqual(["formal-analysis", "writing-review-editing"]);
-  });
-
-  it("returns null when the owner is not on the author list, or carries no CRediT roles", async () => {
-    mockFetch(() => work([{ given: "Other", family: "Person", role: ["Software"] }]));
-    expect(await fetchCrossrefCreditRoles("10.1000/x", ORCID, MAILTO)).toBeNull();
-
-    mockFetch(() => work([{ family: "Chrétien", ORCID: `https://orcid.org/${ORCID}` }]));
-    expect(await fetchCrossrefCreditRoles("10.1000/x", ORCID, MAILTO)).toBeNull();
-
-    mockFetch(() => work("nope"));
-    expect(await fetchCrossrefCreditRoles("10.1000/x", ORCID, MAILTO)).toBeNull();
-  });
-
-  it("returns null on a non-OK response, an over-sized body, or a thrown fetch", async () => {
-    mockFetch(() => new Response("err", { status: 404 }));
-    expect(await fetchCrossrefCreditRoles("10.1000/x", ORCID, MAILTO)).toBeNull();
-
-    mockFetch(() => new Response("x".repeat(200_001), { status: 200 }));
-    expect(await fetchCrossrefCreditRoles("10.1000/x", ORCID, MAILTO)).toBeNull();
-
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    mockFetch(() => {
-      throw new Error("network down");
-    });
-    expect(await fetchCrossrefCreditRoles("10.1000/x", ORCID, MAILTO)).toBeNull();
   });
 });

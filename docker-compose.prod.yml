@@ -44,6 +44,7 @@ services:
       ORCID_CLIENT_SECRET: ${ORCID_CLIENT_SECRET}
       ORCID_ENVIRONMENT: ${ORCID_ENVIRONMENT:-production}
       OPENALEX_MAILTO: ${OPENALEX_MAILTO}
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
       # Durable, cross-instance rate limiting (survives restarts). Default on.
       RATE_LIMIT_PERSIST: ${RATE_LIMIT_PERSIST:-true}
       # Optional features (leave blank to disable).
@@ -67,6 +68,16 @@ services:
       # Both optional; without the key /object says objections are unavailable.
       PREVIEW_SUPPRESSION_KEY: ${PREVIEW_SUPPRESSION_KEY:-}
       PREVIEW_SUPPRESSED_ORCID_HMACS: ${PREVIEW_SUPPRESSED_ORCID_HMACS:-}
+      # No-login rate limits, raised for one day for an event whose audience
+      # shares one IP (a workshop room). Blank = today's limits. Unset them after.
+      PREVIEW_MAX_PER_IP: ${PREVIEW_MAX_PER_IP:-}
+      PREVIEW_MAX_GLOBAL: ${PREVIEW_MAX_GLOBAL:-}
+      PREVIEW_RENDER_MAX_PER_IP: ${PREVIEW_RENDER_MAX_PER_IP:-}
+      PREVIEW_RENDER_MAX_GLOBAL: ${PREVIEW_RENDER_MAX_GLOBAL:-}
+      PREVIEW_THUMBNAILS_MAX_PER_IP: ${PREVIEW_THUMBNAILS_MAX_PER_IP:-}
+      SEARCH_MAX_PER_IP: ${SEARCH_MAX_PER_IP:-}
+      SEARCH_MAX_GLOBAL_PER_MINUTE: ${SEARCH_MAX_GLOBAL_PER_MINUTE:-}
+      SEARCH_MAX_GLOBAL_PER_HOUR: ${SEARCH_MAX_GLOBAL_PER_HOUR:-}
       NODE_ENV: "production"
     expose:
       - "3000"
@@ -87,7 +98,7 @@ services:
   # Periodically re-syncs published "living" CVs via the secret-guarded internal
   # endpoint. No-op if RESYNC_SECRET is unset (endpoint 503s; curl failure swallowed).
   resync-cron:
-    image: curlimages/curl:8.22.0
+    image: curlimages/curl:8.24.0
     restart: unless-stopped
     depends_on:
       - app
@@ -101,7 +112,7 @@ services:
   # Daily ping for the opt-in re-sync digest emails (per-user monthly cadence
   # lives server-side). No-op when RESYNC_SECRET or SMTP is unset.
   digest-cron:
-    image: curlimages/curl:8.22.0
+    image: curlimages/curl:8.24.0
     restart: unless-stopped
     depends_on:
       - app
@@ -113,7 +124,7 @@ services:
       - 'while true; do sleep "${DIGEST_INTERVAL_SECONDS:-86400}"; curl -fsS -X POST -H "Authorization: Bearer ${RESYNC_SECRET}" http://app:3000/api/internal/digest || true; done'
 
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine
     restart: unless-stopped
     depends_on:
       - app

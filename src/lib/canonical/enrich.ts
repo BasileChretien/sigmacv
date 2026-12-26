@@ -9,19 +9,24 @@ import {
 import { toDataLink, withDataLinks, type RawDataLink } from "@/lib/canonical/dataLinks";
 import { logger } from "@/lib/log";
 import { isSoftwareItem } from "@/lib/canonical/softwareItem";
+import { fetchCrossrefTitleYear, type DoiTitleYear } from "@/lib/crossref/client";
 import {
-  fetchCrossrefAbstract,
-  fetchCrossrefCreditRoles,
-  fetchCrossrefDataLinks,
-  fetchCrossrefGapFields,
-  fetchCrossrefTitleYear,
-  fetchRetractionStatus,
+  abstractOf,
+  creditRolesOf,
+  dataLinksOf,
+  gapFieldsOf,
+  isRetracted,
   type CrossrefGapFields,
-  type DoiTitleYear,
-} from "@/lib/crossref/client";
+} from "@/lib/crossref/record";
+import { normDoi } from "@/lib/canonical/duplicates";
+import { workFor, type CrossrefLookup, type CrossrefWorks } from "@/lib/crossref/works";
 import type { CreditRole } from "@/lib/canonical/credit";
 import { fetchDataciteTitleYear } from "@/lib/datacite/client";
-import { fetchEuropePmcByDoi, fetchEuropePmcDataLinks } from "@/lib/europepmc/client";
+import {
+  fetchEuropePmcByDois,
+  fetchEuropePmcDataLinks,
+  type EuropePmcSearch,
+} from "@/lib/europepmc/client";
 import { ICITE_BATCH_SIZE, fetchIciteByPmids, type IciteRecord } from "@/lib/icite/client";
 import { fetchReplicationsForDois } from "@/lib/forrt/client";
 import { bareDoiInput } from "@/lib/openalex/client";
@@ -155,36 +160,50 @@ export function mergeCslGaps(base: CslItem, supp: CrossrefGapFields): CslItem {
 
 /** A published item is worth enriching when it has a DOI but no journal name. */
 function needsCrossref(item: CvItem): boolean {
-  const csl = item.csl;
-  return Boolean(csl?.DOI) && !csl?.["container-title"];
+  return Boolean(item.csl?.DOI) && !item.csl?.["container-title"];
 }
+
+/** A work a Crossref pass wants looked up. */
+interface DoiTarget {
+  s: number;
+  i: number;
+  doi: string;
+}
+
+/** The first `cap` DOI-bearing items, in CV order, that `wants` selects. */
+function doiTargets(cv: CanonicalCv, cap: number, wants: (item: CvItem) => boolean): DoiTarget[] {
+  const targets: DoiTarget[] = [];
+  cv.sections.forEach((section, s) => {
+    section.items.forEach((item, i) => {
+      const doi = item.csl?.DOI;
+      if (targets.length < cap && doi && wants(item)) targets.push({ s, i, doi });
+    });
+  });
+  return targets;
+}
+
+const gapTargets = (cv: CanonicalCv): DoiTarget[] =>
+  doiTargets(cv, CROSSREF_MAX_ENRICH, needsCrossref);
 
 /**
  * Fill bibliographic gaps from Crossref for works that have a DOI but no journal
  * title. Bounded to {@link CROSSREF_MAX_ENRICH} lookups per call. Returns a new
  * CV (and the original, untouched, if nothing needed or could be enriched).
  */
-export async function enrichCvWithCrossref(cv: CanonicalCv, mailto: string): Promise<CanonicalCv> {
-  // Collect (sectionIndex, itemIndex, doi) for every gap-having item, capped.
-  const targets: Array<{ s: number; i: number; doi: string }> = [];
-  cv.sections.forEach((section, s) => {
-    section.items.forEach((item, i) => {
-      if (targets.length >= CROSSREF_MAX_ENRICH) return;
-      if (needsCrossref(item) && item.csl?.DOI) {
-        targets.push({ s, i, doi: item.csl.DOI });
-      }
-    });
-  });
+export async function enrichCvWithCrossref(
+  cv: CanonicalCv,
+  crossref: CrossrefLookup,
+): Promise<CanonicalCv> {
+  const targets = gapTargets(cv);
   if (targets.length === 0) return cv;
 
-  const fetched = await mapBounded(targets, CONCURRENCY, (t) =>
-    fetchCrossrefGapFields(t.doi, mailto),
-  );
+  const works = await crossref.load(targets.map((t) => t.doi));
 
   // Index successful gap-fills by "section:item" for an immutable rebuild.
   const fills = new Map<string, CrossrefGapFields>();
-  targets.forEach((t, idx) => {
-    const supp = fetched[idx];
+  targets.forEach((t) => {
+    const work = workFor(works, t.doi);
+    const supp = work && gapFieldsOf(work);
     if (supp) fills.set(`${t.s}:${t.i}`, supp);
   });
   if (fills.size === 0) return cv;
@@ -214,34 +233,30 @@ export async function enrichCvWithCrossref(cv: CanonicalCv, mailto: string): Pro
 
 const ABSTRACT_MAX_ENRICH = 100;
 
+const abstractTargets = (cv: CanonicalCv): DoiTarget[] =>
+  doiTargets(cv, ABSTRACT_MAX_ENRICH, (item) => !item.csl?.abstract && !isHidden(item));
+
 /**
  * Fill missing abstracts from Crossref for citation works that have a DOI but no
  * abstract yet (OpenAlex carries no abstract for many works — older records, some
- * types). Bounded to {@link ABSTRACT_MAX_ENRICH} lookups per call (each a tiny
- * `select=abstract` query), concurrency-limited, fail-soft and immutable. Skips
- * hidden / non-citation items. A gap-filled abstract is PERSISTED across re-sync by
- * `build.ts`, so once filled a work is no longer a target (no perpetual re-fetch).
+ * types). Bounded to {@link ABSTRACT_MAX_ENRICH} works per call, fail-soft and
+ * immutable. Skips hidden / non-citation items. A gap-filled abstract is PERSISTED
+ * across re-sync by `build.ts`, so once filled a work is no longer a target (no perpetual re-fetch).
  */
-export async function enrichCvWithAbstracts(cv: CanonicalCv, mailto: string): Promise<CanonicalCv> {
-  const targets: Array<{ s: number; i: number; doi: string }> = [];
-  cv.sections.forEach((section, s) => {
-    section.items.forEach((item, i) => {
-      if (targets.length >= ABSTRACT_MAX_ENRICH) return;
-      const csl = item.csl;
-      if (csl?.DOI && !csl.abstract && !isHidden(item)) targets.push({ s, i, doi: csl.DOI });
-    });
-  });
+export async function enrichCvWithAbstracts(
+  cv: CanonicalCv,
+  crossref: CrossrefLookup,
+): Promise<CanonicalCv> {
+  const targets = abstractTargets(cv);
   if (targets.length === 0) return cv;
 
-  const fetched = await mapBounded(targets, CONCURRENCY, (t) =>
-    fetchCrossrefAbstract(t.doi, mailto),
-  );
-
+  const works = await crossref.load(targets.map((t) => t.doi));
   const abstracts = new Map<string, string>();
-  targets.forEach((t, idx) => {
-    const abs = fetched[idx];
-    if (abs) abstracts.set(`${t.s}:${t.i}`, abs);
-  });
+  for (const t of targets) {
+    const work = workFor(works, t.doi);
+    const abs = work && abstractOf(work);
+    if (abs) abstracts.set(posKey(t), abs);
+  }
   if (abstracts.size === 0) return cv;
 
   const sections = cv.sections.map((section, s) => ({
@@ -385,22 +400,7 @@ export async function enrichCvWithIcite(
 
 const RETRACTION_MAX_CHECK = 100;
 
-/**
- * Flag works Crossref records as retracted (`meta.retracted`). Checks DOI-bearing,
- * non-hidden items not already flagged (a retraction is not undone, so a flagged
- * work leaves the queue for good), bounded to {@link RETRACTION_MAX_CHECK}
- * lookups per sync, concurrency-limited and fail-soft. Every examined work is
- * stamped `meta.retractionCheckedAt` (hit or miss) and the build carries it, so
- * the budget rotates never-checked-first, then oldest-checked
- * ({@link rotationQueue}) — a newly retracted work is still picked up, and a CV
- * larger than the cap is covered over successive syncs. Immutable; returns the
- * original CV only when there is nothing to check.
- */
-export async function enrichCvWithRetractions(
-  cv: CanonicalCv,
-  mailto: string,
-  now: string = new Date().toISOString(),
-): Promise<CanonicalCv> {
+function retractionTargets(cv: CanonicalCv): Array<RotationTarget & { doi: string }> {
   const candidates: Array<RotationTarget & { doi: string }> = [];
   cv.sections.forEach((section, s) => {
     section.items.forEach((item, i) => {
@@ -410,16 +410,35 @@ export async function enrichCvWithRetractions(
       }
     });
   });
-  const targets = rotationQueue(candidates, RETRACTION_MAX_CHECK);
+  return rotationQueue(candidates, RETRACTION_MAX_CHECK);
+}
+
+/**
+ * Flag works Crossref records as retracted (`meta.retracted`). Checks DOI-bearing,
+ * non-hidden items not already flagged (a retraction is not undone, so a flagged
+ * work leaves the queue for good), bounded to {@link RETRACTION_MAX_CHECK}
+ * works per sync and fail-soft: a work Crossref did not answer for is neither
+ * flagged nor stamped, so the next sync asks again. Every examined work is stamped
+ * `meta.retractionCheckedAt` (hit or miss) and the build carries it, so the budget rotates never-checked-first, then oldest-checked
+ * ({@link rotationQueue}) — a newly retracted work is still picked up, and a CV
+ * larger than the cap is covered over successive syncs. Immutable; returns the
+ * original CV only when there is nothing to check.
+ */
+export async function enrichCvWithRetractions(
+  cv: CanonicalCv,
+  crossref: CrossrefLookup,
+  now: string = new Date().toISOString(),
+): Promise<CanonicalCv> {
+  const targets = retractionTargets(cv);
   if (targets.length === 0) return cv;
 
-  const { examined, results } = await mapWithinBudget("retractions", targets, (t) =>
-    fetchRetractionStatus(t.doi, mailto),
-  );
+  const works = await crossref.load(targets.map((t) => t.doi));
+  const examined = targets.filter((t) => workFor(works, t.doi) !== undefined);
   const hits = new Map<string, Partial<CvItem["meta"]>>();
-  examined.forEach((t, idx) => {
-    if (results[idx]) hits.set(posKey(t), { retracted: true });
-  });
+  for (const t of examined) {
+    const work = workFor(works, t.doi);
+    if (work && isRetracted(work)) hits.set(posKey(t), { retracted: true });
+  }
   return { ...cv, sections: applyPass(cv, examined, hits, { retractionCheckedAt: now }) };
 }
 
@@ -427,40 +446,36 @@ export async function enrichCvWithRetractions(
 
 const CREDIT_MAX_ENRICH = 100;
 
+const creditTargets = (cv: CanonicalCv): DoiTarget[] =>
+  doiTargets(
+    cv,
+    CREDIT_MAX_ENRICH,
+    (item) => item.meta.creditRoles === undefined && !isHidden(item),
+  );
+
 /**
  * Fold the account holder's CRediT roles from the publisher's Crossref deposit
  * onto DOI-bearing, non-hidden citation works that carry NO roles yet. Bounded
- * to {@link CREDIT_MAX_ENRICH} lookups (each a tiny `select=author` query),
- * concurrency-limited, fail-soft and immutable. A work whose roles are already
- * set — by an earlier Crossref pass or, crucially, SELF-DECLARED in the editor —
+ * to {@link CREDIT_MAX_ENRICH} works, fail-soft and immutable. A work whose roles
+ * are already set — by an earlier Crossref pass or, crucially, SELF-DECLARED in the editor —
  * is never a target, so a self-declaration can never be overwritten. Roles are
  * carried across re-sync by `build.ts`, so a filled work isn't re-fetched.
  */
 export async function enrichCvWithCreditRoles(
   cv: CanonicalCv,
   ownerOrcid: string,
-  mailto: string,
+  crossref: CrossrefLookup,
 ): Promise<CanonicalCv> {
-  const targets: Array<{ s: number; i: number; doi: string }> = [];
-  cv.sections.forEach((section, s) => {
-    section.items.forEach((item, i) => {
-      if (targets.length >= CREDIT_MAX_ENRICH) return;
-      const doi = item.csl?.DOI;
-      if (doi && item.meta.creditRoles === undefined && !isHidden(item)) {
-        targets.push({ s, i, doi });
-      }
-    });
-  });
+  const targets = creditTargets(cv);
   if (targets.length === 0) return cv;
 
-  const fetched = await mapBounded(targets, CONCURRENCY, (t) =>
-    fetchCrossrefCreditRoles(t.doi, ownerOrcid, mailto),
-  );
+  const works = await crossref.load(targets.map((t) => t.doi));
   const roles = new Map<string, CreditRole[]>();
-  targets.forEach((t, idx) => {
-    const r = fetched[idx];
-    if (r && r.length > 0) roles.set(`${t.s}:${t.i}`, r);
-  });
+  for (const t of targets) {
+    const work = workFor(works, t.doi);
+    const r = work && creditRolesOf(work, ownerOrcid);
+    if (r) roles.set(posKey(t), r);
+  }
   if (roles.size === 0) return cv;
 
   const sections = cv.sections.map((section, s) => ({
@@ -487,16 +502,36 @@ interface DataLinkTarget extends RotationTarget {
   pmid?: string;
 }
 
+function dataLinkTargets(cv: CanonicalCv): DataLinkTarget[] {
+  const candidates: DataLinkTarget[] = [];
+  cv.sections.forEach((section, s) => {
+    section.items.forEach((item, i) => {
+      const doi = item.csl?.DOI;
+      if (!doi || isHidden(item)) return;
+      candidates.push({
+        s,
+        i,
+        doi,
+        pmid: item.meta.pmid,
+        // The rotation reads the last ATTEMPT, which is never older than the last
+        // completed check.
+        checkedAt: item.meta.dataLinksTriedAt ?? item.meta.dataLinksCheckedAt,
+      });
+    });
+  });
+  return rotationQueue(candidates, DATA_LINKS_MAX_CHECK);
+}
+
 /** What one work's lookups produced (all fail-soft: an empty result is normal). */
 interface DataLinkFinds {
   links: DataLink[];
   pmid?: string;
   hasData?: boolean;
   /**
-   * False when the Europe PMC data-links lookup did NOT complete — the endpoint
-   * failed, or the breaker below was already open and it was skipped. Such a
-   * work keeps whatever the other lookups found but is NOT stamped as checked,
-   * so the rotation retries it next sync.
+   * False when a lookup did NOT complete — Crossref did not answer for the work,
+   * Europe PMC's search or data-links endpoint failed, or the breaker below was
+   * already open and it was skipped. Such a work keeps whatever the other lookups
+   * found but is NOT stamped as checked (the retry order is the attempt stamp's).
    */
   complete: boolean;
 }
@@ -540,29 +575,35 @@ async function fetchDataLinksUnderBreaker(
 }
 
 /**
- * The lookups for one work. Crossref's relation record and the Europe PMC search
- * run in parallel; the Europe PMC data-link list is fetched only when the record
+ * What one work's records say, plus its one remaining request: Crossref's
+ * relations and the Europe PMC search come from the pass's batched lookups; the
+ * Europe PMC data-link list is fetched only when the record
  * says the work HAS data (or when Europe PMC didn't answer but the work already
  * carries a PMID — then one direct data-links call is the only way to know).
  */
 async function lookupDataLinks(
   t: DataLinkTarget,
-  mailto: string,
+  works: CrossrefWorks,
+  search: EuropePmcSearch,
   breaker: DataLinksBreaker,
 ): Promise<DataLinkFinds> {
-  const [crossref, record] = await Promise.all([
-    fetchCrossrefDataLinks(t.doi, mailto),
-    fetchEuropePmcByDoi(t.doi),
-  ]);
+  const work = workFor(works, t.doi);
+  const doi = normDoi(t.doi) ?? "";
+  const record = search.records.get(doi);
   const pmid = record?.pmid ?? t.pmid;
   const tryEuropePmc = Boolean(pmid) && (record ? record.hasData !== false : true);
   const europepmc = tryEuropePmc ? await fetchDataLinksUnderBreaker(pmid!, breaker) : [];
   const links: DataLink[] = [];
-  for (const raw of [...(europepmc ?? []), ...crossref]) {
+  for (const raw of [...(europepmc ?? []), ...(work ? dataLinksOf(work) : [])]) {
     const link = toDataLink(raw);
     if (link) links.push(link);
   }
-  return { links, pmid: record?.pmid, hasData: record?.hasData, complete: europepmc !== null };
+  return {
+    links,
+    pmid: record?.pmid,
+    hasData: record?.hasData,
+    complete: europepmc !== null && work !== undefined && !search.unanswered.has(doi),
+  };
 }
 
 /**
@@ -590,40 +631,26 @@ async function lookupDataLinks(
  * Two guards keep a dead upstream from stalling the sync (2026-09-07 incident):
  * the pass runs under {@link ENRICH_PASS_BUDGET_MS}, and Europe PMC's
  * data-links endpoint is circuit-broken for the rest of the pass after
- * {@link DATA_LINKS_BREAKER_THRESHOLD} consecutive failures. A work whose
- * data-links lookup failed or was skipped is not CHECKED (only a fully-completed
- * lookup is), so the rotation retries it next sync — but it IS stamped as tried
+ * {@link DATA_LINKS_BREAKER_THRESHOLD} consecutive failures. A work whose search
+ * or data-links lookup failed or was skipped is not CHECKED (only a fully-completed
+ * lookup is) — but it IS stamped as tried
  * (`meta.dataLinksTriedAt`), which is what the rotation orders on: without that,
  * a work failing on every call would hold the head of the queue for ever and the
  * tail would never be reached (the failure that stalled the OA.Works pass).
  */
 export async function enrichCvWithDataLinks(
   cv: CanonicalCv,
-  mailto: string,
+  crossref: CrossrefLookup,
   now: string = new Date().toISOString(),
 ): Promise<CanonicalCv> {
-  const candidates: DataLinkTarget[] = [];
-  cv.sections.forEach((section, s) => {
-    section.items.forEach((item, i) => {
-      const doi = item.csl?.DOI;
-      if (!doi || isHidden(item)) return;
-      candidates.push({
-        s,
-        i,
-        doi,
-        pmid: item.meta.pmid,
-        // The rotation reads the last ATTEMPT, which is never older than the last
-        // completed check.
-        checkedAt: item.meta.dataLinksTriedAt ?? item.meta.dataLinksCheckedAt,
-      });
-    });
-  });
-  const targets = rotationQueue(candidates, DATA_LINKS_MAX_CHECK);
+  const targets = dataLinkTargets(cv);
   if (targets.length === 0) return cv;
 
+  const dois = targets.map((t) => t.doi);
+  const [works, search] = await Promise.all([crossref.load(dois), fetchEuropePmcByDois(dois)]);
   const breaker: DataLinksBreaker = { consecutiveFailures: 0, open: false, skipped: 0 };
   const { examined, results: finds } = await mapWithinBudget("dataLinks", targets, (t) =>
-    lookupDataLinks(t, mailto, breaker),
+    lookupDataLinks(t, works, search, breaker),
   );
   if (breaker.open) {
     logger.warn("europepmc.datalinks_circuit_open", {
@@ -651,9 +678,9 @@ export async function enrichCvWithDataLinks(
       if (next.meta.dataLinksTriedAt !== now) {
         next = { ...next, meta: { ...next.meta, dataLinksTriedAt: now } };
       }
-      // Only a work whose lookups ALL completed is CHECKED; one whose data-links
-      // call failed or was skipped by the open breaker is asked again on a later
-      // sync (its other finds are still kept), just not before everything else.
+      // Only a work whose lookups ALL completed is CHECKED; one whose search or
+      // data-links call failed, or was skipped by the open breaker, is asked again
+      // on a later sync (its other finds are still kept), just not before everything else.
       if (find.complete && next.meta.dataLinksCheckedAt !== now) {
         next = { ...next, meta: { ...next.meta, dataLinksCheckedAt: now } };
       }
@@ -662,6 +689,21 @@ export async function enrichCvWithDataLinks(
     }),
   }));
   return changed ? { ...cv, sections } : cv;
+}
+
+/**
+ * Every DOI the Crossref passes above will ask about. Loading them in one go
+ * before the first pass fills the shared lookup in a few full batches; asked pass
+ * by pass, the same works would make several small ones, each waited for in turn.
+ */
+export function crossrefTargetDois(cv: CanonicalCv): string[] {
+  return [
+    ...gapTargets(cv),
+    ...abstractTargets(cv),
+    ...dataLinkTargets(cv),
+    ...retractionTargets(cv),
+    ...creditTargets(cv),
+  ].map((t) => t.doi);
 }
 
 // ─── FORRT / FReD replication evidence ────────────────────────────────────────

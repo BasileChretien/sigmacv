@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchEuropePmcByDoi, fetchEuropePmcDataLinks } from "@/lib/europepmc/client";
+import { fetchEuropePmcByDois, fetchEuropePmcDataLinks } from "@/lib/europepmc/client";
+
+/** The record found for one DOI, or null. */
+const fetchEuropePmcByDoi = async (doi: string) =>
+  [...(await fetchEuropePmcByDois([doi])).records.values()][0] ?? null;
 
 function res(body: unknown, init: { status?: number; contentLength?: string } = {}): Response {
   const text = typeof body === "string" ? body : JSON.stringify(body);
@@ -60,7 +64,11 @@ describe("fetchEuropePmcByDoi", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
-        res({ resultList: { result: { pmid: 99, hasData: true, isOpenAccess: "maybe" } } }),
+        res({
+          resultList: {
+            result: { doi: "10.1234/x", pmid: 99, hasData: true, isOpenAccess: "maybe" },
+          },
+        }),
       ),
     );
     // A single-object `result` (not an array) is tolerated; unknown flag values dropped.
@@ -73,6 +81,37 @@ describe("fetchEuropePmcByDoi", () => {
       vi.fn(async () => res({ resultList: { result: [{ pmid: "1", doi: "10.1234/other" }] } })),
     );
     expect(await fetchEuropePmcByDoi("10.1234/x")).toBeNull();
+  });
+
+  it("resolves many DOIs per request, keyed by the DOI each record carries", async () => {
+    const f = vi.fn(async (_url: unknown) =>
+      res({
+        resultList: {
+          result: [
+            { doi: "10.1234/B", pmid: "2" },
+            { doi: "10.1234/a", id: "PPR1" }, // a first record without a PMID…
+            { doi: "10.1234/a", pmid: "1" }, // …gives way to one that has it
+            { doi: "10.1234/b", pmid: "3" }, // a later record does not replace a PMID
+            { doi: "10.9999/stranger", pmid: "4" },
+            { pmid: "5" }, // no DOI of its own → cannot be attached
+            "junk",
+          ],
+        },
+      }),
+    );
+    vi.stubGlobal("fetch", f);
+    const out = await fetchEuropePmcByDois(["10.1234/a", "10.1234/b", "10.1234/A", '10.1234/q"q']);
+    expect(Object.fromEntries(out.records)).toEqual({
+      "10.1234/a": { pmid: "1" },
+      "10.1234/b": { pmid: "2" },
+    });
+    expect(f).toHaveBeenCalledTimes(1);
+    const url = new URL(String(f.mock.calls[0]![0]));
+    expect(url.searchParams.get("query")).toBe('DOI:"10.1234/a" OR DOI:"10.1234/b"');
+
+    f.mockClear();
+    await fetchEuropePmcByDois(Array.from({ length: 101 }, (_, i) => `10.1234/${i}`));
+    expect(f).toHaveBeenCalledTimes(3);
   });
 
   it("returns null on no hit, malformed JSON, an HTTP error or an over-cap body", async () => {
@@ -108,9 +147,40 @@ describe("fetchEuropePmcByDoi", () => {
 
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => res("x".repeat(600_000))),
+      vi.fn(async () => res("x".repeat(4_000_001))),
     );
     expect(await fetchEuropePmcByDoi("10.1234/x")).toBeNull();
+  });
+
+  it("tells a DOI Europe PMC has no record for from one it never answered about", async () => {
+    const unanswered = async (answer: () => Promise<Response>) => {
+      vi.stubGlobal("fetch", vi.fn(answer));
+      return [...(await fetchEuropePmcByDois(["10.1234/X"])).unanswered];
+    };
+    const none = { hitCount: 0, resultList: { result: [] } };
+    expect(await unanswered(async () => res(none))).toEqual([]);
+
+    const asked = ["10.1234/x"];
+    expect(await unanswered(async () => Promise.reject(new Error("timeout")))).toEqual(asked);
+    expect(await unanswered(async () => res("{}", { status: 503 }))).toEqual(asked);
+    expect(await unanswered(async () => res("not json"))).toEqual(asked);
+    // An error report served with a 200 carries no result list.
+    expect(await unanswered(async () => res({ errCode: 500 }))).toEqual(asked);
+  });
+
+  it("a failed search leaves the other searches' works answered", async () => {
+    const dois = Array.from({ length: 51 }, (_, i) => `10.1234/${i}`);
+    const hit = { resultList: { result: [{ doi: "10.1234/50", pmid: "50" }] } };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: URL) => {
+        if (String(url).includes("10.1234%2F0%22")) throw new Error("timeout");
+        return res(hit);
+      }),
+    );
+    const out = await fetchEuropePmcByDois(dois);
+    expect([...out.unanswered]).toEqual(dois.slice(0, 50));
+    expect(Object.fromEntries(out.records)).toEqual({ "10.1234/50": { pmid: "50" } });
   });
 
   it("fails soft on a network error", async () => {
@@ -378,7 +448,11 @@ describe("fetchEuropePmcByDoi — identifier validation", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
-        res({ resultList: { result: [{ pmid: "PMID:1", pmcid: "junk", hasData: "N" }] } }),
+        res({
+          resultList: {
+            result: [{ doi: "10.1234/x", pmid: "PMID:1", pmcid: "junk", hasData: "N" }],
+          },
+        }),
       ),
     );
     expect(await fetchEuropePmcByDoi("10.1234/x")).toEqual({ hasData: false });

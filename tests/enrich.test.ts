@@ -1,26 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  fetchCrossrefGapFields: vi.fn(),
-  fetchCrossrefAbstract: vi.fn(),
-  fetchRetractionStatus: vi.fn(),
-  fetchCrossrefCreditRoles: vi.fn(),
-  fetchCrossrefDataLinks: vi.fn(),
-  fetchEuropePmcByDoi: vi.fn(),
+  fetchEuropePmcByDois: vi.fn(),
   fetchEuropePmcDataLinks: vi.fn(),
   resolveInstitution: vi.fn(),
   fetchIciteByPmids: vi.fn(),
   fetchReplicationsForDois: vi.fn(),
 }));
-vi.mock("@/lib/crossref/client", () => ({
-  fetchCrossrefGapFields: mocks.fetchCrossrefGapFields,
-  fetchCrossrefAbstract: mocks.fetchCrossrefAbstract,
-  fetchRetractionStatus: mocks.fetchRetractionStatus,
-  fetchCrossrefCreditRoles: mocks.fetchCrossrefCreditRoles,
-  fetchCrossrefDataLinks: mocks.fetchCrossrefDataLinks,
-}));
 vi.mock("@/lib/europepmc/client", () => ({
-  fetchEuropePmcByDoi: mocks.fetchEuropePmcByDoi,
+  fetchEuropePmcByDois: mocks.fetchEuropePmcByDois,
   fetchEuropePmcDataLinks: mocks.fetchEuropePmcDataLinks,
 }));
 vi.mock("@/lib/ror/client", () => ({
@@ -49,6 +37,7 @@ import {
   enrichCvWithDataLinks,
   enrichCvWithForrtReplications,
   enrichCvWithIcite,
+  crossrefTargetDois,
   enrichCvWithRetractions,
   mergeCslGaps,
   withRorProvenance,
@@ -56,17 +45,14 @@ import {
 } from "@/lib/canonical/enrich";
 import { DisplayChoicesSchema } from "@/lib/canonical/schema";
 import type { CanonicalCv, CvItem, DataLink } from "@/lib/canonical/schema";
+import type { CrossrefWork } from "@/lib/crossref/record";
 import type { CslItem } from "@/types/csl";
 import type { ResolvedAffiliation } from "@/lib/openalex/resolveAuthor";
 import type { OrcidPosition } from "@/lib/orcid/client";
 
 beforeEach(() => {
-  mocks.fetchCrossrefGapFields.mockReset();
-  mocks.fetchCrossrefAbstract.mockReset();
-  mocks.fetchRetractionStatus.mockReset();
-  mocks.fetchCrossrefCreditRoles.mockReset();
-  mocks.fetchCrossrefDataLinks.mockReset();
-  mocks.fetchEuropePmcByDoi.mockReset();
+  europepmc();
+
   mocks.fetchEuropePmcDataLinks.mockReset();
   mocks.resolveInstitution.mockReset();
   mocks.fetchIciteByPmids.mockReset();
@@ -74,6 +60,39 @@ beforeEach(() => {
   vi.mocked(logger.info).mockReset();
   vi.mocked(logger.warn).mockReset();
 });
+
+/**
+ * A Crossref lookup over fixed records: one it has no entry for is a DOI Crossref
+ * answered "none" for, and one listed in `unanswered` a DOI it did not answer for.
+ */
+function crossref(records: Record<string, CrossrefWork> = {}, unanswered: string[] = []) {
+  const load = vi.fn(
+    async (dois: readonly string[]) =>
+      new Map(
+        dois.filter((d) => !unanswered.includes(d)).map((d) => [d, records[d] ?? null] as const),
+      ),
+  );
+  return { load, asked: () => load.mock.calls.flatMap((c) => [...c[0]]) };
+}
+
+/** What the Europe PMC search answers per DOI (nothing by default), and the DOIs it fails on. */
+function europepmc(
+  answer: (doi: string) => object | null = () => null,
+  unanswered: readonly string[] = [],
+) {
+  mocks.fetchEuropePmcByDois.mockReset();
+  mocks.fetchEuropePmcByDois.mockImplementation(async (dois: readonly string[]) => ({
+    records: new Map(dois.flatMap((d) => (answer(d) ? [[d, answer(d)] as const] : []))),
+    unanswered: new Set(unanswered),
+  }));
+}
+const europepmcAsked = (): string[] =>
+  mocks.fetchEuropePmcByDois.mock.calls.flatMap((c) => c[0] as string[]);
+
+/** A Crossref record naming one Zenodo deposit as the work's supplement. */
+const ZENODO_SUPPLEMENT: CrossrefWork = {
+  relation: { "is-supplemented-by": [{ "id-type": "doi", id: "10.5281/zenodo.5" }] },
+};
 
 // ─── test fixtures ───────────────────────────────────────────────────────────
 
@@ -170,17 +189,17 @@ describe("mergeCslGaps", () => {
 
 describe("enrichCvWithCrossref", () => {
   it("fills journal gaps from Crossref and flags provenance", async () => {
-    mocks.fetchCrossrefGapFields.mockImplementation(async (doi: string) =>
-      doi === "10.1/needs" ? { "container-title": "Filled Journal", volume: "7" } : null,
-    );
+    const cr = crossref({
+      "10.1234/needs": { "container-title": ["Filled Journal"], volume: "7" },
+    });
     const cv = makeCv([
-      pub("W1", csl({ DOI: "10.1/needs" })), // gap → enriched
-      pub("W2", csl({ DOI: "10.1/has", "container-title": "Already" })), // no gap
+      pub("W1", csl({ DOI: "10.1234/needs" })), // gap → enriched
+      pub("W2", csl({ DOI: "10.1234/has", "container-title": "Already" })), // no gap
       pub("W3", csl({})), // no DOI
       pub("W4"), // no csl (e.g. a non-citation item)
     ]);
 
-    const out = await enrichCvWithCrossref(cv, "ci@example.org");
+    const out = await enrichCvWithCrossref(cv, cr);
     const items = out.sections[0]!.items;
     expect(items[0]!.csl?.["container-title"]).toBe("Filled Journal");
     expect(items[0]!.csl?.volume).toBe("7");
@@ -189,72 +208,67 @@ describe("enrichCvWithCrossref", () => {
     expect(items[1]!.csl?.["container-title"]).toBe("Already");
     expect(out.provenance.sources).toContain("crossref");
     // Only the one gap-having work was looked up.
-    expect(mocks.fetchCrossrefGapFields).toHaveBeenCalledTimes(1);
+    expect(cr.asked()).toEqual(["10.1234/needs"]);
   });
 
   it("returns the same CV (no provenance change) when nothing needs enrichment", async () => {
-    const cv = makeCv([pub("W1", csl({ DOI: "10.1/x", "container-title": "J" }))]);
-    const out = await enrichCvWithCrossref(cv, "ci@example.org");
+    const cv = makeCv([pub("W1", csl({ DOI: "10.1234/x", "container-title": "J" }))]);
+    const cr = crossref();
+    const out = await enrichCvWithCrossref(cv, cr);
     expect(out).toBe(cv);
-    expect(mocks.fetchCrossrefGapFields).not.toHaveBeenCalled();
+    expect(cr.load).not.toHaveBeenCalled();
   });
 
   it("returns the same CV when Crossref yields nothing for the gaps", async () => {
-    mocks.fetchCrossrefGapFields.mockResolvedValue(null);
-    const cv = makeCv([pub("W1", csl({ DOI: "10.1/x" }))]);
-    const out = await enrichCvWithCrossref(cv, "ci@example.org");
+    const cv = makeCv([pub("W1", csl({ DOI: "10.1234/x" }))]);
+    const out = await enrichCvWithCrossref(cv, crossref());
     expect(out).toBe(cv);
     expect(out.provenance.sources).not.toContain("crossref");
   });
 
   it("caps the number of Crossref lookups per call", async () => {
-    mocks.fetchCrossrefGapFields.mockResolvedValue(null);
     // 60 gap-having works, but only the first 50 should be looked up.
     const items = Array.from({ length: 60 }, (_, n) =>
       pub(`W${n}`, csl({ id: `W${n}`, DOI: `10.1000/gap${n}` })),
     );
-    await enrichCvWithCrossref(makeCv(items), "ci@example.org");
-    expect(mocks.fetchCrossrefGapFields).toHaveBeenCalledTimes(50);
+    const cr = crossref();
+    await enrichCvWithCrossref(makeCv(items), cr);
+    expect(cr.asked()).toHaveLength(50);
   });
 });
 
 // ─── enrichCvWithAbstracts (Crossref abstract gap-fill) ───────────────────────
 
 describe("enrichCvWithAbstracts", () => {
-  const MAILTO = "ci@example.org";
-
   it("fills missing abstracts for DOI works, skipping has-abstract / hidden / no-DOI", async () => {
-    mocks.fetchCrossrefAbstract.mockImplementation(async (doi: string) =>
-      doi === "10.1/needs" ? "A fetched abstract." : null,
-    );
+    const cr = crossref({ "10.1234/needs": { abstract: "<jats:p>A fetched abstract.</jats:p>" } });
     const items: CvItem[] = [
-      pub("W1", csl({ DOI: "10.1/needs" })), // no abstract → filled
-      pub("W2", csl({ DOI: "10.1/has", abstract: "Already here." })), // has abstract → skipped
-      { ...pub("W3", csl({ DOI: "10.1/hidden" })), included: false }, // hidden → skipped
+      pub("W1", csl({ DOI: "10.1234/needs" })), // no abstract → filled
+      pub("W2", csl({ DOI: "10.1234/has", abstract: "Already here." })), // has abstract → skipped
+      { ...pub("W3", csl({ DOI: "10.1234/hidden" })), included: false }, // hidden → skipped
       pub("W4", csl({})), // no DOI → skipped
     ];
-    const out = await enrichCvWithAbstracts(makeCv(items), MAILTO);
+    const out = await enrichCvWithAbstracts(makeCv(items), cr);
     const abs = (id: string) => out.sections[0]!.items.find((i) => i.id === id)!.csl?.abstract;
     expect(abs("W1")).toBe("A fetched abstract.");
     expect(abs("W2")).toBe("Already here.");
     expect(abs("W3")).toBeUndefined();
     // Only the one needing work was fetched (hidden / has-abstract / no-DOI skipped).
-    expect(mocks.fetchCrossrefAbstract).toHaveBeenCalledTimes(1);
-    expect(mocks.fetchCrossrefAbstract).toHaveBeenCalledWith("10.1/needs", MAILTO);
+    expect(cr.asked()).toEqual(["10.1234/needs"]);
     expect(out.provenance.sources).toContain("crossref");
   });
 
   it("returns the original CV when nothing needs an abstract", async () => {
-    const cv = makeCv([pub("W1", csl({ DOI: "10.1/x", abstract: "Here." }))]);
-    const out = await enrichCvWithAbstracts(cv, MAILTO);
+    const cv = makeCv([pub("W1", csl({ DOI: "10.1234/x", abstract: "Here." }))]);
+    const cr = crossref();
+    const out = await enrichCvWithAbstracts(cv, cr);
     expect(out).toBe(cv);
-    expect(mocks.fetchCrossrefAbstract).not.toHaveBeenCalled();
+    expect(cr.load).not.toHaveBeenCalled();
   });
 
   it("returns the original CV when Crossref yields no abstracts", async () => {
-    mocks.fetchCrossrefAbstract.mockResolvedValue(null);
-    const cv = makeCv([pub("W1", csl({ DOI: "10.1/x" }))]);
-    const out = await enrichCvWithAbstracts(cv, MAILTO);
+    const cv = makeCv([pub("W1", csl({ DOI: "10.1234/x" }))]);
+    const out = await enrichCvWithAbstracts(cv, crossref({ "10.1234/x": { volume: "3" } }));
     expect(out).toBe(cv);
   });
 });
@@ -397,60 +411,69 @@ describe("enrichCvWithRetractions", () => {
   const NOW = "2026-09-07T00:00:00.000Z";
 
   it("flags works Crossref reports as retracted, by DOI, stamping every checked work", async () => {
-    mocks.fetchRetractionStatus.mockImplementation(async (doi: string) => doi === "10.1/x");
+    const cr = crossref({ "10.1234/x": { "updated-by": [{ type: "retraction" }] } });
     const cv = makeCv([
-      pub("W1", csl({ id: "W1", DOI: "10.1/x" })),
-      pub("W2", csl({ id: "W2", DOI: "10.1/y" })),
+      pub("W1", csl({ id: "W1", DOI: "10.1234/x" })),
+      pub("W2", csl({ id: "W2", DOI: "10.1234/y" })),
       pub("W3", csl({ id: "W3" })), // no DOI → not checked, not stamped
     ]);
-    const items = (await enrichCvWithRetractions(cv, "ci@example.org", NOW)).sections[0]!.items;
+    const items = (await enrichCvWithRetractions(cv, cr, NOW)).sections[0]!.items;
     expect(items[0]!.meta).toEqual({ retracted: true, retractionCheckedAt: NOW });
     expect(items[1]!.meta).toEqual({ retractionCheckedAt: NOW }); // a miss is still a checked work
     expect(items[2]!.meta).toEqual({});
-    expect(mocks.fetchRetractionStatus).toHaveBeenCalledTimes(2); // only DOI-bearing items
+    expect(cr.asked()).toEqual(["10.1234/x", "10.1234/y"]); // only DOI-bearing items
   });
 
   it("stamps the sentinel (and nothing else) when nothing is retracted", async () => {
-    mocks.fetchRetractionStatus.mockResolvedValue(false);
-    const cv = makeCv([pub("W1", csl({ DOI: "10.1/x" }))]);
-    const out = await enrichCvWithRetractions(cv, "ci@example.org", NOW);
+    const cv = makeCv([pub("W1", csl({ DOI: "10.1234/x" }))]);
+    const out = await enrichCvWithRetractions(cv, crossref(), NOW);
     expect(out.sections[0]!.items[0]!.meta).toEqual({ retractionCheckedAt: NOW });
     expect(cv.sections[0]!.items[0]!.meta).toEqual({}); // immutable
   });
 
   it("rotates under the cap: never-checked first, then oldest-checked, across two runs", async () => {
-    mocks.fetchRetractionStatus.mockResolvedValue(false);
     // 100 works (the cap) checked earlier at staggered times, then one
     // never-checked work at the END — it must be queued first, displacing the
     // most recently checked work to the next run.
     const known = Array.from({ length: 100 }, (_, k) => ({
-      ...pub(`K${k}`, csl({ id: `K${k}`, DOI: `10.1/k${k}` })),
+      ...pub(`K${k}`, csl({ id: `K${k}`, DOI: `10.1234/k${k}` })),
       meta: { retractionCheckedAt: `2026-01-01T00:00:00.${String(k).padStart(3, "0")}Z` },
     }));
-    const tail = pub("TAIL", csl({ id: "TAIL", DOI: "10.1/tail" }));
-    const first = await enrichCvWithRetractions(makeCv([...known, tail]), "ci@example.org", NOW);
-    const queried = mocks.fetchRetractionStatus.mock.calls.map((c) => c[0] as string);
+    const tail = pub("TAIL", csl({ id: "TAIL", DOI: "10.1234/tail" }));
+    const cr = crossref();
+    const first = await enrichCvWithRetractions(makeCv([...known, tail]), cr, NOW);
+    const queried = cr.asked();
     expect(queried).toHaveLength(100);
-    expect(queried[0]).toBe("10.1/tail");
-    expect(queried).not.toContain("10.1/k99"); // the newest-checked is the one left out
+    expect(queried[0]).toBe("10.1234/tail");
+    expect(queried).not.toContain("10.1234/k99"); // the newest-checked is the one left out
     expect(first.sections[0]!.items.at(-1)!.meta.retractionCheckedAt).toBe(NOW);
     expect(first.sections[0]!.items[99]!.meta.retractionCheckedAt).toBe("2026-01-01T00:00:00.099Z");
 
-    mocks.fetchRetractionStatus.mockClear();
-    await enrichCvWithRetractions(first, "ci@example.org", "2026-09-08T00:00:00.000Z");
-    const queriedNext = mocks.fetchRetractionStatus.mock.calls.map((c) => c[0] as string);
-    expect(queriedNext[0]).toBe("10.1/k99"); // now the oldest → first
-    expect(queriedNext).not.toContain("10.1/tail"); // stamped NOW → newest → skipped this run
+    const next = crossref();
+    await enrichCvWithRetractions(first, next, "2026-09-08T00:00:00.000Z");
+    const queriedNext = next.asked();
+    expect(queriedNext[0]).toBe("10.1234/k99"); // now the oldest → first
+    expect(queriedNext).not.toContain("10.1234/tail"); // stamped NOW → newest → skipped this run
   });
 
   it("does not re-check an already-flagged or hidden work", async () => {
-    mocks.fetchRetractionStatus.mockResolvedValue(true);
-    const flagged = { ...pub("W1", csl({ DOI: "10.1/x" })), meta: { retracted: true } };
-    const hidden = { ...pub("W2", csl({ DOI: "10.1/y" })), included: false };
+    const flagged = { ...pub("W1", csl({ DOI: "10.1234/x" })), meta: { retracted: true } };
+    const hidden = { ...pub("W2", csl({ DOI: "10.1234/y" })), included: false };
     const cv = makeCv([flagged, hidden]);
-    const out = await enrichCvWithRetractions(cv, "ci@example.org");
+    const cr = crossref();
+    const out = await enrichCvWithRetractions(cv, cr);
     expect(out).toBe(cv);
-    expect(mocks.fetchRetractionStatus).not.toHaveBeenCalled();
+    expect(cr.load).not.toHaveBeenCalled();
+  });
+
+  it("neither flags nor stamps a work Crossref did not answer for, so the next sync asks again", async () => {
+    const cv = makeCv([
+      pub("W1", csl({ id: "W1", DOI: "10.1234/x" })),
+      pub("W2", csl({ id: "W2", DOI: "10.1234/y" })),
+    ]);
+    const out = await enrichCvWithRetractions(cv, crossref({}, ["10.1234/x"]), NOW);
+    expect(out.sections[0]!.items[0]).toBe(cv.sections[0]!.items[0]);
+    expect(out.sections[0]!.items[1]!.meta).toEqual({ retractionCheckedAt: NOW });
   });
 });
 
@@ -460,56 +483,55 @@ describe("enrichCvWithCreditRoles", () => {
   const ORCID = "0000-0002-7483-2489";
 
   it("folds the owner's roles onto DOI works as crossref-sourced, flagging provenance", async () => {
-    mocks.fetchCrossrefCreditRoles.mockImplementation(async (doi: string) =>
-      doi === "10.1/x" ? ["conceptualization", "software"] : null,
-    );
+    const author = [
+      { ORCID: `https://orcid.org/${ORCID}`, role: ["Conceptualization", "Software"] },
+    ];
+    const cr = crossref({ "10.1234/x": { author } });
     const cv = makeCv([
-      pub("W1", csl({ id: "W1", DOI: "10.1/x" })),
-      pub("W2", csl({ id: "W2", DOI: "10.1/y" })), // Crossref has none → untouched
+      pub("W1", csl({ id: "W1", DOI: "10.1234/x" })),
+      pub("W2", csl({ id: "W2", DOI: "10.1234/y" })), // Crossref has none → untouched
       pub("W3", csl({ id: "W3" })), // no DOI → not looked up
     ]);
-    const out = await enrichCvWithCreditRoles(cv, ORCID, "ci@example.org");
+    const out = await enrichCvWithCreditRoles(cv, ORCID, cr);
     const items = out.sections[0]!.items;
     expect(items[0]!.meta.creditRoles).toEqual(["conceptualization", "software"]);
     expect(items[0]!.meta.creditRolesSource).toBe("crossref");
     expect(items[1]!.meta.creditRoles).toBeUndefined();
     expect(items[2]!.meta.creditRoles).toBeUndefined();
     expect(out.provenance.sources).toContain("crossref");
-    expect(mocks.fetchCrossrefCreditRoles).toHaveBeenCalledTimes(2);
-    expect(mocks.fetchCrossrefCreditRoles).toHaveBeenCalledWith("10.1/x", ORCID, "ci@example.org");
+    expect(cr.asked()).toEqual(["10.1234/x", "10.1234/y"]);
     // Immutable: the input is untouched.
     expect(cv.sections[0]!.items[0]!.meta.creditRoles).toBeUndefined();
   });
 
   it("never overwrites a SELF declaration (or an earlier fill), and skips hidden works", async () => {
-    mocks.fetchCrossrefCreditRoles.mockResolvedValue(["software"]);
+    const cr = crossref();
     const self = {
-      ...pub("W1", csl({ DOI: "10.1/x" })),
+      ...pub("W1", csl({ DOI: "10.1234/x" })),
       meta: { creditRoles: ["validation" as const], creditRolesSource: "self" as const },
     };
     const filled = {
-      ...pub("W2", csl({ DOI: "10.1/y" })),
+      ...pub("W2", csl({ DOI: "10.1234/y" })),
       meta: { creditRoles: ["software" as const], creditRolesSource: "crossref" as const },
     };
-    const hidden = { ...pub("W3", csl({ DOI: "10.1/z" })), included: false };
+    const hidden = { ...pub("W3", csl({ DOI: "10.1234/z" })), included: false };
     const cv = makeCv([self, filled, hidden]);
-    expect(await enrichCvWithCreditRoles(cv, ORCID, "ci@example.org")).toBe(cv);
-    expect(mocks.fetchCrossrefCreditRoles).not.toHaveBeenCalled();
+    expect(await enrichCvWithCreditRoles(cv, ORCID, cr)).toBe(cv);
+    expect(cr.load).not.toHaveBeenCalled();
   });
 
   it("returns the original CV when Crossref yields nothing", async () => {
-    mocks.fetchCrossrefCreditRoles.mockResolvedValue(null);
-    const cv = makeCv([pub("W1", csl({ DOI: "10.1/x" }))]);
-    expect(await enrichCvWithCreditRoles(cv, ORCID, "ci@example.org")).toBe(cv);
+    const cv = makeCv([pub("W1", csl({ DOI: "10.1234/x" }))]);
+    expect(await enrichCvWithCreditRoles(cv, ORCID, crossref())).toBe(cv);
   });
 
   it("caps the number of lookups per call", async () => {
-    mocks.fetchCrossrefCreditRoles.mockResolvedValue(null);
     const many = Array.from({ length: 130 }, (_, i) =>
-      pub(`W${i}`, csl({ id: `W${i}`, DOI: `10.1/${i}` })),
+      pub(`W${i}`, csl({ id: `W${i}`, DOI: `10.1234/${i}` })),
     );
-    await enrichCvWithCreditRoles(makeCv(many), ORCID, "ci@example.org");
-    expect(mocks.fetchCrossrefCreditRoles).toHaveBeenCalledTimes(100);
+    const cr = crossref();
+    await enrichCvWithCreditRoles(makeCv(many), ORCID, cr);
+    expect(cr.asked()).toHaveLength(100);
   });
 });
 
@@ -778,7 +800,6 @@ describe("withRorProvenance", () => {
 
 describe("enrichCvWithDataLinks", () => {
   const geo = { id: "GSE1", scheme: "GEO", url: "https://geo/GSE1", category: "Gene Expression" };
-  const zenodo = { id: "10.5281/zenodo.5", scheme: "doi" };
   const GEO_LINK: DataLink = {
     id: "GSE1",
     scheme: "geo",
@@ -793,20 +814,16 @@ describe("enrichCvWithDataLinks", () => {
   };
 
   it("attaches Europe PMC + Crossref links, hasDataStatement and a back-filled PMID", async () => {
-    mocks.fetchEuropePmcByDoi.mockImplementation(async (doi: string) =>
-      doi === "10.1/x" ? { pmid: "111", hasData: true } : null,
-    );
+    europepmc((doi) => (doi === "10.1234/x" ? { pmid: "111", hasData: true } : null));
     mocks.fetchEuropePmcDataLinks.mockResolvedValue([geo]);
-    mocks.fetchCrossrefDataLinks.mockImplementation(async (doi: string) =>
-      doi === "10.1/x" ? [zenodo] : [],
-    );
+    const cr = crossref({ "10.1234/x": ZENODO_SUPPLEMENT });
     const cv = makeCv([
-      pub("W1", csl({ id: "W1", DOI: "10.1/x" })),
-      pub("W2", csl({ id: "W2", DOI: "10.1/y" })), // not in Europe PMC, no relations
+      pub("W1", csl({ id: "W1", DOI: "10.1234/x" })),
+      pub("W2", csl({ id: "W2", DOI: "10.1234/y" })), // not in Europe PMC, no relations
       pub("W3", csl({ id: "W3" })), // no DOI → not checked
     ]);
     const now = "2026-01-01T00:00:00.000Z";
-    const out = await enrichCvWithDataLinks(cv, "ci@example.org", now);
+    const out = await enrichCvWithDataLinks(cv, cr, now);
     const items = out.sections[0]!.items;
     // Europe PMC links first (they carry more context), then Crossref's.
     expect(items[0]!.meta.dataLinks).toEqual([GEO_LINK, ZENODO_LINK]);
@@ -821,8 +838,8 @@ describe("enrichCvWithDataLinks", () => {
     expect(items[2]!.meta.dataLinks).toBeUndefined();
     // W3 has no DOI, so it was never a target — no sentinel.
     expect(items[2]!.meta.dataLinksCheckedAt).toBeUndefined();
-    expect(mocks.fetchEuropePmcByDoi).toHaveBeenCalledTimes(2);
-    expect(mocks.fetchCrossrefDataLinks).toHaveBeenCalledTimes(2);
+    expect(europepmcAsked()).toEqual(["10.1234/x", "10.1234/y"]);
+    expect(cr.asked()).toEqual(["10.1234/x", "10.1234/y"]);
     // The data-links call only ran for the work Europe PMC resolved.
     expect(mocks.fetchEuropePmcDataLinks).toHaveBeenCalledTimes(1);
     expect(mocks.fetchEuropePmcDataLinks).toHaveBeenCalledWith("111");
@@ -831,21 +848,18 @@ describe("enrichCvWithDataLinks", () => {
   });
 
   it("skips the data-links call when Europe PMC says the work has NO data, and records it", async () => {
-    mocks.fetchEuropePmcByDoi.mockResolvedValue({ pmid: "222", hasData: false });
-    mocks.fetchCrossrefDataLinks.mockResolvedValue([]);
-    const cv = makeCv([pub("W1", csl({ DOI: "10.1/x" }))]);
-    const out = await enrichCvWithDataLinks(cv, "ci@example.org");
+    europepmc(() => ({ pmid: "222", hasData: false }));
+    const cv = makeCv([pub("W1", csl({ DOI: "10.1234/x" }))]);
+    const out = await enrichCvWithDataLinks(cv, crossref());
     expect(out.sections[0]!.items[0]!.meta.hasDataStatement).toBe(false);
     expect(out.sections[0]!.items[0]!.meta.dataLinks).toBeUndefined();
     expect(mocks.fetchEuropePmcDataLinks).not.toHaveBeenCalled();
   });
 
   it("falls back to the work's own PMID when Europe PMC does not answer", async () => {
-    mocks.fetchEuropePmcByDoi.mockResolvedValue(null);
     mocks.fetchEuropePmcDataLinks.mockResolvedValue([geo]);
-    mocks.fetchCrossrefDataLinks.mockResolvedValue([]);
-    const withPmid = { ...pub("W1", csl({ DOI: "10.1/x" })), meta: { pmid: "333" } };
-    const out = await enrichCvWithDataLinks(makeCv([withPmid]), "ci@example.org");
+    const withPmid = { ...pub("W1", csl({ DOI: "10.1234/x" })), meta: { pmid: "333" } };
+    const out = await enrichCvWithDataLinks(makeCv([withPmid]), crossref());
     expect(mocks.fetchEuropePmcDataLinks).toHaveBeenCalledWith("333");
     expect(out.sections[0]!.items[0]!.meta.dataLinks).toEqual([GEO_LINK]);
     expect(out.sections[0]!.items[0]!.meta.pmid).toBe("333");
@@ -853,15 +867,20 @@ describe("enrichCvWithDataLinks", () => {
   });
 
   it("merges new finds onto carried links, drops unusable raws, and returns the same CV when nothing changed", async () => {
-    mocks.fetchEuropePmcByDoi.mockResolvedValue({ hasData: true }); // no pmid → no links call
-    mocks.fetchCrossrefDataLinks.mockResolvedValue([
-      zenodo,
-      { id: "10.6084/m9.figshare.1", scheme: "doi" }, // figshare → dropped
-      { id: "GSE9", scheme: "geo" }, // no URL → dropped
-    ]);
-    const carried = { ...pub("W1", csl({ DOI: "10.1/x" })), meta: { dataLinks: [GEO_LINK] } };
+    europepmc(() => ({ hasData: true })); // no pmid → no links call
+    const cr = crossref({
+      "10.1234/x": {
+        relation: {
+          "is-supplemented-by": [
+            { "id-type": "doi", id: "10.5281/zenodo.5" },
+            { "id-type": "doi", id: "10.6084/m9.figshare.1" }, // figshare → dropped
+          ],
+        },
+      },
+    });
+    const carried = { ...pub("W1", csl({ DOI: "10.1234/x" })), meta: { dataLinks: [GEO_LINK] } };
     const now = "2026-01-01T00:00:00.000Z";
-    const out = await enrichCvWithDataLinks(makeCv([carried]), "ci@example.org", now);
+    const out = await enrichCvWithDataLinks(makeCv([carried]), cr, now);
     expect(out.sections[0]!.items[0]!.meta.dataLinks).toEqual([GEO_LINK, ZENODO_LINK]);
     expect(out.sections[0]!.items[0]!.meta.hasDataStatement).toBe(true);
     expect(out.sections[0]!.items[0]!.meta.dataLinksCheckedAt).toBe(now);
@@ -869,17 +888,15 @@ describe("enrichCvWithDataLinks", () => {
 
     // Re-running with the same answers and the SAME `now` changes nothing →
     // identical object back (the sentinel doesn't drift on a repeat check).
-    const again = await enrichCvWithDataLinks(out, "ci@example.org", now);
+    const again = await enrichCvWithDataLinks(out, cr, now);
     expect(again).toBe(out);
   });
 
   it("marks a total miss as checked (dataLinksCheckedAt) even though nothing else changes, and skips hidden works", async () => {
-    mocks.fetchEuropePmcByDoi.mockResolvedValue(null);
-    mocks.fetchCrossrefDataLinks.mockResolvedValue([]);
-    const hidden = { ...pub("W2", csl({ id: "W2", DOI: "10.1/y" })), included: false };
-    const cv = makeCv([pub("W1", csl({ DOI: "10.1/x" })), hidden]);
+    const hidden = { ...pub("W2", csl({ id: "W2", DOI: "10.1234/y" })), included: false };
+    const cv = makeCv([pub("W1", csl({ DOI: "10.1234/x" })), hidden]);
     const now = "2026-01-01T00:00:00.000Z";
-    const out = await enrichCvWithDataLinks(cv, "ci@example.org", now);
+    const out = await enrichCvWithDataLinks(cv, crossref(), now);
     // A total miss still changes the CV: the checked sentinel is set...
     expect(out).not.toBe(cv);
     expect(out.sections[0]!.items[0]!.meta.dataLinksCheckedAt).toBe(now);
@@ -888,19 +905,17 @@ describe("enrichCvWithDataLinks", () => {
     expect(out.sections[0]!.items[0]!.meta.hasDataStatement).toBeUndefined();
     // The hidden work was never examined, so it carries no sentinel either.
     expect(out.sections[0]!.items[1]!.meta.dataLinksCheckedAt).toBeUndefined();
-    expect(mocks.fetchEuropePmcByDoi).toHaveBeenCalledTimes(1);
+    expect(europepmcAsked()).toEqual(["10.1234/x"]);
     expect(mocks.fetchEuropePmcDataLinks).not.toHaveBeenCalled();
     // Nothing to check at all (no DOI) → no call, same CV.
     const none = makeCv([pub("W3", csl({ id: "W3" }))]);
-    expect(await enrichCvWithDataLinks(none, "ci@example.org", now)).toBe(none);
+    expect(await enrichCvWithDataLinks(none, crossref(), now)).toBe(none);
   });
 
   it("is bounded to DATA_LINKS_MAX_CHECK works per sync, never-checked works first, then oldest-checked first", async () => {
-    mocks.fetchEuropePmcByDoi.mockResolvedValue(null);
-    mocks.fetchCrossrefDataLinks.mockResolvedValue([]);
     const items: CvItem[] = [];
     for (let i = 0; i < 120; i++) {
-      const it = pub(`W${i}`, csl({ id: `W${i}`, DOI: `10.1/${i}` }));
+      const it = pub(`W${i}`, csl({ id: `W${i}`, DOI: `10.1234/${i}` }));
       // The first 30 were already checked (in ascending checked-order) on a prior
       // sync — a permanent miss that recorded no dataLinks/hasDataStatement, only
       // the sentinel. Under the OLD bucketing (dataLinks/hasDataStatement
@@ -917,37 +932,35 @@ describe("enrichCvWithDataLinks", () => {
           : it,
       );
     }
-    await enrichCvWithDataLinks(makeCv(items), "ci@example.org");
-    expect(mocks.fetchEuropePmcByDoi).toHaveBeenCalledTimes(DATA_LINKS_MAX_CHECK);
-    const dois = mocks.fetchEuropePmcByDoi.mock.calls.map((c) => c[0] as string);
+    await enrichCvWithDataLinks(makeCv(items), crossref());
+    expect(europepmcAsked()).toHaveLength(DATA_LINKS_MAX_CHECK);
+    const dois = europepmcAsked();
     // All 90 never-checked works come first, then the 10 LEAST-recently-checked
     // of the already-checked ones (oldest sentinel first).
-    expect(dois.slice(0, 90)).toEqual(Array.from({ length: 90 }, (_, i) => `10.1/${i + 30}`));
-    expect(dois.slice(90)).toEqual(Array.from({ length: 10 }, (_, i) => `10.1/${i}`));
+    expect(dois.slice(0, 90)).toEqual(Array.from({ length: 90 }, (_, i) => `10.1234/${i + 30}`));
+    expect(dois.slice(90)).toEqual(Array.from({ length: 10 }, (_, i) => `10.1234/${i}`));
   });
 
   it("rotates the never-checked tail of a large CV to the front on the next sync", async () => {
-    mocks.fetchEuropePmcByDoi.mockResolvedValue(null);
-    mocks.fetchCrossrefDataLinks.mockResolvedValue([]);
     const items: CvItem[] = [];
     for (let i = 0; i < DATA_LINKS_MAX_CHECK + 3; i++) {
-      items.push(pub(`W${i}`, csl({ id: `W${i}`, DOI: `10.1/${i}` })));
+      items.push(pub(`W${i}`, csl({ id: `W${i}`, DOI: `10.1234/${i}` })));
     }
     const cv = makeCv(items);
-    const first = await enrichCvWithDataLinks(cv, "ci@example.org", "2026-01-01T00:00:00.000Z");
-    expect(mocks.fetchEuropePmcByDoi).toHaveBeenCalledTimes(DATA_LINKS_MAX_CHECK);
-    const firstDois = new Set(mocks.fetchEuropePmcByDoi.mock.calls.map((c) => c[0] as string));
+    const first = await enrichCvWithDataLinks(cv, crossref(), "2026-01-01T00:00:00.000Z");
+    expect(europepmcAsked()).toHaveLength(DATA_LINKS_MAX_CHECK);
+    const firstDois = new Set(europepmcAsked());
     // Works 100/101/102 fell past the budget on the first sync.
-    expect(firstDois.has("10.1/100")).toBe(false);
-    expect(firstDois.has("10.1/101")).toBe(false);
-    expect(firstDois.has("10.1/102")).toBe(false);
-    mocks.fetchEuropePmcByDoi.mockClear();
+    expect(firstDois.has("10.1234/100")).toBe(false);
+    expect(firstDois.has("10.1234/101")).toBe(false);
+    expect(firstDois.has("10.1234/102")).toBe(false);
+    mocks.fetchEuropePmcByDois.mockClear();
 
-    await enrichCvWithDataLinks(first, "ci@example.org", "2026-01-02T00:00:00.000Z");
-    expect(mocks.fetchEuropePmcByDoi).toHaveBeenCalledTimes(DATA_LINKS_MAX_CHECK);
-    const secondDois = mocks.fetchEuropePmcByDoi.mock.calls.map((c) => c[0] as string);
+    await enrichCvWithDataLinks(first, crossref(), "2026-01-02T00:00:00.000Z");
+    expect(europepmcAsked()).toHaveLength(DATA_LINKS_MAX_CHECK);
+    const secondDois = europepmcAsked();
     // The 3 never-checked works from the first sync are examined FIRST this time.
-    expect(secondDois.slice(0, 3).sort()).toEqual(["10.1/100", "10.1/101", "10.1/102"]);
+    expect(secondDois.slice(0, 3).sort()).toEqual(["10.1234/100", "10.1234/101", "10.1234/102"]);
   });
 });
 
@@ -960,7 +973,6 @@ describe("enrichCvWithDataLinks", () => {
 
 const NOW = "2026-09-07T00:00:00.000Z";
 const START = Date.parse("2026-09-07T12:00:00.000Z");
-const ZENODO_RAW = { id: "10.5281/zenodo.5", scheme: "doi" };
 const ZENODO: DataLink = {
   id: "10.5281/zenodo.5",
   scheme: "doi",
@@ -968,15 +980,15 @@ const ZENODO: DataLink = {
   kind: "dataset",
 };
 
-/** `n` DOI-bearing works W<from>… (DOI 10.1/<i>). */
+/** `n` DOI-bearing works W<from>… (DOI 10.1234/<i>). */
 function doiWorks(n: number, from = 0): CvItem[] {
   return Array.from({ length: n }, (_, k) => {
     const i = from + k;
-    return pub(`W${i}`, csl({ id: `W${i}`, DOI: `10.1/${i}` }));
+    return pub(`W${i}`, csl({ id: `W${i}`, DOI: `10.1234/${i}` }));
   });
 }
 
-/** Europe PMC resolves DOI 10.1/<i> to PMID "1<i>" with data (→ a data-links call is due). */
+/** Europe PMC resolves DOI 10.1234/<i> to PMID "1<i>" with data (→ a data-links call is due). */
 function searchResolvesWithData(doi: string): { pmid: string; hasData: boolean } {
   return { pmid: `1${doi.split("/")[1]}`, hasData: true };
 }
@@ -990,24 +1002,24 @@ function freezeClock(): () => void {
 
 describe("enrichCvWithDataLinks — Europe PMC data-links circuit breaker", () => {
   beforeEach(() => {
-    mocks.fetchCrossrefDataLinks.mockResolvedValue([ZENODO_RAW]);
-    mocks.fetchEuropePmcByDoi.mockImplementation(async (doi: string) =>
-      searchResolvesWithData(doi),
-    );
+    europepmc(searchResolvesWithData);
   });
 
   it("opens after 3 consecutive endpoint failures: later works skip the data-links call, still get search + Crossref, and stay UNSTAMPED", async () => {
     mocks.fetchEuropePmcDataLinks.mockResolvedValue(null); // endpoint down
     // W8 needs no data-links call at all (Europe PMC says: no data).
-    mocks.fetchEuropePmcByDoi.mockImplementation(async (doi: string) =>
-      doi === "10.1/8" ? { pmid: "18", hasData: false } : searchResolvesWithData(doi),
+    europepmc((doi) =>
+      doi === "10.1234/8" ? { pmid: "18", hasData: false } : searchResolvesWithData(doi),
     );
     const cv = makeCv(doiWorks(9));
-    const out = await enrichCvWithDataLinks(cv, "ci@example.org", NOW);
+    const cr = crossref(
+      Object.fromEntries(doiWorks(9).map((w) => [w.csl!.DOI!, ZENODO_SUPPLEMENT])),
+    );
+    const out = await enrichCvWithDataLinks(cv, cr, NOW);
 
     // The cheap lookups still ran for EVERY work…
-    expect(mocks.fetchEuropePmcByDoi).toHaveBeenCalledTimes(9);
-    expect(mocks.fetchCrossrefDataLinks).toHaveBeenCalledTimes(9);
+    expect(europepmcAsked()).toHaveLength(9);
+    expect(cr.asked()).toHaveLength(9);
     // …but the data-links endpoint was only reached by the works already in
     // flight when the third failure landed — the 5-wide concurrency window —
     // and by none of the works launched after it.
@@ -1049,7 +1061,7 @@ describe("enrichCvWithDataLinks — Europe PMC data-links circuit breaker", () =
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(null)
       .mockResolvedValue([]);
-    const out = await enrichCvWithDataLinks(makeCv(doiWorks(7)), "ci@example.org", NOW);
+    const out = await enrichCvWithDataLinks(makeCv(doiWorks(7)), crossref(), NOW);
     expect(mocks.fetchEuropePmcDataLinks).toHaveBeenCalledTimes(7);
     expect(logger.warn).not.toHaveBeenCalled();
     const stamped = out.sections[0]!.items.map((it) => it.meta.dataLinksCheckedAt === NOW);
@@ -1062,12 +1074,10 @@ describe("enrichCvWithDataLinks — Europe PMC data-links circuit breaker", () =
   });
 
   it("a single failed data-links call leaves that work unchecked, stamped as tried, and changes nothing else", async () => {
-    mocks.fetchCrossrefDataLinks.mockResolvedValue([]);
-    mocks.fetchEuropePmcByDoi.mockResolvedValue(null);
     mocks.fetchEuropePmcDataLinks.mockResolvedValue(null);
-    const withPmid = { ...pub("W1", csl({ DOI: "10.1/x" })), meta: { pmid: "333" } };
+    const withPmid = { ...pub("W1", csl({ DOI: "10.1234/x" })), meta: { pmid: "333" } };
     const cv = makeCv([withPmid]);
-    const out = await enrichCvWithDataLinks(cv, "ci@example.org", NOW);
+    const out = await enrichCvWithDataLinks(cv, crossref(), NOW);
     const item = out.sections[0]!.items[0]!;
     // Nothing was found and the lookup did not complete: not checked, but tried —
     // the attempt is the only change, and it is what moves the work down the queue.
@@ -1078,31 +1088,82 @@ describe("enrichCvWithDataLinks — Europe PMC data-links circuit breaker", () =
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
+  it("a failed Europe PMC search leaves its works unchecked, keeping what else was found", async () => {
+    europepmc(() => null, ["10.1234/0", "10.1234/1"]);
+    mocks.fetchEuropePmcDataLinks.mockResolvedValue([]);
+    const [w0, w1, w2] = doiWorks(3);
+    const cv = makeCv([w0!, { ...w1!, meta: { ...w1!.meta, pmid: "333" } }, w2!]);
+    const cr = crossref({ "10.1234/0": ZENODO_SUPPLEMENT });
+    const items = (await enrichCvWithDataLinks(cv, cr, NOW)).sections[0]!.items;
+
+    // Nobody said whether these two have data, even where a known PMID still got its links asked.
+    expect(items.map((it) => it.meta.dataLinksCheckedAt)).toEqual([undefined, undefined, NOW]);
+    // Tried all the same, so they cannot hold the head of the queue.
+    expect(items.map((it) => it.meta.dataLinksTriedAt)).toEqual([NOW, NOW, NOW]);
+    expect(items[0]!.meta.dataLinks).toEqual([ZENODO]);
+    expect(mocks.fetchEuropePmcDataLinks.mock.calls).toEqual([["333"]]);
+  });
+
   it("orders by the last ATTEMPT, so a work answered long ago that now fails keeps moving back", async () => {
-    mocks.fetchCrossrefDataLinks.mockResolvedValue([]);
-    mocks.fetchEuropePmcByDoi.mockResolvedValue(null);
     const cv = makeCv([
       // Answered in 2020, tried again (and failed) in 2026: the stale ANSWER date
       // must not put it ahead of a work waiting since 2021.
       {
-        ...pub("W1", csl({ DOI: "10.1/failing" })),
+        ...pub("W1", csl({ DOI: "10.1234/failing" })),
         meta: {
           dataLinksCheckedAt: "2020-01-01T00:00:00.000Z",
           dataLinksTriedAt: "2026-09-01T00:00:00.000Z",
         },
       },
       {
-        ...pub("W2", csl({ DOI: "10.1/waiting" })),
+        ...pub("W2", csl({ DOI: "10.1234/waiting" })),
         meta: { dataLinksCheckedAt: "2021-01-01T00:00:00.000Z" },
       },
-      { ...pub("W3", csl({ DOI: "10.1/never" })), meta: {} },
+      { ...pub("W3", csl({ DOI: "10.1234/never" })), meta: {} },
     ]);
-    await enrichCvWithDataLinks(cv, "ci@example.org", NOW);
-    expect(mocks.fetchEuropePmcByDoi.mock.calls.map((c) => c[0])).toEqual([
-      "10.1/never",
-      "10.1/waiting",
-      "10.1/failing",
+    await enrichCvWithDataLinks(cv, crossref(), NOW);
+    expect(europepmcAsked()).toEqual(["10.1234/never", "10.1234/waiting", "10.1234/failing"]);
+  });
+});
+
+describe("crossrefTargetDois", () => {
+  it("names every work some Crossref pass will ask about, and no other", async () => {
+    const done = {
+      retracted: true,
+      creditRoles: ["software" as const],
+    };
+    const cv = makeCv([
+      pub("W1", csl({ id: "W1", DOI: "10.1234/x" })),
+      {
+        ...pub("W2", csl({ id: "W2", DOI: "10.1234/hidden", "container-title": "J" })),
+        included: false,
+      },
+      { ...pub("W3", csl({ id: "W3", DOI: "10.1234/links", "container-title": "J", abstract: "A" })), meta: done }, // prettier-ignore
+      pub("W4", csl({ id: "W4" })),
     ]);
+    const targets = crossrefTargetDois(cv);
+    expect([...new Set(targets)].sort()).toEqual(["10.1234/links", "10.1234/x"]);
+    // What the passes then ask for is covered by it.
+    const cr = crossref();
+    await enrichCvWithCrossref(cv, cr);
+    await enrichCvWithAbstracts(cv, cr);
+    await enrichCvWithDataLinks(cv, cr, NOW);
+    await enrichCvWithRetractions(cv, cr, NOW);
+    await enrichCvWithCreditRoles(cv, cv.owner.orcid, cr);
+    expect(cr.asked().sort()).toEqual([...targets].sort());
+  });
+});
+
+describe("a work Crossref did not answer for", () => {
+  it("keeps its Europe PMC finds but is tried, not checked, for data links", async () => {
+    europepmc(() => ({ pmid: "111", hasData: false }));
+    const cv = makeCv([pub("W1", csl({ DOI: "10.1234/x" }))]);
+    const out = await enrichCvWithDataLinks(cv, crossref({}, ["10.1234/x"]), NOW);
+    expect(out.sections[0]!.items[0]!.meta).toEqual({
+      pmid: "111",
+      hasDataStatement: false,
+      dataLinksTriedAt: NOW,
+    });
   });
 });
 
@@ -1115,16 +1176,16 @@ describe("per-pass time budget (ENRICH_PASS_BUDGET_MS)", () => {
 
   it("dataLinks: stops launching lookups once the budget is spent; unexamined works are left untouched and unstamped", async () => {
     const spend = freezeClock();
-    mocks.fetchCrossrefDataLinks.mockResolvedValue([]);
     // The first lookup takes the whole budget (a hanging upstream); the workers
     // that would launch the next works see the budget expired.
-    mocks.fetchEuropePmcByDoi.mockImplementation(async () => {
+    europepmc(searchResolvesWithData);
+    mocks.fetchEuropePmcDataLinks.mockImplementation(async () => {
       spend();
-      return null;
+      return [];
     });
     const cv = makeCv(doiWorks(4));
-    const out = await enrichCvWithDataLinks(cv, "ci@example.org", NOW);
-    expect(mocks.fetchEuropePmcByDoi).toHaveBeenCalledTimes(1);
+    const out = await enrichCvWithDataLinks(cv, crossref(), NOW);
+    expect(mocks.fetchEuropePmcDataLinks).toHaveBeenCalledTimes(1);
     const items = out.sections[0]!.items;
     expect(items[0]!.meta.dataLinksCheckedAt).toBe(NOW);
     expect(items[0]!.meta.dataLinksTriedAt).toBe(NOW);
@@ -1144,32 +1205,9 @@ describe("per-pass time budget (ENRICH_PASS_BUDGET_MS)", () => {
 
   it("dataLinks: logs nothing when every lookup fits in the budget", async () => {
     freezeClock();
-    mocks.fetchCrossrefDataLinks.mockResolvedValue([]);
-    mocks.fetchEuropePmcByDoi.mockResolvedValue(null);
-    await enrichCvWithDataLinks(makeCv(doiWorks(4)), "ci@example.org", NOW);
-    expect(mocks.fetchEuropePmcByDoi).toHaveBeenCalledTimes(4);
+    await enrichCvWithDataLinks(makeCv(doiWorks(4)), crossref(), NOW);
+    expect(europepmcAsked()).toHaveLength(4);
     expect(logger.info).not.toHaveBeenCalled();
-  });
-
-  it("retractions: the works past the budget are neither flagged nor stamped", async () => {
-    const spend = freezeClock();
-    mocks.fetchRetractionStatus.mockImplementation(async () => {
-      spend();
-      return true;
-    });
-    const cv = makeCv(doiWorks(3));
-    const out = await enrichCvWithRetractions(cv, "ci@example.org", NOW);
-    expect(mocks.fetchRetractionStatus).toHaveBeenCalledTimes(1);
-    const items = out.sections[0]!.items;
-    expect(items[0]!.meta).toEqual({ retracted: true, retractionCheckedAt: NOW });
-    expect(items[1]).toBe(cv.sections[0]!.items[1]);
-    expect(items[2]).toBe(cv.sections[0]!.items[2]);
-    expect(logger.info).toHaveBeenCalledWith("enrich.pass_budget_exhausted", {
-      pass: "retractions",
-      budgetMs: ENRICH_PASS_BUDGET_MS,
-      examined: 1,
-      deferred: 2,
-    });
   });
 
   it("icite: batches are launched one at a time so a later batch is skipped once the budget is spent", async () => {

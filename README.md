@@ -78,7 +78,7 @@ lets SigmaCV find _your_ work reliably. _(Self-hosters can optionally enable
   underlying record, your citations look identical and correct everywhere.
   Download as **PDF, Word (DOCX), LaTeX, Markdown, BibTeX, CSL-JSON, JSON Résumé,
   or an NIH biosketch.**
-- **61 one-click layouts.** Apply (and undo) ready-made CV templates for major
+- **63 one-click layouts.** Apply (and undo) ready-made CV templates for major
   funders, institutions, and industry in a single click — including UKRI R4RI,
   the Royal Society, the Swiss SNSF, the US NIH and NSF, the European ERC, and an
   ICH-GCP clinical-investigator CV. Applying a layout just selects, reorders, and
@@ -129,7 +129,7 @@ lets SigmaCV find _your_ work reliably. _(Self-hosters can optionally enable
 | **Identifier-based matching** | Finds _your_ work by ORCID / OpenAlex ID, not by name — far fewer wrong-person mix-ups.                                                                           |
 | **"Not mine" curation**       | Hide anything incorrect (it's hidden, not deleted); reorder and choose sections.                                                                                  |
 | **Export formats**            | PDF, Word (DOCX), LaTeX, Markdown, BibTeX, CSL-JSON, JSON Résumé, and an NIH biosketch.                                                                           |
-| **61 CV layouts**             | One-click funder / institution / industry templates — e.g. UKRI R4RI, Royal Society, SNSF, NIH, NSF, ERC, an ICH-GCP clinical-investigator CV.                    |
+| **63 CV layouts**             | One-click funder / institution / industry templates — e.g. UKRI R4RI, Royal Society, SNSF, NIH, NSF, ERC, an ICH-GCP clinical-investigator CV.                    |
 | **Living public page**        | Optionally publish a web page that re-syncs from the open record; machine-readable (BibTeX / CSL-JSON / JSON-LD) and one-click importable into Zotero / Mendeley. |
 | **Consistent citations**      | One citation engine means identical, correctly formatted references in _every_ output.                                                                            |
 | **10 languages**              | English, 中文, Español, Français, Deutsch, 日本語, Português, Italiano, 한국어, Русский.                                                                          |
@@ -243,7 +243,7 @@ repository lives at
 
 |                        |                                                                                           |
 | ---------------------- | ----------------------------------------------------------------------------------------- |
-| **Framework**          | Next.js 15 (App Router) + TypeScript                                                      |
+| **Framework**          | Next.js 16 (App Router) + TypeScript                                                      |
 | **Database**           | PostgreSQL + Prisma                                                                       |
 | **Auth**               | Auth.js v5 — ORCID iD (Google + email magic-link optional, off by default)                |
 | **Citations**          | `citeproc-js` — the Citation Style Language (CSL) engine that also powers Zotero/Mendeley |
@@ -325,7 +325,7 @@ on startup and renders PDFs in-process. The full runbook is in
 **[`DEPLOY.md`](DEPLOY.md)**, and the production go-live checklist — secrets, a
 production ORCID app, rate limiting, and the security hardening that **must** be
 configured before exposing it publicly — is in
-[`SECURITY.md`](SECURITY.md) and [`CLAUDE.md`](CLAUDE.md).
+[`SECURITY.md`](SECURITY.md) and [`docs/GO-LIVE-CHECKLIST.md`](docs/GO-LIVE-CHECKLIST.md).
 
 > **A note on `CLAUDE.md`:** that file (and the `CLAUDE.md` files in subfolders)
 > are guidance for AI coding assistants and contributors — internal engineering

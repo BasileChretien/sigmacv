@@ -127,6 +127,11 @@ vi.mock("@/lib/crossref/client", () => ({
   fetchCrossrefGrantsByOrcid: mocks.fetchCrossrefGrants,
   fetchCrossrefPeerReviewsByOrcid: mocks.fetchCrossrefPeerReviews,
 }));
+const crossrefLoad = vi.hoisted(() => vi.fn(async (_dois: readonly string[]) => new Map()));
+vi.mock("@/lib/crossref/works", async (original) => ({
+  ...(await original<object>()),
+  createCrossrefLookup: () => ({ load: crossrefLoad }),
+}));
 vi.mock("@/lib/wikidata/client", () => ({ fetchWikidataIdentity: mocks.fetchWikidata }));
 vi.mock("@/lib/ukri/client", () => ({ fetchUkriGrants: mocks.fetchUkri }));
 vi.mock("@/lib/nih/client", () => ({ fetchNihGrants: mocks.fetchNih }));
@@ -141,6 +146,7 @@ vi.mock("@/lib/cv/orcidDiscovery", () => ({ discoverOrcidOnlyWorks: mocks.discov
 // Enrichment (ROR + Crossref) is covered by enrich.test.ts; keep it a no-op here.
 vi.mock("@/lib/canonical/enrich", () => ({
   canonicalizeInstitutions: mocks.canonicalizeInstitutions,
+  crossrefTargetDois: () => ["10.1/target"],
   enrichCvWithCrossref: mocks.enrichCvWithCrossref,
   enrichCvWithAbstracts: mocks.enrichCvWithAbstracts,
   enrichCvWithIcite: mocks.enrichCvWithIcite,
@@ -372,6 +378,41 @@ describe("buildCvFromOrcid onProgress", () => {
     expect(events.some((e) => e.source === "openalex.resolveAuthor")).toBe(false);
     expect(events.some((e) => e.source === "wikidata")).toBe(false);
     expect(events.some((e) => e.source === "orcid.workTypes")).toBe(false);
+  });
+});
+
+describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
+  it("starts the name-matched registries without waiting for the slowest first source", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    let release: (v: never[]) => void = () => {};
+    mocks.fetchOpenaire.mockReturnValue(new Promise((resolve) => (release = resolve)));
+    const building = buildCvFromOrcid({ orcid: RESOLVED.orcid });
+    await vi.waitFor(() => expect(mocks.fetchNih).toHaveBeenCalled());
+    release([]);
+    expect((await building).cv.sections.length).toBeGreaterThan(0);
+  });
+
+  it("loads every Crossref record in one call, while the passes that need none run", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    let release: () => void = () => {};
+    crossrefLoad.mockClear();
+    crossrefLoad.mockReturnValueOnce(
+      new Promise((resolve) => (release = () => resolve(new Map()))),
+    );
+    const building = buildCvFromOrcid({ orcid: RESOLVED.orcid });
+    await vi.waitFor(() => expect(mocks.enrichCvWithSciety).toHaveBeenCalled());
+    expect(crossrefLoad.mock.calls[0]![0]).toContain("10.1/target");
+    expect(mocks.enrichCvWithCrossref).not.toHaveBeenCalled();
+    release();
+    await building;
+    // Every Crossref pass reads from that same lookup.
+    const lookup = mocks.enrichCvWithCrossref.mock.calls[0]![1];
+    expect(mocks.enrichCvWithAbstracts.mock.calls[0]![1]).toBe(lookup);
+    expect(mocks.enrichCvWithDataLinks.mock.calls[0]![1]).toBe(lookup);
+    expect(mocks.enrichCvWithRetractions.mock.calls[0]![1]).toBe(lookup);
+    expect(mocks.enrichCvWithCreditRoles.mock.calls[0]![2]).toBe(lookup);
   });
 });
 

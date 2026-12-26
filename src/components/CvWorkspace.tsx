@@ -243,6 +243,8 @@ export default function CvWorkspace({
   const cvRef = useRef(cv);
   cvRef.current = cv;
   const savingRef = useRef(false);
+  // The document whose save last failed: the auto-save must not retry it.
+  const failedSaveRef = useRef<CanonicalCv | null>(null);
   // Lets the sync banner jump the editor to a "to review" item across components.
   const editorRef = useRef<CvEditorHandle>(null);
 
@@ -348,15 +350,19 @@ export default function CvWorkspace({
     showStatus("");
     try {
       await apiFetch("/api/cv", "PATCH", { document: snapshot });
-      // Only clear the dirty flag if nothing was edited while the save was in
-      // flight; otherwise the pending auto-save persists the newer document.
-      if (cvRef.current === snapshot) setDirty(false);
-      showStatus(t(uiLocale, "savedStatus"), "ok");
+      failedSaveRef.current = null;
+      // Only report the document as saved if nothing was edited while the save
+      // was in flight; otherwise the auto-save persists the newer one next.
+      if (cvRef.current === snapshot) {
+        setDirty(false);
+        showStatus(t(uiLocale, "savedStatus"), "ok");
+      }
       void refreshPublishState();
       return true;
     } catch (err) {
       // Leave the document dirty so the Save button + navigate-away guard still
       // protect the edit; do not auto-retry in a loop.
+      failedSaveRef.current = snapshot;
       showStatus(err instanceof Error ? err.message : t(uiLocale, "saveFailed"), "error");
       return false;
     } finally {
@@ -371,16 +377,18 @@ export default function CvWorkspace({
   handleSaveRef.current = handleSave;
 
   // Auto-save: persist a short while after edits settle. Re-scheduled on every
-  // edit (debounce). A successful save clears `dirty` (which short-circuits this
-  // effect); a failed save leaves it dirty without auto-retrying in a loop — the
-  // next edit, or the Save button, re-triggers it.
+  // edit (debounce), and when a save ends, so an edit made while it was in flight
+  // is saved in turn. A successful save clears `dirty` when nothing was edited
+  // meanwhile (which short-circuits this effect); a failed save, automatic or
+  // not, leaves it dirty without auto-retrying — the next edit, or the Save
+  // button, re-triggers it.
   useEffect(() => {
-    if (!cv || !dirty) return;
+    if (!cv || !dirty || saving || cv === failedSaveRef.current) return;
     const handle = setTimeout(() => {
       void handleSaveRef.current();
     }, AUTOSAVE_DELAY_MS);
     return () => clearTimeout(handle);
-  }, [cv, dirty]);
+  }, [cv, dirty, saving]);
 
   // Guard against losing unsaved edits (or an in-flight save) on navigate-away.
   useEffect(() => {

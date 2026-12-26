@@ -21,6 +21,7 @@ import { ensureReadableOnWhite } from "./readableAccent";
 import { docStyle, type DocStyle } from "./templateStyle";
 import { researchAreasLine } from "./textMarks";
 import type { Renderer, RenderInput, RenderOpts, RenderResult } from "./types";
+import { warmCitations } from "./warmCitations";
 
 const LATEX_ESCAPE: Record<string, string> = {
   "\\": "\\textbackslash{}",
@@ -497,6 +498,7 @@ export function renderCvLatex(cv: CanonicalCv, opts?: RenderOpts): string {
 export const latexRenderer: Renderer = {
   format: "latex",
   async render({ cv, opts }: RenderInput): Promise<RenderResult> {
+    await warmCitations(cv, "text");
     return {
       format: "latex",
       mimeType: "application/x-tex; charset=utf-8",
