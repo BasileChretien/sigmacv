@@ -49,6 +49,19 @@ const DOCUMENT_EXPORT_FORMATS: ReadonlySet<ExportFormat> = new Set<ExportFormat>
   "markdown",
 ]);
 
+/** Funder formats: a finished document too, so they end the first-visit steps, but
+ *  no sign that the CV itself is ready for a public page. */
+const GRANT_CV_EXPORT_FORMATS: ReadonlySet<ExportFormat> = new Set<ExportFormat>([
+  "biosketch",
+  "erc",
+  "msca",
+  "nsf",
+  "jsps",
+]);
+
+/** How long a control the next steps point at stays highlighted. */
+const HIGHLIGHT_MS = 1800;
+
 /** A stable empty crosswalk (a fresh `[]` per render would defeat the worklist's memo). */
 const NO_FUNDER_CROSSWALK: readonly FunderRow[] = [];
 
@@ -534,10 +547,13 @@ export default function CvWorkspace({
       // Just exported a finished document and the page isn't live yet — this is
       // the moment to offer a living public page (the nudge self-hides once
       // published or dismissed; raw data/grant-CV exports don't arm it).
-      if (DOCUMENT_EXPORT_FORMATS.has(exportFormat)) {
+      const isDocument = DOCUMENT_EXPORT_FORMATS.has(exportFormat);
+      if (isDocument || GRANT_CV_EXPORT_FORMATS.has(exportFormat)) {
         // The CV is finished: the first-visit steps have done their work.
         dismissNextSteps();
         advanceOnboarding();
+      }
+      if (isDocument) {
         if (!publishState.published && !isPublishNudgeDismissed()) setExportNudgeArmed(true);
       }
     } catch {
@@ -570,6 +586,10 @@ export default function CvWorkspace({
       // focus; the format list beside it always can.
       const button = document.querySelector<HTMLButtonElement>(".export-btn:enabled");
       (button ?? document.querySelector<HTMLElement>(".export-format"))?.focus();
+      // Browsers draw no focus ring after a click, so point at the controls too.
+      const controls = document.querySelector(".export-split");
+      controls?.classList.add("publish-toggle-highlight");
+      window.setTimeout(() => controls?.classList.remove("publish-toggle-highlight"), HIGHLIGHT_MS);
       return;
     }
     setPane("editor");

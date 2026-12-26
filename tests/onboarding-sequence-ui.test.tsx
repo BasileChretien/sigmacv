@@ -116,6 +116,7 @@ describe("CvWorkspace — the first-visit steps", () => {
     expect(document.activeElement).toBe(tab("design"));
     fireEvent.click(screen.getByText("Go to download"));
     expect(document.activeElement).toBe(document.querySelector(".export-btn"));
+    expect(document.querySelector(".export-split.publish-toggle-highlight")).toBeTruthy();
   });
 
   it("focus the format list while the export button is disabled by a sync", async () => {
@@ -304,6 +305,17 @@ describe("CvWorkspace — publish nudge fires after a document export", () => {
     await waitFor(() => expect(window.localStorage.getItem(NEXT_STEPS_DISMISS_KEY)).toBe("1"));
     expect(document.querySelector(".publish-nudge")).toBeNull();
     expect(document.querySelector(".sync-report-banner")).toBeTruthy();
+  });
+
+  it("ends the first-visit steps on a funder format, without offering a page", async () => {
+    render(<CvWorkspace {...baseProps} initialSyncReport={{ ...CHANGED_REPORT, initial: true }} />);
+    await waitFor(() => expect(document.querySelector(".next-steps")).toBeTruthy());
+    fireEvent.change(document.querySelector(".export-format") as HTMLSelectElement, {
+      target: { value: "erc" },
+    });
+    fireEvent.click(document.querySelector(".export-btn") as HTMLButtonElement);
+    await waitFor(() => expect(document.querySelector(".next-steps")).toBeNull());
+    expect(document.querySelector(".publish-nudge")).toBeNull();
   });
 
   it("does NOT arm the nudge for a raw-data export (e.g. JSON)", async () => {

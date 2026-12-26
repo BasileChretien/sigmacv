@@ -3598,8 +3598,8 @@ button.cv-review-badge.is-duplicate[aria-expanded="true"] {
   font-size: var(--text-xs);
 }
 /* The editor below gets whatever height the card leaves: one line per step on a
-   phone, keeping only the text that says what needs a decision. */
-@media (max-width: 720px) {
+   phone, held either way, keeping only the text that says what needs a decision. */
+@media (max-width: 720px), (max-height: 500px) {
   .next-steps {
     margin: 0 var(--space-3) var(--space-2);
     padding: var(--space-2) var(--space-3);

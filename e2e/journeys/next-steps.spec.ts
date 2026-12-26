@@ -58,4 +58,8 @@ test("on a phone the steps leave room for the editor and bring it back from the 
   await expect(page.locator("#cv-part-tab-design")).toBeHidden();
   await steps.getByRole("button", { name: "Open Design" }).click();
   await expect(page.locator("#cv-part-tab-design")).toBeFocused();
+
+  // Held sideways it is wider than the phone breakpoint, but lower than ever.
+  await page.setViewportSize({ width: 844, height: 390 });
+  expect((await steps.boundingBox())?.height).toBeLessThan(170);
 });
