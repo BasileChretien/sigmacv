@@ -49,10 +49,10 @@ const plain = (s: string | undefined): string =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
-/** A release number, with what follows it: "owner/repo: v2.0", "Tool v2 - name". The "v"
- *  is required: a bare number may be a date or the number of a table. */
+/** A release number, with what follows it: "owner/repo: v2.0", "Tool v2 - name". The
+ *  small "v" is required: a bare number may be a date, and "V1" an area of the brain. */
 const VERSION = String.raw`[\s:,(-]{1,3}v\d+(?:\.\d+)*\b.*`;
-/** Longer titles are found in the text as they are. */
+/** Longer titles are only looked for as they are, release number included. */
 const MAX_SHORT_TITLE = 200;
 
 /**
@@ -63,10 +63,10 @@ const MAX_SHORT_TITLE = 200;
 function isTitleOf(title: string, text: string): boolean {
   if (title.length > MAX_SHORT_TITLE) return false;
   const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
-  const name = oneLine(title).replace(new RegExp(`${VERSION}$`, "i"), "");
+  const name = oneLine(title).replace(new RegExp(`${VERSION}$`), "");
   if (!name) return false;
   const literal = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const whole = new RegExp(`(?:^|\\. )${literal}(?:${VERSION})?(?:\\. | \\(| \\[)`, "i");
+  const whole = new RegExp(`(?:^|\\. )${literal}(?:${VERSION})?(?:\\. | \\(| \\[)`);
   return whole.test(oneLine(text));
 }
 
@@ -90,7 +90,8 @@ interface KeptKeys {
   awards: ReadonlySet<string>;
   institutions: ReadonlySet<string>;
   texts: readonly string[];
-  /** The DataCite and OpenAIRE entries, as printed. */
+  /** The DataCite entries, as printed. Not OpenAIRE's: it can answer in part at every
+   *  sync, and a new deposit with a like short title would then never be listed. */
   deposits: readonly string[];
 }
 
@@ -103,9 +104,7 @@ function keysOf(kept: readonly CvItem[]): KeptKeys {
       kept.filter((it) => it.id.startsWith("position:")).map((it) => plain(it.meta.institution)),
     ),
     texts: kept.map((it) => plain(it.displayText)),
-    deposits: kept
-      .filter((it) => isFrom(it, "datacite") || isFrom(it, "openaire"))
-      .map((it) => it.displayText ?? ""),
+    deposits: kept.filter((it) => isFrom(it, "datacite")).map((it) => it.displayText ?? ""),
   };
 }
 
@@ -181,9 +180,10 @@ export function keepItemsOfFailedSources(
   const wasThere = (it: CvItem) =>
     previousIds.has(it.id) || (!!it.csl && previousWorkDois.has(doiOf(it)));
   const builtIds = new Set(cv.sections.flatMap((s) => s.items.map((it) => it.id)));
-  const keys = keysOf(kept);
-
   const isMissing = (it: CvItem) => isKept(it) && !builtIds.has(it.id);
+  // An entry the source did bring was compared with its copies by the build.
+  const keys = keysOf(kept.filter(isMissing));
+
   const sections = cv.sections.map((section) => {
     const own = section.items.filter(
       (it) =>

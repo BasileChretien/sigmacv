@@ -166,6 +166,7 @@ describe("keepItemsOfFailedSources", () => {
       ["a title inside a longer one", "Data on pots", "Data"],
       ["another repository", "owner/repo: v2.0", "owner/repo2: v2.0"],
       ["notes of another date", "Field notes 12.03.2024", "Field notes 15.06.2025"],
+      ["another area, not a version", "Macaque V1 recordings", "Macaque V4 recordings"],
       ["another numbered table", "Table 1.1 - Age", "Table 2.1 - Income"],
     ])("still lists %s", (_case, title, copy) => {
       expect(leftBeside(title, copy)).toHaveLength(2);
@@ -188,6 +189,40 @@ describe("keepItemsOfFailedSources", () => {
     expect(ids(next, "datasets")).not.toContain("dataset:openaire:oa2");
     const deposit = items(next, "datasets").find((it) => it.id === DEPOSIT_ID);
     expect(deposit).toMatchObject({ included: false, notMine: true });
+  });
+
+  describe("while OpenAIRE answers with part of its list only, sync after sync", () => {
+    /** Whether a new OpenAlex dataset `title` is listed, given OpenAIRE's `held` entry. */
+    function listsNew(title: string, held: string, answered: boolean): boolean {
+      const entry = { ...OTHER, title: held, publisher: "Zenodo" };
+      const before = build({ openaireOutputs: [entry] });
+      const work = openAlexCopy({
+        doi: "https://doi.org/10.5281/zenodo.77",
+        title,
+        display_name: title,
+        type: "dataset",
+      } as Partial<OpenAlexWork>);
+      const openaireOutputs = answered ? [entry] : [];
+      const rebuilt = build({ previous: before, openaireOutputs, works: [work] });
+      const kept = keepItemsOfFailedSources(rebuilt, before, failed("openaire"));
+      expect(kept.sections.flatMap((s) => s.items).map((it) => it.id)).toContain(
+        "dataset:openaire:oa1",
+      );
+      return kept.sections.some((s) => s.items.some((it) => it.id === "W999"));
+    }
+
+    it.each([
+      ["in the part received", true],
+      ["in the part cut off", false],
+    ])("lists a new dataset of a like short title: the old one is %s", (_case, answered) => {
+      expect(listsNew("Macaque V4 recordings", "Macaque V1 recordings", answered)).toBe(true);
+      expect(listsNew("Data", "Data", answered)).toBe(true);
+    });
+
+    it("lists a new dataset of the same long title when the old one was received", () => {
+      const title = "Cracked pottery measurements";
+      expect(listsNew(title, title, true)).toBe(true);
+    });
   });
 
   it("reads a hostile title in no time", () => {
