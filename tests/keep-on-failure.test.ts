@@ -156,6 +156,7 @@ describe("keepItemsOfFailedSources", () => {
       ["GitHub's version titles", "owner/repo: v2.0", "owner/repo: v1.0"],
       ["a longer one", "owner/a-long-repository: v2.0.1", "owner/a-long-repository: v1.0"],
       ["a version on one side only", "SigmaCV", "SigmaCV v0.4.0"],
+      ["a version without a dot", "owner/repo: v2", "owner/repo: v1 - first release"],
     ])("does not list it: %s", (_case, title, copy) => {
       expect(leftBeside(title, copy)).toEqual([]);
     });
@@ -164,6 +165,8 @@ describe("keepItemsOfFailedSources", () => {
       ["a title that only starts alike", "SigmaCV", "Sigma"],
       ["a title inside a longer one", "Data on pots", "Data"],
       ["another repository", "owner/repo: v2.0", "owner/repo2: v2.0"],
+      ["notes of another date", "Field notes 12.03.2024", "Field notes 15.06.2025"],
+      ["another numbered table", "Table 1.1 - Age", "Table 2.1 - Income"],
     ])("still lists %s", (_case, title, copy) => {
       expect(leftBeside(title, copy)).toHaveLength(2);
     });
@@ -185,6 +188,69 @@ describe("keepItemsOfFailedSources", () => {
     expect(ids(next, "datasets")).not.toContain("dataset:openaire:oa2");
     const deposit = items(next, "datasets").find((it) => it.id === DEPOSIT_ID);
     expect(deposit).toMatchObject({ included: false, notMine: true });
+  });
+
+  it("reads a hostile title in no time", () => {
+    const title = `${" v1.1".repeat(900)}\nx`;
+    const copy = { ...OTHER, openaireId: "oa2", title };
+    const rebuilt = build({ previous, openaireOutputs: [OTHER, copy] });
+    const start = performance.now();
+    keepItemsOfFailedSources(rebuilt, previous, failed("datacite"));
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
+  describe("when OpenAIRE had listed several DOIs of one deposit", () => {
+    const [CONCEPT, V1, V2] = ["10.5281/zenodo.1", "10.5281/zenodo.2", "10.5281/zenodo.3"];
+    const product = (openaireId: string, doi: string) => ({ ...OTHER, openaireId, doi });
+    const record = (doi: string, year: number) => ({
+      ...DEPOSIT,
+      doi,
+      year,
+      relatedDois: [CONCEPT],
+    });
+    const hidden = { included: false };
+    const notMine = { included: false, notMine: true };
+
+    /** The DataCite entry that replaces OpenAIRE's, whose items took the `decisions`. */
+    function replacing(
+      listed: { id: string; doi: string; decision?: Partial<CvItem> }[],
+      records: ReturnType<typeof record>[],
+    ) {
+      const openaireOutputs = listed.map(({ id, doi }) => product(id, doi));
+      const previous = listed.reduce(
+        (cv, { id, decision }) => edit(cv, `dataset:openaire:${id}`, decision ?? {}),
+        build({ openaireOutputs }),
+      );
+      const all = items(build({ previous, openaireOutputs, dataciteOutputs: records }), "datasets");
+      expect(all).toHaveLength(1);
+      return all[0];
+    }
+
+    it.each([
+      ["the concept and the version", [record(CONCEPT, 2024), record(V1, 2024)]],
+      ["two versions and no concept", [record(V1, 2023), record(V2, 2024)]],
+    ])("follows the decision on a version DataCite's list folds away: %s", (_case, records) => {
+      const listed = [{ id: "v1", doi: V1, decision: notMine }];
+      expect(replacing(listed, records)).toMatchObject(notMine);
+    });
+
+    it("keeps the deposit shown when the owner hid one of its entries and showed the other", () => {
+      const records = [record(CONCEPT, 2024), record(V1, 2024)];
+      const concept = { id: "c", doi: CONCEPT, decision: hidden };
+      for (const doi of [V1, CONCEPT]) {
+        const shown = { id: "other", doi };
+        expect(replacing([concept, shown], records)).toMatchObject({ included: true });
+        expect(replacing([shown, concept], records)).toMatchObject({ included: true });
+      }
+    });
+
+    it("prefers a not-mine to a plain hide when none is shown", () => {
+      const listed = [
+        { id: "c", doi: CONCEPT, decision: hidden },
+        { id: "v1", doi: V1, decision: notMine },
+      ];
+      expect(replacing(listed, [record(CONCEPT, 2024), record(V1, 2024)])).toMatchObject(notMine);
+    });
   });
 
   it("puts several kept items back in the owner's order, and new ones last", () => {

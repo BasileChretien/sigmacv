@@ -49,19 +49,25 @@ const plain = (s: string | undefined): string =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
-/** A release number at the end of a software title: "owner/repo: v2.0", "Tool 1.4.2 - name". */
-const VERSION = String.raw`[\s:,(-]{0,3}\bv?\d+(?:\.\d+)+\b.*`;
+/** A release number, with what follows it: "owner/repo: v2.0", "Tool v2 - name". The "v"
+ *  is required: a bare number may be a date or the number of a table. */
+const VERSION = String.raw`[\s:,(-]{1,3}v\d+(?:\.\d+)*\b.*`;
+/** Longer titles are found in the text as they are. */
+const MAX_SHORT_TITLE = 200;
 
 /**
  * Whether the deposit entry `text`, "<authors>. <title>. <publisher> (<year>) [<type>]…",
- * carries exactly `title`, release number aside: two versions are the same deposit. This
- * is what recognises a title too short to be looked for anywhere in the text.
+ * carries `title`, release number aside: two versions are the same deposit. This is what
+ * recognises a title too short to be looked for anywhere in the text.
  */
 function isTitleOf(title: string, text: string): boolean {
-  const name = title.replace(new RegExp(`${VERSION}$`, "i"), "").trim();
+  if (title.length > MAX_SHORT_TITLE) return false;
+  const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+  const name = oneLine(title).replace(new RegExp(`${VERSION}$`, "i"), "");
   if (!name) return false;
   const literal = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?:^|\\. )${literal}(?:${VERSION})?(?:\\. | \\(| \\[)`, "i").test(text);
+  const whole = new RegExp(`(?:^|\\. )${literal}(?:${VERSION})?(?:\\. | \\(| \\[)`, "i");
+  return whole.test(oneLine(text));
 }
 
 const doiOf = (it: CvItem): string => (it.csl?.DOI ?? it.meta.doi ?? "").toLowerCase();
