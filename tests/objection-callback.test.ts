@@ -19,6 +19,13 @@ describe("rerouteFailedObjection", () => {
     expect(out.headers.get("Set-Cookie")).toBe("state=; Max-Age=0");
   });
 
+  it("does so too when the person declined at ORCID, which Auth.js sends home", () => {
+    const declined = redirect(`${ORIGIN}/?error=OAuthCallbackError`);
+    expect(rerouteFailedObjection(callback("orcid-object"), declined).headers.get("Location")).toBe(
+      `${ORIGIN}/object/done?outcome=failed`,
+    );
+  });
+
   it("leaves a failed ordinary sign-in on the sign-in error page", () => {
     const res = redirect(FAILED);
     expect(rerouteFailedObjection(callback("orcid"), res)).toBe(res);

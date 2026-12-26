@@ -2,8 +2,10 @@
 
 import { redirect } from "next/navigation";
 import { signIn } from "@/auth";
+import { objectionDonePath } from "@/lib/auth/objection";
 import { objectionTarget } from "@/lib/auth/objectionCallback";
 import { OBJECTION_DONE_PATH, OBJECTION_PROVIDER_ID } from "@/lib/auth/objectionProvider";
+import { logger } from "@/lib/log";
 
 /**
  * The `/object` page's single consent action: send the visitor to ORCID through
@@ -14,9 +16,19 @@ import { OBJECTION_DONE_PATH, OBJECTION_PROVIDER_ID } from "@/lib/auth/objection
  * when ORCID cannot be reached to begin with.
  */
 export async function objectWithOrcid(): Promise<void> {
-  const next: string = await signIn(OBJECTION_PROVIDER_ID, {
-    redirectTo: OBJECTION_DONE_PATH,
-    redirect: false,
-  });
-  redirect(objectionTarget(next));
+  redirect(await orcidAddress());
+}
+
+/** Auth.js reports a start that failed as an error address or by throwing. */
+async function orcidAddress(): Promise<string> {
+  try {
+    const next: string = await signIn(OBJECTION_PROVIDER_ID, {
+      redirectTo: OBJECTION_DONE_PATH,
+      redirect: false,
+    });
+    return objectionTarget(next);
+  } catch (err) {
+    logger.error("objection.start_failed", { err });
+    return objectionDonePath("failed");
+  }
 }

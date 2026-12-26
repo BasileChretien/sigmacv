@@ -25,4 +25,10 @@ describe("objectWithOrcid", () => {
     await objectWithOrcid();
     expect(redirect).toHaveBeenCalledWith("/object/done?outcome=failed");
   });
+
+  it("says so as well when Auth.js throws instead of answering", async () => {
+    signIn.mockRejectedValue(new Error("no authorization endpoint"));
+    await objectWithOrcid();
+    expect(redirect).toHaveBeenCalledWith("/object/done?outcome=failed");
+  });
 });

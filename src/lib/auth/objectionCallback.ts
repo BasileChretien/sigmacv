@@ -1,20 +1,19 @@
 import { objectionDonePath } from "./objection";
 import { OBJECTION_PROVIDER_ID } from "./objectionProvider";
 
-const ERROR_PAGE = "/auth/error";
-
 /**
- * Where an objection's round trip goes next: Auth.js's own target, unless that is
- * the sign-in error page. Auth.js has one error page for every provider and does
- * not say which one failed, and there an objector would be told to sign in (which
- * creates the account `/object` promises not to create) or, holding a session,
- * that all is well. A failed objection gets its own "couldn't record it" page.
+ * Where an objection's round trip goes next: Auth.js's own target, unless that
+ * reports a failure. Auth.js sends a failure to the error page or, when the person
+ * declined at ORCID, to the sign-in page (here the homepage), always with an
+ * `error` parameter and never saying which provider it was. On those pages an
+ * objector would be told to sign in (which creates the account `/object` promises
+ * not to create), that all is well, or nothing at all. A failed objection gets its
+ * own "couldn't record it" page.
  */
 export function objectionTarget(location: string): string {
   // The base only lets a relative address be parsed; it is never returned.
-  return new URL(location, "http://relative.invalid").pathname === ERROR_PAGE
-    ? objectionDonePath("failed")
-    : location;
+  const { searchParams } = new URL(location, "http://relative.invalid");
+  return searchParams.has("error") ? objectionDonePath("failed") : location;
 }
 
 /** {@link objectionTarget} for the answer to the return from ORCID; any other
