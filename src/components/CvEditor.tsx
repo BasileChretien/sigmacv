@@ -72,6 +72,8 @@ export interface CvEditorHandle {
   /** Deep-link from the Publish menu: switch to the Design part and reveal +
    *  scroll to the Public-page-style group. */
   jumpToPublicStyle: () => void;
+  /** Open one part of the regions layout and put the focus on its tab. */
+  openPart: (part: "content" | "design") => void;
 }
 
 const CvEditor = forwardRef<CvEditorHandle, CvEditorProps>(function CvEditor(
@@ -204,6 +206,12 @@ const CvEditor = forwardRef<CvEditorHandle, CvEditorProps>(function CvEditor(
     jumpToPublicStyle: () => {
       setActivePart("design");
       setPublicStyleFocusTick((n) => n + 1);
+    },
+    openPart: (part) => {
+      setActivePart(part);
+      const tab = tablistRef.current?.querySelector<HTMLButtonElement>(`#cv-part-tab-${part}`);
+      tab?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      tab?.focus({ preventScroll: true });
     },
   }));
 

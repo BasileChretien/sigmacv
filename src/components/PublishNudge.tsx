@@ -12,6 +12,15 @@ import { publishNudgeStrings } from "@/lib/i18n/publishNudge";
  */
 const PUBLISH_NUDGE_DISMISS_KEY = "sigmacv:publish-nudge-dismissed-v2";
 
+/** Whether this browser already answered the nudge. Storage blocked reads as no. */
+export function isPublishNudgeDismissed(): boolean {
+  try {
+    return window.localStorage.getItem(PUBLISH_NUDGE_DISMISS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 interface PublishNudgeProps {
   /** Whether the CV is already published — the nudge never shows if so. */
   published: boolean;
@@ -47,11 +56,7 @@ export default function PublishNudge({
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
-    try {
-      if (window.localStorage.getItem(PUBLISH_NUDGE_DISMISS_KEY) === "1") setDismissed(true);
-    } catch {
-      /* localStorage blocked (private mode) — fine, just show the nudge */
-    }
+    setDismissed(isPublishNudgeDismissed());
     setChecked(true);
   }, []);
 

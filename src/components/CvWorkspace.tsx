@@ -24,11 +24,15 @@ import { isPromptDismissed, shouldOfferInstitutionPrompt } from "@/lib/cv/instit
 import { isIndexingPromptDismissed, shouldOfferIndexingPrompt } from "@/lib/cv/indexingPrompt";
 import CvEditor, { type CvEditorHandle } from "./CvEditor";
 import CvPreview from "./CvPreview";
-import DisambiguationCoachmark, { COACHMARK_DISMISS_KEY } from "./DisambiguationCoachmark";
+import NextSteps, {
+  NEXT_STEPS_DISMISS_KEY,
+  dismissNextSteps,
+  type NextStepAction,
+} from "./NextSteps";
 import FreezeRequestBanner from "./FreezeRequestBanner";
 import InstitutionListingPrompt from "./InstitutionListingPrompt";
 import IndexingPrompt from "./IndexingPrompt";
-import PublishNudge from "./PublishNudge";
+import PublishNudge, { isPublishNudgeDismissed } from "./PublishNudge";
 import PopoverGroup from "./PopoverGroup";
 import ResearchParticipationPanel from "./ResearchParticipationPanel";
 import SyncReportBanner, { SYNC_REPORT_DISMISS_KEY } from "./SyncReportBanner";
@@ -438,8 +442,8 @@ export default function CvWorkspace({
   }, [autoSyncOnLoad, initialCv, handleSync]);
 
   // ── Onboarding sequencer ────────────────────────────────────────────────
-  // The first-run prompts (the "what changed" sync banner, the disambiguation
-  // coachmark, the publish nudge) used to stack and overwhelm. Show ONE at a
+  // The first-run prompts (the "what changed" sync banner, the next steps, the
+  // publish nudge) used to stack and overwhelm. Show ONE at a
   // time, highest-priority first; dismissing the active one reveals the next.
   const hasPublications = !!cv?.sections.some(
     (s) => (s.type === "publications" || s.type === "preprints") && s.items.length > 0,
@@ -464,13 +468,17 @@ export default function CvWorkspace({
         return null;
       }
     };
+    const nextSteps = hasPublications && read(NEXT_STEPS_DISMISS_KEY) !== "1";
     setActiveOnboarding(
       selectOnboardingStep({
+        // The first import's report only says how many entries came in, and the
+        // next steps say what to do with them: on a first visit they go first.
         syncReport:
           !!syncReport &&
+          !(syncReport.initial && nextSteps) &&
           (syncReport.addedTotal > 0 || syncReport.removedTotal > 0) &&
           read(SYNC_REPORT_DISMISS_KEY) !== syncReport.syncedAt,
-        coachmark: hasPublications && read(COACHMARK_DISMISS_KEY) !== "1",
+        nextSteps,
         indexing:
           !researchOpen &&
           !freezeRequestOpen &&
@@ -486,6 +494,12 @@ export default function CvWorkspace({
     );
     // onboardingTick re-reads localStorage after a dismissal advances the queue.
   }, [syncReport, hasPublications, onboardingTick, publishState, researchOpen, freezeRequestOpen]);
+
+  // An export is the person's own signal that the CV is presentable, and the
+  // offer that answers it is only on time right then. So it goes before whatever
+  // onboarding prompt is still open, which returns once the offer is answered.
+  const nudgeShowing = exportNudgeArmed && !publishState.published;
+  const shownOnboarding = nudgeShowing ? null : activeOnboarding;
 
   const handleExport = useCallback(async () => {
     // Export uses the SAVED document — don't download a stale file if the
@@ -519,15 +533,26 @@ export default function CvWorkspace({
       // Just exported a finished document and the page isn't live yet — this is
       // the moment to offer a living public page (the nudge self-hides once
       // published or dismissed; raw data/grant-CV exports don't arm it).
-      if (!publishState.published && DOCUMENT_EXPORT_FORMATS.has(exportFormat)) {
-        setExportNudgeArmed(true);
+      if (DOCUMENT_EXPORT_FORMATS.has(exportFormat)) {
+        // The CV is finished: the first-visit steps have done their work.
+        dismissNextSteps();
+        advanceOnboarding();
+        if (!publishState.published && !isPublishNudgeDismissed()) setExportNudgeArmed(true);
       }
     } catch {
       showStatus(t(uiLocale, "exportFailed"), "error");
     } finally {
       setExporting(false);
     }
-  }, [dirty, handleSave, exportFormat, showStatus, uiLocale, publishState.published]);
+  }, [
+    dirty,
+    handleSave,
+    exportFormat,
+    showStatus,
+    uiLocale,
+    publishState.published,
+    advanceOnboarding,
+  ]);
 
   // Deep-link from the Publish menu to the public-page-style picker: on a phone,
   // make sure the editor pane (not the preview) is showing, then jump the editor
@@ -535,6 +560,16 @@ export default function CvWorkspace({
   const handleEditPublicStyle = useCallback(() => {
     setPane("editor");
     editorRef.current?.jumpToPublicStyle();
+  }, []);
+
+  // The first-visit steps open the place where each one is done.
+  const handleNextStep = useCallback((action: NextStepAction) => {
+    if (action === "export") {
+      document.querySelector<HTMLButtonElement>(".export-btn")?.focus();
+      return;
+    }
+    setPane("editor");
+    editorRef.current?.openPart(action === "design" ? "design" : "content");
   }, []);
 
   return (
@@ -602,24 +637,26 @@ export default function CvWorkspace({
           <SyncReportBanner
             report={syncReport}
             locale={uiLocale}
-            suppressed={activeOnboarding !== "syncReport"}
+            suppressed={shownOnboarding !== "syncReport"}
             onDismissed={advanceOnboarding}
             onFocusItem={(id) => editorRef.current?.jumpToItem(id)}
             cv={cv}
           />
-          <DisambiguationCoachmark
+          <NextSteps
+            cv={cv}
             locale={uiLocale}
             show={hasPublications}
-            suppressed={activeOnboarding !== "coachmark"}
+            suppressed={shownOnboarding !== "nextSteps"}
+            onAction={handleNextStep}
             onDismissed={advanceOnboarding}
           />
-          {/* Fires after a successful document export (armed in handleExport),
-              never during first-run onboarding — and waits if an onboarding
-              prompt is somehow still active so prompts never stack. */}
+          {/* Fires after a successful document export (armed in handleExport)
+              and takes the place of any onboarding prompt still open, so the
+              two never stack. */}
           <PublishNudge
             published={publishState.published}
             locale={uiLocale}
-            suppressed={!exportNudgeArmed || activeOnboarding !== null}
+            suppressed={!nudgeShowing}
             onDismissed={() => setExportNudgeArmed(false)}
           />
           {/* The one-time institution ask — OWNER ONLY (this workspace never
@@ -633,8 +670,8 @@ export default function CvWorkspace({
             locale={uiLocale}
             state={publishState}
             suppressed={
-              activeOnboarding !== "indexing" &&
-              (activeOnboarding !== null || researchOpen || freezeRequestOpen)
+              shownOnboarding !== "indexing" &&
+              (shownOnboarding !== null || researchOpen || freezeRequestOpen)
             }
             onDismissed={advanceOnboarding}
             onPublishStateChange={setPublishState}
@@ -642,7 +679,7 @@ export default function CvWorkspace({
           <InstitutionListingPrompt
             locale={uiLocale}
             state={publishState}
-            suppressed={activeOnboarding !== "institution"}
+            suppressed={shownOnboarding !== "institution"}
             onPublishStateChange={setPublishState}
           />
           {/* Mobile-only pane switch: on a phone the two panes stack and only
