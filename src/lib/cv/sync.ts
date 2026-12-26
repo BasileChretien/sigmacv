@@ -32,7 +32,7 @@ import { buildCvFromOrcid, type SyncResult } from "@/lib/cv/buildFromOrcid";
 export { CvNotFoundError } from "@/lib/cv/cvErrors";
 export { CvTooLargeError, MAX_TOTAL_CV_ITEMS, capCvItems, cvItemCount } from "@/lib/cv/cvSize";
 export { buildCvFromOrcid, type SourceProgress, type SyncResult } from "@/lib/cv/buildFromOrcid";
-export { getPublishState, setPublishState, type PublishState } from "@/lib/cv/publishState";
+export { getPublishState, setPublishState } from "@/lib/cv/publishState";
 export {
   getPublicCv,
   getPublicCvForPage,
@@ -40,7 +40,6 @@ export {
   listAffiliationSets,
   listIndexablePublicSlugs,
   listPublicCvRecords,
-  type PublicCvRecordPage,
 } from "@/lib/cv/publicRecords";
 
 /** Load + validate the user's canonical CV, or null if absent/corrupt. */
