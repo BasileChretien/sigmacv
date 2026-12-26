@@ -417,6 +417,26 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
     expect(mocks.enrichCvWithCreditRoles.mock.calls[0]![2]).toBe(lookup);
   });
 
+  it("keeps what a source had brought when it does not answer", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    const other = { openaireId: "oa1", title: "Other", type: "dataset", doi: "10.9/o", year: 2023 };
+    mocks.fetchOpenaire.mockResolvedValue([other]);
+    const deposit = { doi: "10.5281/zenodo.1", title: "Data", type: "Dataset", year: 2024 };
+    mocks.fetchDatacite.mockResolvedValue([deposit]);
+    const { cv: previous } = await buildCvFromOrcid({ orcid: RESOLVED.orcid, id: "cv_1" });
+    mocks.fetchDatacite.mockImplementation(async (_orcid: string, onFailure: () => void) => {
+      onFailure();
+      return [];
+    });
+    const { cv, report } = await buildCvFromOrcid({ orcid: RESOLVED.orcid, id: "cv_1", previous });
+    const datasets = (doc: CanonicalCv) =>
+      doc.sections.filter((s) => s.type === "datasets").flatMap((s) => s.items.map((it) => it.id));
+    expect(datasets(previous)).toHaveLength(2);
+    expect(datasets(cv)).toEqual(datasets(previous));
+    expect(report.removedTotal).toBe(0);
+  });
+
   describe("while DataCite is slow", () => {
     const DEPOSIT = { doi: "10.5281/zenodo.1", title: "Data", type: "Dataset", year: 2024 };
 

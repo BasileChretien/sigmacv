@@ -1,0 +1,193 @@
+import { describe, expect, it } from "vitest";
+import { buildCanonicalCv } from "@/lib/canonical/build";
+import { keepItemsOfFailedSources, type KeptSource } from "@/lib/cv/keepOnFailure";
+import type { CanonicalCv, CvItem } from "@/lib/canonical/schema";
+import type { OpenAlexWork } from "@/lib/openalex/types";
+import worksFixture from "./fixtures/openalex-works.json";
+
+type Args = Parameters<typeof buildCanonicalCv>[0];
+
+const BASE: Args = {
+  id: "cv_1",
+  resolved: { orcid: "0000-0002-1825-0097", authorIds: ["A1"], displayName: "Josiah Carberry" },
+  works: [],
+  now: "2026-12-26T00:00:00.000Z",
+};
+const DEPOSIT = {
+  doi: "10.5281/zenodo.1",
+  title: "Cracked pottery measurements",
+  type: "Dataset",
+  year: 2024,
+};
+const OTHER = {
+  openaireId: "oa1",
+  title: "Other data",
+  type: "dataset" as const,
+  doi: "10.9/other",
+  year: 2023,
+};
+const JOB = { putCode: "7", organization: "Brown University", startYear: 2020 };
+
+const build = (args: Partial<Args>) => buildCanonicalCv({ ...BASE, ...args });
+const items = (cv: CanonicalCv, type: string) =>
+  cv.sections.filter((s) => s.type === type).flatMap((s) => s.items);
+const ids = (cv: CanonicalCv, type: string) => items(cv, type).map((it) => it.id);
+const failed = (...sources: KeptSource[]) => new Set(sources);
+/** `cv` with `change` applied to the item `id`. */
+const edit = (cv: CanonicalCv, id: string, change: Partial<CvItem>): CanonicalCv => ({
+  ...cv,
+  sections: cv.sections.map((s) => ({
+    ...s,
+    items: s.items.map((it) => (it.id === id ? { ...it, ...change } : it)),
+  })),
+});
+const DEPOSIT_ID = "dataset:datacite:10-5281-zenodo-1";
+
+/** An OpenAlex work, as the build would receive the deposit's copy. */
+function openAlexCopy(over: Partial<OpenAlexWork>): OpenAlexWork {
+  const work = (worksFixture as unknown as OpenAlexWork[])[0]!;
+  return { ...work, id: "https://openalex.org/W999", ...over };
+}
+
+describe("keepItemsOfFailedSources", () => {
+  const previous = build({ dataciteOutputs: [DEPOSIT], openaireOutputs: [OTHER] });
+
+  it("keeps a CV's DataCite datasets when DataCite did not answer", () => {
+    const rebuilt = build({ previous, openaireOutputs: [OTHER] });
+    expect(ids(rebuilt, "datasets")).not.toContain(DEPOSIT_ID); // the loss this prevents
+    const kept = keepItemsOfFailedSources(rebuilt, previous, failed("datacite"));
+    expect(ids(kept, "datasets")).toEqual(ids(previous, "datasets"));
+    expect(items(kept, "datasets").map((it) => it.order)).toEqual([0, 1]);
+    expect(kept.provenance.sources).toContain("datacite");
+  });
+
+  it("lets a dataset go when DataCite answered without it", () => {
+    const rebuilt = build({ previous, openaireOutputs: [OTHER] });
+    expect(keepItemsOfFailedSources(rebuilt, previous, failed())).toBe(rebuilt);
+    const otherFailed = keepItemsOfFailedSources(rebuilt, previous, failed("dblp"));
+    expect(ids(otherFailed, "datasets")).not.toContain(DEPOSIT_ID);
+  });
+
+  it("changes nothing on a first build, or when the source had brought nothing", () => {
+    const first = build({ openaireOutputs: [OTHER] });
+    expect(keepItemsOfFailedSources(first, null, failed("datacite"))).toBe(first);
+    expect(keepItemsOfFailedSources(first, first, failed("datacite"))).toBe(first);
+  });
+
+  it("keeps the owner's choices on a kept item", () => {
+    const curated = edit(previous, DEPOSIT_ID, { included: false, notMine: true });
+    const rebuilt = build({ previous: curated, openaireOutputs: [OTHER] });
+    const kept = keepItemsOfFailedSources(rebuilt, curated, failed("datacite"));
+    expect(items(kept, "datasets").find((it) => it.id === DEPOSIT_ID)).toMatchObject({
+      included: false,
+      notMine: true,
+    });
+  });
+
+  it("does not list the OpenAIRE copy of a kept deposit beside it", () => {
+    const copy = { ...OTHER, openaireId: "oa2", doi: DEPOSIT.doi };
+    const rebuilt = build({ previous, openaireOutputs: [OTHER, copy] });
+    expect(ids(rebuilt, "datasets")).toContain("dataset:openaire:oa2");
+    const kept = keepItemsOfFailedSources(rebuilt, previous, failed("datacite"));
+    expect(ids(kept, "datasets")).toEqual(ids(previous, "datasets"));
+  });
+
+  it("does not list OpenAlex's copy under a sibling DOI, but keeps an article of that title", () => {
+    const dataset = openAlexCopy({
+      doi: "https://doi.org/10.5281/zenodo.2",
+      title: DEPOSIT.title,
+      display_name: DEPOSIT.title,
+      type: "dataset",
+    } as Partial<OpenAlexWork>);
+    const article = openAlexCopy({
+      id: "https://openalex.org/W998",
+      doi: "https://doi.org/10.1/article",
+      title: DEPOSIT.title,
+      display_name: DEPOSIT.title,
+    } as Partial<OpenAlexWork>);
+    const rebuilt = build({ previous, openaireOutputs: [OTHER], works: [dataset, article] });
+    const count = (cv: CanonicalCv, id: string) =>
+      cv.sections.flatMap((s) => s.items).filter((it) => it.id.endsWith(id)).length;
+    expect([count(rebuilt, "W999"), count(rebuilt, "W998")]).toEqual([1, 1]);
+    const kept = keepItemsOfFailedSources(rebuilt, previous, failed("datacite"));
+    expect([count(kept, "W999"), count(kept, "W998")]).toEqual([0, 1]);
+  });
+
+  it("keeps ORCID positions on a CV that also has one typed in by hand", () => {
+    const withJob = build({ employments: [JOB] });
+    const manual: CvItem = {
+      ...items(withJob, "positions")[0]!,
+      id: "manual:1",
+      source: "manual",
+      displayText: "Visiting fellow",
+      order: 1,
+    };
+    const before: CanonicalCv = {
+      ...withJob,
+      sections: withJob.sections.map((s) =>
+        s.type === "positions" ? { ...s, items: [...s.items, manual] } : s,
+      ),
+    };
+    // OpenAlex's guess at the same employer appears once ORCID is silent.
+    const rebuilt = build({
+      previous: before,
+      resolved: { ...BASE.resolved, affiliations: [{ institution: "Brown University" }] } as never,
+    });
+    expect(ids(rebuilt, "positions").sort()).toEqual([
+      "manual:1",
+      "position:openalex:brown-university",
+    ]);
+    const kept = keepItemsOfFailedSources(rebuilt, before, failed("orcid.positions"));
+    expect(ids(kept, "positions")).toEqual(["position:orcid:7", "manual:1"]);
+  });
+
+  it("does not list Crossref's copy of a kept ORCID grant", () => {
+    const funding = { putCode: "3", title: "Pottery", organization: "NSF", awardId: "AB-12" };
+    const before = build({ fundings: [funding] });
+    const rebuilt = build({
+      previous: before,
+      crossrefGrants: [{ doi: "10.35802/1", award: "ab-12", title: "Pottery" }],
+    });
+    const kept = keepItemsOfFailedSources(rebuilt, before, failed("orcid.fundings"));
+    expect(ids(kept, "grants")).toEqual(["grant:orcid:3"]);
+  });
+
+  it("every prefix is one the build really gives its items", () => {
+    const all = build({
+      dataciteOutputs: [DEPOSIT],
+      openaireOutputs: [OTHER],
+      dblpConferencePapers: [{ key: "conf/x/1", title: "A talk" }],
+      crossrefGrants: [{ doi: "10.35802/9", title: "Grant" }],
+      crossrefPeerReviews: [{ doi: "10.7/review" }],
+      employments: [JOB],
+      education: [JOB],
+      distinctions: [JOB],
+      invitedPositions: [JOB],
+      service: [JOB],
+      peerReviews: [{ organization: "Journal", count: 2 }],
+      fundings: [{ putCode: "3", title: "Pottery" }],
+      patents: [{ source: "orcid", title: "Kiln", applicants: [], inventors: [], sourceId: "5" }],
+    });
+    const everySource = failed(
+      "datacite",
+      "openaire",
+      "dblp",
+      "crossref.grants",
+      "crossref.reviews",
+      "orcid.positions",
+      "orcid.education",
+      "orcid.distinctions",
+      "orcid.invited",
+      "orcid.service",
+      "orcid.peerReviews",
+      "orcid.fundings",
+      "orcid.patents",
+    );
+    // Sections emptied but present: each source's items can only come from this step.
+    const emptied = { ...all, sections: all.sections.map((s) => ({ ...s, items: [] })) };
+    const kept = keepItemsOfFailedSources(emptied, all, everySource);
+    const idsOf = (cv: CanonicalCv) => cv.sections.flatMap((s) => s.items.map((it) => it.id));
+    expect(idsOf(kept)).toEqual(idsOf(all));
+    expect(idsOf(all)).toHaveLength(everySource.size);
+  });
+});

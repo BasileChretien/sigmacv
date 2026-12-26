@@ -335,7 +335,14 @@ function requestDois(query: string, deadline: number): Promise<Response> {
   });
 }
 
-export async function fetchDataciteOutputs(orcid: string): Promise<DataciteOutput[]> {
+/**
+ * The owner's datasets, software and other deposits, by ORCID iD. Fails soft → [];
+ * `onFailure` tells a source that did not answer from one with nothing to list.
+ */
+export async function fetchDataciteOutputs(
+  orcid: string,
+  onFailure?: () => void,
+): Promise<DataciteOutput[]> {
   const bare = normalizeOrcid(orcid);
   // Match BOTH the URL form ("https://orcid.org/X") and the BARE form ("X") of the
   // ORCID nameIdentifier. The indexed value is matched verbatim, and depositors
@@ -402,6 +409,7 @@ export async function fetchDataciteOutputs(orcid: string): Promise<DataciteOutpu
     return out;
   } catch (err) {
     logger.warn("datacite.fetch_failed", { err });
+    onFailure?.();
     return [];
   }
 }
