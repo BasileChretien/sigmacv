@@ -18,6 +18,7 @@ vi.mock("@/components/CvEditor", () => ({
       <button onClick={() => onChange(updateOwner(cv, { displayName: "Second edit" }))}>
         edit 2
       </button>
+      <button onClick={() => onChange(updateOwner(cv, { displayName: "Before" }))}>undo</button>
       <button onClick={() => onChange(cv)}>no-op edit</button>
     </>
   ),
@@ -127,6 +128,30 @@ describe("CvWorkspace — a sync that ends while the owner edits", () => {
     await endSync(synced);
     await wait(PAST_AUTOSAVE_MS);
     expect(savedNames()).toEqual(["First edit", "First edit"]);
+    expect(saves[1]!.notes).toBe("from the sync");
+  });
+
+  it("keeps an edit undone after the sync had taken it in", async () => {
+    renderWorkspace({ autoSync: true });
+    edit("edit 1");
+    await wait(PAST_AUTOSAVE_MS);
+    await saves[0]!.succeed();
+    edit("undo");
+    await endSync({ ...synced, owner: { ...synced.owner, displayName: "First edit" } });
+    await wait(PAST_AUTOSAVE_MS);
+    expect(savedNames()).toEqual(["First edit", "Before"]);
+    expect(saves[1]!.notes).toBe("from the sync");
+  });
+
+  it("keeps an edit undone while its save was still in flight", async () => {
+    renderWorkspace({ autoSync: true });
+    edit("edit 1");
+    await wait(PAST_AUTOSAVE_MS);
+    edit("undo");
+    await endSync({ ...synced, owner: { ...synced.owner, displayName: "First edit" } });
+    await saves[0]!.succeed();
+    await wait(PAST_AUTOSAVE_MS);
+    expect(savedNames()).toEqual(["First edit", "Before"]);
     expect(saves[1]!.notes).toBe("from the sync");
   });
 

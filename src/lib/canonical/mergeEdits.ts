@@ -1,5 +1,5 @@
 import { sortByOrder } from "./curation/shared";
-import type { CanonicalCv, CvItem, CvSection } from "./schema";
+import { MAX_CV_SECTIONS, type CanonicalCv, type CvItem, type CvSection } from "./schema";
 
 /**
  * A sync starts from the document as it was, asks the sources for seconds, and
@@ -98,20 +98,53 @@ function arrange<T extends { order: number }>(
   return out.map((r, order) => ({ ...r.value, order }));
 }
 
-const doiOf = (it: CvItem): string => (it.csl?.DOI ?? it.meta.doi ?? "").toLowerCase();
+const doiOf = (it: CvItem): string =>
+  it.csl ? (it.csl.DOI ?? it.meta.doi ?? "").toLowerCase() : "";
 
-/** The entries of a document, found by id, else by DOI: OpenAlex sometimes gives a
- *  work a new id. */
-function finder(cv: CanonicalCv | null): (it: CvItem) => CvItem | undefined {
-  const items = (cv?.sections ?? []).flatMap((s) => s.items);
-  const byId = new Map(items.map((it) => [it.id, it]));
-  const works = items.filter((it) => it.csl && doiOf(it) !== "");
-  const byDoi = new Map(works.map((it) => [doiOf(it), it]));
-  return (it) => byId.get(it.id) ?? (it.csl ? byDoi.get(doiOf(it)) : undefined);
+const itemsById = (cv: CanonicalCv | null): Map<string, CvItem> =>
+  new Map((cv?.sections ?? []).flatMap((s) => s.items).map((it) => [it.id, it]));
+
+/**
+ * For each entry of `built`, by id, the entry of `base` it comes from. OpenAlex
+ * sometimes gives a work a new id: an entry in neither other version then stands for
+ * one with its DOI that the sync no longer has. One for one: entries may share a DOI.
+ */
+function originsOf(
+  base: ReadonlyMap<string, CvItem>,
+  edited: ReadonlyMap<string, CvItem>,
+  built: ReadonlyMap<string, CvItem>,
+): Map<string, CvItem> {
+  const origins = new Map<string, CvItem>();
+  let gone = [...base.values()].filter((it) => !built.has(it.id) && doiOf(it) !== "");
+  for (const it of built.values()) {
+    const isNew = !base.has(it.id) && !edited.has(it.id);
+    const from =
+      base.get(it.id) ?? (isNew ? gone.find((old) => doiOf(old) === doiOf(it)) : undefined);
+    if (!from) continue;
+    origins.set(it.id, from);
+    gone = gone.filter((old) => old !== from);
+  }
+  return origins;
 }
 
 const keysOf = (rows: readonly { id: string; order: number }[]): string[] =>
   sortByOrder(rows).map((r) => r.id);
+
+/** The sections of `built` that stay: not one the owner removed, nor a new one there
+ *  is no room for beside theirs. */
+function keptSections(
+  base: ReadonlyMap<string, CvSection>,
+  edited: ReadonlyMap<string, CvSection>,
+  built: CanonicalCv,
+): CvSection[] {
+  let room = MAX_CV_SECTIONS - edited.size;
+  return sortByOrder(built.sections).filter((s) => {
+    if (edited.has(s.id)) return true;
+    if (base.has(s.id)) return false;
+    room -= 1;
+    return room >= 0;
+  });
+}
 
 /** `built`, with what the owner changed between `base` and `edited` applied to it.
  *  `built` itself when they changed nothing. `base` is null when the sync found no
@@ -122,41 +155,45 @@ export function mergeOwnerEdits(
   built: CanonicalCv,
 ): CanonicalCv {
   if (same(base, edited)) return built;
-  const inBase = finder(base);
-  const inEdited = finder(edited);
   const baseSections = new Map((base?.sections ?? []).map((s) => [s.id, s]));
   const editedSections = new Map(edited.sections.map((s) => [s.id, s]));
-  const builtIds = new Set(built.sections.flatMap((s) => s.items.map((it) => it.id)));
+  const baseItems = itemsById(base);
+  const editedItems = itemsById(edited);
+  const origins = originsOf(baseItems, editedItems, itemsById(built));
+  const kept = keptSections(baseSections, editedSections, built);
 
-  const mergeItems = (section: CvSection): CvItem[] => {
-    const before = baseSections.get(section.id)?.items ?? [];
-    const now = editedSections.get(section.id)?.items ?? [];
-    const rows = sortByOrder(section.items).flatMap((it): Placed<CvItem>[] => {
-      const from = inBase(it);
-      const own = inEdited(it);
+  const ownOf = (it: CvItem) => editedItems.get(origins.get(it.id)?.id ?? it.id);
+  // The owner's entries the merge gives a place through the sync's version of them.
+  const placed = new Set(kept.flatMap((s) => s.items).flatMap((it) => ownOf(it)?.id ?? []));
+  const stillBuilt = new Set([...origins.values()].map((it) => it.id));
+  // Of the others, one in `base` that the sync does not have was withdrawn by its source.
+  const isLeft = (it: CvItem) =>
+    !placed.has(it.id) && (!baseItems.has(it.id) || stillBuilt.has(it.id));
+
+  const mergeItems = (id: string, fromSync: readonly CvItem[]): CvItem[] => {
+    const now = editedSections.get(id)?.items ?? [];
+    const rows = sortByOrder(fromSync).flatMap((it): Placed<CvItem>[] => {
+      const from = origins.get(it.id);
+      const own = ownOf(it);
       if (!own) return from ? [] : [{ key: it.id, value: it }]; // removed by the owner, or new
       const value = { ...(mergeValue(from, own, it) as CvItem), order: it.order };
       return [{ key: own.id, value }];
     });
-    const taken = new Set(rows.map((r) => r.key));
-    // In neither of the others: the owner added it. In `base` only: its source withdrew it.
-    const added = now
-      .filter((it) => !taken.has(it.id) && !builtIds.has(it.id) && !inBase(it))
-      .map((it) => ({ key: it.id, value: it }));
-    return arrange(rows, added, keysOf(before), keysOf(now));
+    const added = now.filter(isLeft).map((it) => ({ key: it.id, value: it }));
+    return arrange(rows, added, keysOf(baseSections.get(id)?.items ?? []), keysOf(now));
   };
 
-  const rows = sortByOrder(built.sections).flatMap((s): Placed<CvSection>[] => {
-    const from = baseSections.get(s.id);
+  const rows = kept.map((s): Placed<CvSection> => {
     const own = editedSections.get(s.id);
-    if (!own) return from ? [] : [{ key: s.id, value: { ...s, items: mergeItems(s) } }];
-    const value = mergeValue(from, own, s) as CvSection;
-    return [{ key: s.id, value: { ...value, items: mergeItems(s), order: s.order } }];
+    const value = own ? (mergeValue(baseSections.get(s.id), own, s) as CvSection) : s;
+    return { key: s.id, value: { ...value, items: mergeItems(s.id, s.items), order: s.order } };
   });
-  const kept = new Set(rows.map((r) => r.key));
+  const keptIds = new Set(kept.map((s) => s.id));
+  // One the sync left out, because it emptied it, stays for what the owner added to it.
   const added = edited.sections
-    .filter((s) => !kept.has(s.id) && !baseSections.has(s.id))
-    .map((s) => ({ key: s.id, value: s }));
+    .filter((s) => !keptIds.has(s.id))
+    .map((s) => ({ key: s.id, value: { ...s, items: mergeItems(s.id, []) } }))
+    .filter((r) => !baseSections.has(r.key) || r.value.items.length > 0);
 
   return {
     ...(mergeValue(base, edited, built) as CanonicalCv),

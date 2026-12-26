@@ -197,6 +197,90 @@ describe("mergeOwnerEdits", () => {
     expect(ids(mergeOwnerEdits(base, deleted, built))).toEqual(["W2", "W3", "W4"]);
   });
 
+  describe("entries that share a DOI", () => {
+    const csl = (id: string) => ({ id, type: "article-journal", title: "Shared", DOI: "10.1/x" });
+    const typed = (id: string, order = 0) =>
+      item(id, order, { source: "manual", csl: csl(id), meta: {} });
+    const allIds = (cv: CanonicalCv) => cv.sections.flatMap((s) => s.items.map((it) => it.id));
+
+    it("leaves out the one the owner deleted, and only that one", () => {
+      const before = makeCv([typed("M1"), typed("M2", 1)]);
+      const edited = removeItem(before, "publications", "M2");
+      expect(allIds(mergeOwnerEdits(before, edited, before))).toEqual(["M1"]);
+    });
+
+    it("keeps one added beside another that was there", () => {
+      const talks = (items: Item[]) => [section("conference", "conference", 1, items)];
+      const before = makeCv([item("W1", 0, { csl: csl("W1") })], talks([]));
+      const edited = makeCv([item("W1", 0, { csl: csl("W1") })], talks([typed("M1")]));
+      expect(allIds(mergeOwnerEdits(before, edited, before))).toEqual(["W1", "M1"]);
+    });
+
+    it("keeps one added while the sync found another, each once", () => {
+      const talks = (items: Item[]) => [section("conference", "conference", 1, items)];
+      const before = makeCv([], talks([]));
+      const edited = makeCv([], talks([typed("M1")]));
+      const found = makeCv([item("W9", 0, { csl: csl("W9") })], talks([]));
+      expect(allIds(mergeOwnerEdits(before, edited, found))).toEqual(["W9", "M1"]);
+    });
+
+    it("keeps once a work claimed under the new id the sync gives it", () => {
+      const before = makeCv([item("W2", 0, { csl: csl("W2") })]);
+      const claimed = item("W22", 1, { csl: csl("W22"), included: false });
+      const edited = makeCv([item("W2", 0, { csl: csl("W2") }), claimed]);
+      const renamed = makeCv([item("W22", 0, { csl: csl("W22") })]);
+      const merged = mergeOwnerEdits(before, edited, renamed);
+      expect(allIds(merged)).toEqual(["W22"]);
+      expect(byId(merged, "W22")).toMatchObject({ included: false });
+    });
+  });
+
+  describe("a section only one side still has", () => {
+    const preprints = (items: Item[]) => section("preprints", "preprints", 1, items);
+    const sectionIds = (cv: CanonicalCv) =>
+      cv.sections.map((s) => [s.id, s.items.map((i) => i.id)]);
+
+    it("stays when the sync emptied it but the owner added an entry to it", () => {
+      const before = makeCv([], [preprints([item("W2", 0)])]);
+      const edited = makeCv([], [preprints([item("W2", 0), item("M1", 1, { source: "manual" })])]);
+      const published = makeCv([item("W2", 0)]);
+      expect(sectionIds(mergeOwnerEdits(before, edited, published))).toEqual([
+        ["publications", ["W2"]],
+        ["preprints", ["M1"]],
+      ]);
+    });
+
+    it("goes when the sync emptied it and nothing was added", () => {
+      const before = makeCv([], [preprints([item("W2", 0)])]);
+      const edited = setItemIncluded(before, "preprints", "W2", false);
+      const merged = mergeOwnerEdits(before, edited, makeCv([item("W2", 0)]));
+      expect(sectionIds(merged)).toEqual([["publications", ["W2"]]]);
+      expect(byId(merged, "W2")).toMatchObject({ included: false });
+    });
+
+    it("keeps an entry where it was when the sync moved it to a section the owner removed", () => {
+      const before = makeCv([item("W1", 0), item("W2", 1)], [preprints([item("P1", 0)])]);
+      const edited = removeSection(before, "preprints");
+      const moved = makeCv([item("W1", 0)], [preprints([item("P1", 0), item("W2", 1)])]);
+      expect(sectionIds(mergeOwnerEdits(before, edited, moved))).toEqual([
+        ["publications", ["W1", "W2"]],
+      ]);
+    });
+
+    it("never makes more sections than a document may hold", () => {
+      const statements = (n: number) =>
+        Array.from({ length: n }, (_, i) => section(`statement:${i}`, "statement", i + 1, []));
+      const grants = section("grants", "grants", 59, [item("G1", 0)]);
+      const merged = mergeOwnerEdits(
+        makeCv([], statements(58)),
+        makeCv([], statements(59)),
+        makeCv([], [...statements(58), grants]),
+      );
+      expect(CanonicalCvSchema.safeParse(merged).success).toBe(true);
+      expect(merged.sections.map((s) => s.id)).toContain("statement:58");
+    });
+  });
+
   it("keeps the stored document and adds what the sync found when it started from none", () => {
     const stored = setItemIncluded(base, "publications", "W1", false);
     const merged = mergeOwnerEdits(null, stored, built);
