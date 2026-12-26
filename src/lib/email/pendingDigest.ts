@@ -16,8 +16,9 @@ import { stripInlineMarkup } from "@/lib/text/markup";
 /** Cap on the ids one sync may add (a first ORCID link can bring thousands). */
 export const PENDING_IDS_MAX = 500;
 
+/** A dataset or a talk has no CSL record: its DOI is in `meta`. */
 function doiKey(item: CvItem): string | null {
-  const doi = item.csl?.DOI;
+  const doi = item.csl?.DOI ?? item.meta.doi;
   if (typeof doi !== "string" || doi === "") return null;
   return doi.toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, "");
 }

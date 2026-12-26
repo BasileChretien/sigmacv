@@ -305,8 +305,21 @@ function licenseOf(attr: any): string | undefined {
   return undefined;
 }
 
-/** The first page (100 records) DataCite returns for `query`. */
-function requestDois(query: string): Promise<Response> {
+/**
+ * How long a sync waits for DataCite in all. Its search answers in under a second on
+ * a good day and in 8 to 29 s on a bad one (100 records, measured 2026-12-26), nearly
+ * all of it server time. A 12 s timeout with two retries gave up on answers about to
+ * arrive and asked again from the start, holding a sync for 37 s and often ending with
+ * nothing.
+ */
+const DATACITE_BUDGET_MS = 33_000;
+/** One attempt's share. It covers most slow answers, and leaves a second request the
+ *  12 s it had before when the first hangs or takes longer still. */
+const DATACITE_ATTEMPT_MS = 20_000;
+
+/** The first page (100 records) DataCite returns for `query`, by `deadline` (epoch ms). */
+function requestDois(query: string, deadline: number): Promise<Response> {
+  const left = Math.max(0, deadline - Date.now());
   const url = new URL(DATACITE_API);
   url.searchParams.set("query", query);
   url.searchParams.set("page[size]", "100");
@@ -317,11 +330,19 @@ function requestDois(query: string): Promise<Response> {
       "User-Agent": "SigmaCV (+https://github.com/BasileChretien/sigmacv)",
     },
     next: { revalidate: 3600 },
-    timeoutMs: 12_000,
+    timeoutMs: Math.min(DATACITE_ATTEMPT_MS, left),
+    totalMs: left,
   });
 }
 
-export async function fetchDataciteOutputs(orcid: string): Promise<DataciteOutput[]> {
+/**
+ * The owner's datasets, software and other deposits, by ORCID iD. Fails soft → [];
+ * `onFailure` tells a source that did not answer from one with nothing to list.
+ */
+export async function fetchDataciteOutputs(
+  orcid: string,
+  onFailure?: () => void,
+): Promise<DataciteOutput[]> {
   const bare = normalizeOrcid(orcid);
   // Match BOTH the URL form ("https://orcid.org/X") and the BARE form ("X") of the
   // ORCID nameIdentifier. The indexed value is matched verbatim, and depositors
@@ -331,15 +352,17 @@ export async function fetchDataciteOutputs(orcid: string): Promise<DataciteOutpu
   const field = "creators.nameIdentifiers.nameIdentifier";
   const byOrcid = `(${field}:"https://orcid.org/${bare}" OR ${field}:"${bare}")`;
 
+  const deadline = Date.now() + DATACITE_BUDGET_MS;
+
   try {
-    let res = await requestDois(`${byOrcid} AND ${NOT_A_DATAVERSE_FILE}`);
+    let res = await requestDois(`${byOrcid} AND ${NOT_A_DATAVERSE_FILE}`, deadline);
     // A 400 is DataCite refusing the query, and the wildcard clause is the only
     // part it could refuse. The plain ORCID query still answers, and the files it
     // brings back are dropped record by record below — but they take up the page
     // again, so the refusal is logged rather than absorbed.
     if (res.status === 400) {
       logger.warn("datacite.file_clause_refused", { status: res.status });
-      res = await requestDois(byOrcid);
+      res = await requestDois(byOrcid, deadline);
     }
     if (!res.ok) throw new Error(`DataCite request failed (${res.status})`);
     const data = (await res.json()) as any;
@@ -386,6 +409,7 @@ export async function fetchDataciteOutputs(orcid: string): Promise<DataciteOutpu
     return out;
   } catch (err) {
     logger.warn("datacite.fetch_failed", { err });
+    onFailure?.();
     return [];
   }
 }

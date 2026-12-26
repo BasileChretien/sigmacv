@@ -13,6 +13,8 @@ import {
   recordScheduledSync,
 } from "@/lib/email/pendingDigest";
 import { CanonicalCvSchema, type CanonicalCv } from "@/lib/canonical/schema";
+import { buildCanonicalCv } from "@/lib/canonical/build";
+import { keepItemsOfFailedSources } from "@/lib/cv/keepOnFailure";
 
 interface ItemSpec {
   id: string;
@@ -76,6 +78,42 @@ describe("newItemIds", () => {
     expect(newItemIds(prev, next, FRESH)).toEqual(["W3"]);
     // …unless the earlier id was still waiting to be announced.
     expect(newItemIds(prev, next, { known: [], pending: ["W1"] })).toEqual(["W9", "W3"]);
+  });
+});
+
+describe("newItemIds, when a source did not answer", () => {
+  type Args = Parameters<typeof buildCanonicalCv>[0];
+  const base: Args = {
+    id: "cv1",
+    resolved: { orcid: "0000-0002-7483-2489", authorIds: ["A1"], displayName: "B C" },
+    works: [],
+    now: "2026-12-26T00:00:00.000Z",
+  };
+  const doi = "10.5281/zenodo.1";
+  const title = "Measurements of something in Normandy";
+  const deposit = { doi, title, type: "Dataset", year: 2024 };
+  const openaireCopy = { openaireId: "oa1", doi, title, type: "dataset" as const, year: 2024 };
+  const build = (args: Partial<Args>) => buildCanonicalCv({ ...base, ...args });
+  const listed = (cv: CanonicalCv) => cv.sections.flatMap((s) => s.items.map((it) => it.id));
+
+  it("does not announce the entries the sync kept, nor their return", () => {
+    const before = build({ dataciteOutputs: [deposit] });
+    const kept = keepItemsOfFailedSources(
+      build({ dataciteOutputs: [], openaireOutputs: [openaireCopy] }),
+      before,
+      new Set(["datacite"] as const),
+    );
+    expect(listed(before)).toHaveLength(1);
+    expect(listed(kept)).toEqual(listed(before));
+    expect(newItemIds(before, kept, FRESH)).toEqual([]);
+    expect(newItemIds(kept, before, FRESH)).toEqual([]);
+  });
+
+  it("does not take a dataset another source now lists for a new one", () => {
+    const viaOpenaire = build({ openaireOutputs: [openaireCopy] });
+    const viaDatacite = build({ dataciteOutputs: [deposit] });
+    expect(listed(viaOpenaire)).not.toEqual(listed(viaDatacite));
+    expect(newItemIds(viaOpenaire, viaDatacite, FRESH)).toEqual([]);
   });
 });
 

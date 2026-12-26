@@ -23,6 +23,7 @@ function setup(over: Partial<Parameters<typeof DigestPrompt>[0]> = {}) {
     accountEmail: null,
     locale: "en-US",
     suppressed: false,
+    yielding: false,
     onSettingsChange,
     onDismissed,
     ...over,

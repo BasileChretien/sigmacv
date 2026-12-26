@@ -83,10 +83,10 @@ async function fetchOutputsOfType(
     next: { revalidate: 86_400 },
     timeoutMs: 12_000,
   });
-  if (!res.ok) return [];
+  if (!res.ok) throw new Error(`OpenAIRE request failed (${res.status})`);
   const body = await res.text();
   /* v8 ignore next -- defensive cap on a pathological response */
-  if (body.length > MAX_BYTES) return [];
+  if (body.length > MAX_BYTES) throw new Error("OpenAIRE answer too large");
   const data = JSON.parse(body) as { results?: unknown };
   const results = Array.isArray(data.results) ? data.results : [];
   const out: OpenaireOutput[] = [];
@@ -99,9 +99,13 @@ async function fetchOutputsOfType(
 
 /**
  * The researcher's datasets & software from OpenAIRE, matched by author ORCID.
- * De-duplicated by OpenAIRE id. Fails soft → [].
+ * De-duplicated by OpenAIRE id. Fails soft → []; `onFailure` tells a source that did
+ * not answer (for either type) from one with nothing to list.
  */
-export async function fetchOpenaireOutputs(orcid: string): Promise<OpenaireOutput[]> {
+export async function fetchOpenaireOutputs(
+  orcid: string,
+  onFailure?: () => void,
+): Promise<OpenaireOutput[]> {
   const bare = normalizeOrcid(orcid);
   if (!bare) return [];
   try {
@@ -109,9 +113,14 @@ export async function fetchOpenaireOutputs(orcid: string): Promise<OpenaireOutpu
     // Isolate the two fetches: a failure of one type (e.g. an HTML 5xx page that
     // fails JSON.parse) must not discard the other type's already-fetched results
     // via Promise.all's reject short-circuit.
+    const failed = (err: unknown): OpenaireOutput[] => {
+      logger.warn("openaire.outputs_fetch_failed", { err });
+      onFailure?.();
+      return [];
+    };
     const [datasets, software] = await Promise.all([
-      fetchOutputsOfType(bare, "dataset", token).catch(() => [] as OpenaireOutput[]),
-      fetchOutputsOfType(bare, "software", token).catch(() => [] as OpenaireOutput[]),
+      fetchOutputsOfType(bare, "dataset", token).catch(failed),
+      fetchOutputsOfType(bare, "software", token).catch(failed),
     ]);
     const seen = new Set<string>();
     const out: OpenaireOutput[] = [];
@@ -123,6 +132,7 @@ export async function fetchOpenaireOutputs(orcid: string): Promise<OpenaireOutpu
     return out;
   } catch (err) {
     logger.warn("openaire.outputs_fetch_failed", { err });
+    onFailure?.();
     return [];
   }
 }

@@ -14,6 +14,8 @@ interface DigestPromptProps {
   locale: string;
   /** Held back by the onboarding sequencer so prompts don't stack. */
   suppressed: boolean;
+  /** Another prompt is on screen. Hides the address step too, until it closes. */
+  yielding: boolean;
   onSettingsChange: (next: DigestSettings) => void;
   /** Notifies the sequencer that the offer was answered. */
   onDismissed: () => void;
@@ -30,6 +32,7 @@ export default function DigestPrompt({
   accountEmail,
   locale,
   suppressed,
+  yielding,
   onSettingsChange,
   onDismissed,
 }: DigestPromptProps) {
@@ -40,7 +43,7 @@ export default function DigestPrompt({
   const [failed, setFailed] = useState(false);
 
   // Turned off again in the account menu: there is nothing left to say here.
-  if (accepted ? !settings.optIn : suppressed) return null;
+  if (yielding || (accepted ? !settings.optIn : suppressed)) return null;
 
   const remember = () => {
     try {

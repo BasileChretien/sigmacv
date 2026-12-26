@@ -1,0 +1,239 @@
+/** Dataset and software deposits (DataCite, OpenAIRE). */
+
+import type { CvItem } from "../schema";
+import { nameVariants } from "../nameVariants";
+import { toCslName } from "@/lib/openalex/toCsl";
+import type { DataciteOutput } from "@/lib/datacite/client";
+import type { OpenaireOutput } from "@/lib/openaire/client";
+import { reindexItems, makeEntryItem } from "./entryItem";
+
+/** "https://doi.org/<bare>" for a DOI in any form. */
+function doiUrl(doi: string): string {
+  return `https://doi.org/${doi.replace(/^https?:\/\/(dx\.)?doi\.org\//i, "")}`;
+}
+
+/** "Family, G." for a creator name ("Family, Given" or "Given Family"); the raw
+ *  name when it can't be split. */
+function abbrevCreator(name: string): string {
+  const n = toCslName(name);
+  if (n.family && n.given) {
+    const initials = n.given
+      .split(/[\s.-]+/)
+      .filter(Boolean)
+      .map((p) => `${p[0]!.toUpperCase()}.`)
+      .join(" ");
+    return `${n.family}, ${initials}`;
+  }
+  return n.family || name;
+}
+
+/** Author list for a DataCite/OpenAIRE entry: up to 6 abbreviated names, then
+ *  "et al."; "" when there are none. */
+function formatCreators(creators: { name: string }[] | undefined): string {
+  if (!creators?.length) return "";
+  const names = creators.slice(0, 6).map((c) => abbrevCreator(c.name));
+  if (creators.length > 6) return `${names.join(", ")}, et al.`;
+  if (names.length === 1) return names[0]!;
+  return `${names.slice(0, -1).join(", ")}, & ${names[names.length - 1]}`;
+}
+
+/** "<authors>. <title>. <publisher> (<year>) [<type>]. <doi-url>" for a DataCite
+ *  output. The DOI is shown verbatim and linkified in HTML (see render/html.ts
+ *  `withDoiLink`). */
+function formatDatasetText(o: DataciteOutput): string {
+  const authors = formatCreators(o.creators);
+  const head = o.publisher ? `${o.title}. ${o.publisher}` : o.title;
+  const yr = o.year ? ` (${o.year})` : "";
+  const body = `${head}${yr} [${o.type}]. ${doiUrl(o.doi)}`;
+  // Abbreviated names already end with "." (initials) — avoid a doubled period.
+  return authors ? `${authors}${/[.!?]$/.test(authors) ? "" : "."} ${body}` : body;
+}
+
+/** "<title>. <publisher> (<year>) [<type>]. <doi-url>" for an OpenAIRE output
+ *  (the DOI is omitted when the product has none). */
+function formatOpenaireText(o: OpenaireOutput): string {
+  const head = o.publisher ? `${o.title}. ${o.publisher}` : o.title;
+  const yr = o.year ? ` (${o.year})` : "";
+  const doi = o.doi ? `. ${doiUrl(o.doi)}` : "";
+  return `${head}${yr} [${o.type}]${doi}`;
+}
+
+/**
+ * Collapse Zenodo concept↔version sibling DataCite records to one entry per
+ * deposit. Zenodo mints a concept DOI plus a per-version DOI; each version
+ * references the concept (IsVersionOf) and the concept self-references, so records
+ * whose DOI sets connect are the same deposit — listing every version would clutter
+ * the CV. We keep the concept DOI (stable, resolves to the latest version), else the
+ * newest. Single-pass grouping suffices because every version carries the concept
+ * DOI, so all siblings share it.
+ */
+function collapseDataciteVersions(outputs: DataciteOutput[]): DataciteOutput[] {
+  const groups: { dois: Set<string>; members: DataciteOutput[] }[] = [];
+  for (const o of outputs) {
+    const ids = [o.doi.toLowerCase(), ...(o.relatedDois ?? []).map((d) => d.toLowerCase())];
+    const g = groups.find((grp) => ids.some((d) => grp.dois.has(d)));
+    if (g) {
+      ids.forEach((d) => g.dois.add(d));
+      g.members.push(o);
+    } else {
+      groups.push({ dois: new Set(ids), members: [o] });
+    }
+  }
+  return groups.map(({ members }) => {
+    if (members.length === 1) return members[0]!;
+    // The concept DOI is the one the siblings point to — its own DOI is referenced
+    // most across the group; tie-break on the newest year.
+    const refs = new Map<string, number>();
+    for (const m of members)
+      for (const r of m.relatedDois ?? [])
+        refs.set(r.toLowerCase(), (refs.get(r.toLowerCase()) ?? 0) + 1);
+    return members.reduce((best, m) => {
+      const s = refs.get(m.doi.toLowerCase()) ?? 0;
+      const bs = refs.get(best.doi.toLowerCase()) ?? 0;
+      if (s > bs) return m;
+      if (s === bs && (m.year ?? 0) > (best.year ?? 0)) return m;
+      return best;
+    });
+  });
+}
+
+/** The DOIs (bare-lowercased) of the deposits themselves, DataCite's and
+ *  OpenAIRE's: what a file-level DOI can extend (see {@link extendsDepositDoi}). */
+export function depositParentDois(
+  datacite: readonly DataciteOutput[],
+  openaire: readonly OpenaireOutput[],
+): Set<string> {
+  const out = new Set<string>();
+  for (const o of datacite) out.add(o.doi.toLowerCase());
+  for (const o of openaire) if (o.doi) out.add(o.doi.toLowerCase());
+  return out;
+}
+
+/**
+ * Whether `doi` is a deposit's DOI extended by a "/suffix" — the DOI Dataverse
+ * mints for one FILE of a dataset (`10.7910/dvn/hw9jqy/nkwscd` in
+ * `10.7910/dvn/hw9jqy`). A deposit's `fileDois` cannot be relied on alone: that
+ * Harvard dataset lists none of its 128 files, and another lists 5 of its 9
+ * (checked live, 2026-10-02). Both bare and lower-cased. Identifier only: the "/"
+ * boundary means `10.5281/zenodo.123` never extends `10.5281/zenodo.12`.
+ */
+export function extendsDepositDoi(doi: string, parents: ReadonlySet<string>): boolean {
+  for (let i = doi.lastIndexOf("/"); i > 0; i = doi.lastIndexOf("/", i - 1)) {
+    if (parents.has(doi.slice(0, i))) return true;
+  }
+  return false;
+}
+
+/**
+ * The DataCite/OpenAIRE deposit ENTRIES that feed the Datasets and Software
+ * sections (split by recorded type afterwards — see {@link isSoftwareItem}).
+ * DataCite is the primary source; OpenAIRE SUPPLEMENTS it (both ORCID-matched,
+ * so auto-included), with anything DataCite already lists deduplicated by DOI.
+ * Returned as one recency-ranked list so the two sections' dedupe against the
+ * OpenAlex works (`collectDatasetDepositDois`, `sectionDois`) sees every deposit
+ * whichever section it lands in.
+ */
+export function buildDepositEntries(
+  outputs: DataciteOutput[],
+  openaireOutputs: OpenaireOutput[],
+  prevItems: Map<string, CvItem>,
+  now: string,
+  ownerOrcid: string,
+): CvItem[] {
+  const items: CvItem[] = [];
+  let rank = 0;
+  // DOIs DataCite covers — own + Zenodo concept↔version siblings + the deposit's
+  // per-file DOIs — so an OpenAIRE record for ANY of them is suppressed below (no
+  // cross-source duplicate, and no line per file of a Dataverse dataset).
+  const seenDois = new Set<string>();
+  for (const o of outputs) {
+    seenDois.add(o.doi.toLowerCase());
+    for (const r of o.relatedDois ?? []) seenDois.add(r.toLowerCase());
+    for (const f of o.fileDois ?? []) seenDois.add(f.toLowerCase());
+  }
+  // One entry per deposit (concept DOI), not every version.
+  const sorted = collapseDataciteVersions(outputs).sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
+  for (const o of sorted) {
+    const id = `dataset:datacite:${o.doi.replace(/[^a-z0-9]+/gi, "-")}`;
+    const it = makeEntryItem(
+      id,
+      "datacite",
+      o.doi,
+      formatDatasetText(o),
+      prevItems.get(id),
+      rank++,
+      o.year,
+      { lastVerifiedAt: now },
+    );
+    // Highlight the account holder's name when their ORCID is among the creators
+    // (identifier-driven). Use the CREATOR's printed name — not the owner profile
+    // name — so the variants match this deposit's rendered spelling exactly (e.g.
+    // "Chretien" without the accent the owner profile carries).
+    const selfCreator = o.creators?.find((c) => c.orcid && c.orcid === ownerOrcid);
+    const selfNameVariants = selfCreator ? nameVariants(selfCreator.name) : [];
+    items.push({
+      ...it,
+      selfNameVariants,
+      meta: {
+        ...it.meta,
+        doi: o.doi,
+        // DataCite's resourceTypeGeneral ("Dataset"/"Software"/…) — the section
+        // split (Datasets vs Software), the public JSON-LD (SoftwareSourceCode vs
+        // Dataset) and the Software Heritage enrichment all key off it.
+        type: o.type,
+        ...(o.repositoryUrl ? { repositoryUrl: o.repositoryUrl } : {}),
+        // Released version + reuse licence of a software deposit (Software entry
+        // details line); DataCite carries them for datasets too, harmlessly.
+        ...(o.version ? { version: o.version } : {}),
+        ...(o.license ? { license: o.license } : {}),
+      },
+    });
+  }
+  const parentDois = depositParentDois(outputs, openaireOutputs);
+  const oaSorted = [...openaireOutputs].sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
+  for (const o of oaSorted) {
+    const doi = o.doi?.toLowerCase();
+    if (doi && seenDois.has(doi)) continue; // DataCite already has it
+    if (doi && extendsDepositDoi(doi, parentDois)) continue; // one file of a deposit
+    const id = `dataset:openaire:${o.openaireId.replace(/[^a-z0-9]+/gi, "-")}`;
+    const it = makeEntryItem(
+      id,
+      "openaire",
+      o.openaireId,
+      formatOpenaireText(o),
+      prevItems.get(id),
+      rank++,
+      o.year,
+      { lastVerifiedAt: now },
+    );
+    // OpenAIRE's own type is already "dataset" | "software" — same use as above.
+    const meta = { ...it.meta, type: o.type, ...(o.doi ? { doi: o.doi } : {}) };
+    items.push({ ...it, meta });
+  }
+  return reindexItems(items);
+}
+
+/** Every DOI (bare-lowercased) that identifies a dataset/software deposit already
+ *  surfaced as a Datasets or Software entry — each DataCite output's own DOI
+ *  PLUS its Zenodo concept↔version siblings and the DOIs of its individual files
+ *  (Dataverse mints one per file), and each OpenAIRE output's DOI. The
+ *  OpenAlex-indexed copy of such a deposit (which often carries the sibling DOI,
+ *  Zenodo minting both a concept and per-version DOI) is then dropped from the
+ *  works rather than mis-filed in Preprints or double-listed — and so is the work
+ *  OpenAlex makes of each file, titled with the file name, which would otherwise
+ *  list the dataset once per file. */
+export function collectDatasetDepositDois(
+  datacite: DataciteOutput[],
+  openaire: OpenaireOutput[],
+): Set<string> {
+  const out = new Set<string>();
+  for (const o of datacite) {
+    if (o.doi) out.add(o.doi.toLowerCase());
+    for (const r of o.relatedDois ?? []) out.add(r.toLowerCase());
+    for (const f of o.fileDois ?? []) out.add(f.toLowerCase());
+  }
+  for (const o of openaire) {
+    if (o.doi) out.add(o.doi.toLowerCase());
+  }
+  return out;
+}
