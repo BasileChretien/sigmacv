@@ -126,6 +126,67 @@ describe("keepItemsOfFailedSources", () => {
     expect(ids(kept, "datasets")).toEqual(ids(previous, "datasets"));
   });
 
+  describe("a new version or namesake of a kept software deposit, under a sibling DOI", () => {
+    /** The other sources' items left beside the kept deposit `title` when they bring `copy`. */
+    function leftBeside(title: string, copy: string): string[] {
+      const deposit = { ...DEPOSIT, title, type: "Software", publisher: "Zenodo" };
+      const creators = [{ name: "Carberry, Josiah" }];
+      const before = build({ dataciteOutputs: [{ ...deposit, creators }] });
+      const work = openAlexCopy({
+        doi: "https://doi.org/10.5281/zenodo.2",
+        title: copy,
+        display_name: copy,
+        type: "software",
+      } as Partial<OpenAlexWork>);
+      const output = { ...OTHER, openaireId: "oa2", title: copy, type: "software" as const };
+      const kept = (over: Partial<Args>) =>
+        keepItemsOfFailedSources(build({ previous: before, ...over }), before, failed("datacite"))
+          .sections.flatMap((s) => s.items)
+          .map((it) => it.id);
+      const both = [
+        ...kept({ works: [work] }),
+        ...kept({ openaireOutputs: [{ ...output, publisher: "Zenodo" }] }),
+      ];
+      expect(both.filter((id) => id === DEPOSIT_ID)).toHaveLength(2);
+      return both.filter((id) => id !== DEPOSIT_ID);
+    }
+
+    it.each([
+      ["a short title", "SigmaCV", "SigmaCV"],
+      ["GitHub's version titles", "owner/repo: v2.0", "owner/repo: v1.0"],
+      ["a longer one", "owner/a-long-repository: v2.0.1", "owner/a-long-repository: v1.0"],
+      ["a version on one side only", "SigmaCV", "SigmaCV v0.4.0"],
+    ])("does not list it: %s", (_case, title, copy) => {
+      expect(leftBeside(title, copy)).toEqual([]);
+    });
+
+    it.each([
+      ["a title that only starts alike", "SigmaCV", "Sigma"],
+      ["a title inside a longer one", "Data on pots", "Data"],
+      ["another repository", "owner/repo: v2.0", "owner/repo2: v2.0"],
+    ])("still lists %s", (_case, title, copy) => {
+      expect(leftBeside(title, copy)).toHaveLength(2);
+    });
+  });
+
+  it.each([
+    ["its DOI", DEPOSIT.doi],
+    ["a version DOI of it", "10.5281/zenodo.2"],
+  ])("keeps the owner's word on an OpenAIRE entry DataCite lists later, under %s", (_case, doi) => {
+    // DataCite did not answer when the deposit first came in, so OpenAIRE's entry did.
+    const copy = { ...OTHER, openaireId: "oa2", title: DEPOSIT.title, doi };
+    const first = build({ openaireOutputs: [OTHER, copy] });
+    const judged = edit(first, "dataset:openaire:oa2", { included: false, notMine: true });
+    const next = build({
+      previous: judged,
+      openaireOutputs: [OTHER, copy],
+      dataciteOutputs: [{ ...DEPOSIT, relatedDois: ["10.5281/zenodo.2"] }],
+    });
+    expect(ids(next, "datasets")).not.toContain("dataset:openaire:oa2");
+    const deposit = items(next, "datasets").find((it) => it.id === DEPOSIT_ID);
+    expect(deposit).toMatchObject({ included: false, notMine: true });
+  });
+
   it("puts several kept items back in the owner's order, and new ones last", () => {
     const second = { ...DEPOSIT, doi: "10.5281/zenodo.50", title: "Kiln temperature logs" };
     const third = { ...DEPOSIT, doi: "10.5281/zenodo.60", title: "Glaze recipes, tested" };

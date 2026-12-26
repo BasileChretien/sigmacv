@@ -151,6 +151,18 @@ export function buildDepositEntries(
     for (const r of o.relatedDois ?? []) seenDois.add(r.toLowerCase());
     for (const f of o.fileDois ?? []) seenDois.add(f.toLowerCase());
   }
+  // A deposit DataCite did not list yet came in as OpenAIRE's entry: what the owner
+  // decided about that one holds for the DataCite entry that replaces it.
+  const openaireByDoi = new Map(
+    [...prevItems.values()]
+      .filter((it) => it.id.startsWith("dataset:openaire:") && it.meta.doi)
+      .map((it) => [it.meta.doi!.toLowerCase(), it]),
+  );
+  const previousEntry = (id: string, o: DataciteOutput): CvItem | undefined =>
+    prevItems.get(id) ??
+    [o.doi, ...(o.relatedDois ?? [])]
+      .map((doi) => openaireByDoi.get(doi.toLowerCase()))
+      .find((it) => it !== undefined);
   // One entry per deposit (concept DOI), not every version.
   const sorted = collapseDataciteVersions(outputs).sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
   for (const o of sorted) {
@@ -160,7 +172,7 @@ export function buildDepositEntries(
       "datacite",
       o.doi,
       formatDatasetText(o),
-      prevItems.get(id),
+      previousEntry(id, o),
       rank++,
       o.year,
       { lastVerifiedAt: now },

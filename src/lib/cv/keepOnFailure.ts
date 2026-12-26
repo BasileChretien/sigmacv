@@ -49,6 +49,21 @@ const plain = (s: string | undefined): string =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
+/** A release number at the end of a software title: "owner/repo: v2.0", "Tool 1.4.2 - name". */
+const VERSION = String.raw`[\s:,(-]{0,3}\bv?\d+(?:\.\d+)+\b.*`;
+
+/**
+ * Whether the deposit entry `text`, "<authors>. <title>. <publisher> (<year>) [<type>]…",
+ * carries exactly `title`, release number aside: two versions are the same deposit. This
+ * is what recognises a title too short to be looked for anywhere in the text.
+ */
+function isTitleOf(title: string, text: string): boolean {
+  const name = title.replace(new RegExp(`${VERSION}$`, "i"), "").trim();
+  if (!name) return false;
+  const literal = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|\\. )${literal}(?:${VERSION})?(?:\\. | \\(| \\[)`, "i").test(text);
+}
+
 const doiOf = (it: CvItem): string => (it.csl?.DOI ?? it.meta.doi ?? "").toLowerCase();
 
 /**
@@ -57,10 +72,10 @@ const doiOf = (it: CvItem): string => (it.csl?.DOI ?? it.meta.doi ?? "").toLower
  * which the two sources may spell differently.
  */
 function titlesOf(it: CvItem): string[] {
-  if (!it.id.startsWith(ITEM_ID_PREFIX.openaire)) return [plain(it.csl?.title)];
+  if (!it.id.startsWith(ITEM_ID_PREFIX.openaire)) return [it.csl?.title ?? ""];
   const head = (it.displayText ?? "").replace(/(?: \(\d{4}\))? \[[^\]]*\](?:\. https?:\S+)?$/, "");
   const lastStop = head.lastIndexOf(". ");
-  return [plain(head), plain(lastStop > 0 ? head.slice(0, lastStop) : "")];
+  return [head, lastStop > 0 ? head.slice(0, lastStop) : ""];
 }
 
 /** What identifies the kept items, to recognise another source's copy of one. */
@@ -69,6 +84,8 @@ interface KeptKeys {
   awards: ReadonlySet<string>;
   institutions: ReadonlySet<string>;
   texts: readonly string[];
+  /** The DataCite and OpenAIRE entries, as printed. */
+  deposits: readonly string[];
 }
 
 function keysOf(kept: readonly CvItem[]): KeptKeys {
@@ -80,6 +97,9 @@ function keysOf(kept: readonly CvItem[]): KeptKeys {
       kept.filter((it) => it.id.startsWith("position:")).map((it) => plain(it.meta.institution)),
     ),
     texts: kept.map((it) => plain(it.displayText)),
+    deposits: kept
+      .filter((it) => isFrom(it, "datacite") || isFrom(it, "openaire"))
+      .map((it) => it.displayText ?? ""),
   };
 }
 
@@ -97,9 +117,13 @@ function isCopyOfKept(it: CvItem, section: CvSection, keys: KeptKeys): boolean {
     return keys.institutions.has(plain(it.meta.institution));
   }
   if (section.type === "publications") return false;
-  return titlesOf(it).some(
-    (title) => title.length >= MIN_TITLE_LENGTH && keys.texts.some((text) => text.includes(title)),
-  );
+  return titlesOf(it).some((title) => {
+    const words = plain(title);
+    return (
+      (words.length >= MIN_TITLE_LENGTH && keys.texts.some((text) => text.includes(words))) ||
+      keys.deposits.some((text) => isTitleOf(title, text))
+    );
+  });
 }
 
 /**
