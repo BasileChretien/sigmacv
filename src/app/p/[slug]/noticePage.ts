@@ -10,6 +10,7 @@
  * heading/message are HTML-escaped anyway, so the helper stays injection-safe
  * even if a future caller passes dynamic text.
  */
+import { CITATIONS_RETRY_AFTER_SEC, CitationsBusyError } from "@/lib/citeproc/warm";
 import { escapeHtml } from "@/lib/render/escape";
 
 const NOTICE_CSS =
@@ -54,4 +55,19 @@ export function publicNoticeResponse(
       ...extraHeaders,
     },
   });
+}
+
+/** Serve a page, or a 503 notice when too many citations are waiting to be formatted. */
+export async function unlessBusy(page: () => Promise<Response>): Promise<Response> {
+  try {
+    return await page();
+  } catch (err) {
+    if (!(err instanceof CitationsBusyError)) throw err;
+    return publicNoticeResponse(
+      503,
+      "This page is busy",
+      "The server is handling many large CVs right now. Please wait a moment and try again.",
+      { "Retry-After": CITATIONS_RETRY_AFTER_SEC },
+    );
+  }
 }

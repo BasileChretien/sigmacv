@@ -1,5 +1,8 @@
 import type { NextConfig } from "next";
 
+// Read from disk at runtime: the CSL styles + locales, and the citation worker thread.
+const CITEPROC_FILES = ["./src/lib/citeproc/assets/**/*", "./src/lib/citeproc/worker/**/*"];
+
 const nextConfig: NextConfig = {
   // Standalone output keeps the Docker image small (app + traced deps only).
   output: "standalone",
@@ -35,13 +38,10 @@ const nextConfig: NextConfig = {
   // `playwright`, and every PDF export 500s (dev is unaffected — it resolves
   // from the real node_modules).
   outputFileTracingIncludes: {
-    "/api/cv/preview": ["./src/lib/citeproc/assets/**/*"],
-    "/api/cv/export/[format]": [
-      "./src/lib/citeproc/assets/**/*",
-      "./node_modules/playwright-core/browsers.json",
-    ],
-    "/p/[slug]": ["./src/lib/citeproc/assets/**/*"],
-    "/api/internal/resync": ["./src/lib/citeproc/assets/**/*"],
+    "/api/cv/preview": [...CITEPROC_FILES],
+    "/api/cv/export/[format]": [...CITEPROC_FILES, "./node_modules/playwright-core/browsers.json"],
+    "/p/[slug]": [...CITEPROC_FILES],
+    "/api/internal/resync": [...CITEPROC_FILES],
   },
 
   // Baseline security headers on every response.

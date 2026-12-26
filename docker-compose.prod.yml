@@ -44,6 +44,7 @@ services:
       ORCID_CLIENT_SECRET: ${ORCID_CLIENT_SECRET}
       ORCID_ENVIRONMENT: ${ORCID_ENVIRONMENT:-production}
       OPENALEX_MAILTO: ${OPENALEX_MAILTO}
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
       # Durable, cross-instance rate limiting (survives restarts). Default on.
       RATE_LIMIT_PERSIST: ${RATE_LIMIT_PERSIST:-true}
       # Optional features (leave blank to disable).
@@ -97,7 +98,7 @@ services:
   # Periodically re-syncs published "living" CVs via the secret-guarded internal
   # endpoint. No-op if RESYNC_SECRET is unset (endpoint 503s; curl failure swallowed).
   resync-cron:
-    image: curlimages/curl:8.22.0
+    image: curlimages/curl:8.24.0
     restart: unless-stopped
     depends_on:
       - app
@@ -111,7 +112,7 @@ services:
   # Daily ping for the opt-in re-sync digest emails (per-user monthly cadence
   # lives server-side). No-op when RESYNC_SECRET or SMTP is unset.
   digest-cron:
-    image: curlimages/curl:8.22.0
+    image: curlimages/curl:8.24.0
     restart: unless-stopped
     depends_on:
       - app
@@ -123,7 +124,7 @@ services:
       - 'while true; do sleep "${DIGEST_INTERVAL_SECONDS:-86400}"; curl -fsS -X POST -H "Authorization: Bearer ${RESYNC_SECRET}" http://app:3000/api/internal/digest || true; done'
 
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine
     restart: unless-stopped
     depends_on:
       - app

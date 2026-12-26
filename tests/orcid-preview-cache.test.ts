@@ -1,9 +1,11 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CanonicalCv } from "@/lib/canonical/schema";
 import {
   __resetOrcidPreviewCache,
   dedupeOrcidPreview,
   getCachedOrcidPreview,
+  getUnrenderedPreview,
+  keepUnrenderedPreview,
   invalidateOrcidPreview,
   orcidPreviewEpoch,
   isKnownEmptyPreview,
@@ -182,5 +184,43 @@ describe("an invalidation during an in-flight build is not overwritten", () => {
     expect(orcidPreviewEpoch(ORCID)).toBe(before + 1);
     // One researcher's correction does not invalidate another's build.
     expect(orcidPreviewEpoch(other)).toBe(0);
+  });
+});
+
+describe("CVs built but not rendered yet (the citation queue was full)", () => {
+  const built = (builtAt: number) => ({ name: "A", cv: {} as never, builtAt });
+
+  it("expire with the build they came from", () => {
+    keepUnrenderedPreview(ORCID, built(1000), 0);
+    expect(getUnrenderedPreview(ORCID, 1000 + 9 * 60_000)).toEqual(built(1000));
+    expect(getUnrenderedPreview(ORCID, 1000 + 11 * 60_000)).toBeNull();
+  });
+
+  it("are few: each is a whole CV in memory", () => {
+    for (let i = 0; i < 12; i++) keepUnrenderedPreview(`id-${i}`, built(1000), 0);
+    expect(getUnrenderedPreview("id-1", 1000)).toBeNull();
+    expect(getUnrenderedPreview("id-2", 1000)).not.toBeNull();
+    expect(getUnrenderedPreview("id-11", 1000)).not.toBeNull();
+  });
+
+  it("leave memory when they expire, though nobody asks for them again", () => {
+    vi.useFakeTimers();
+    try {
+      const start = Date.now();
+      keepUnrenderedPreview(ORCID, built(start), 0);
+      vi.advanceTimersByTime(9 * 60_000);
+      // Asked with the build's own time, so that only the timer can have removed it.
+      expect(getUnrenderedPreview(ORCID, start)).not.toBeNull();
+      vi.advanceTimersByTime(2 * 60_000);
+      expect(getUnrenderedPreview(ORCID, start)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("count as something removed by an invalidation", () => {
+    keepUnrenderedPreview(ORCID, built(1000), 0);
+    expect(invalidateOrcidPreview(ORCID)).toBe(true);
+    expect(invalidateOrcidPreview(ORCID)).toBe(false);
   });
 });

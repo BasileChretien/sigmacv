@@ -2,7 +2,7 @@ import { safeParseCanonicalCv } from "../../src/lib/canonical/schema";
 import { CV_MODELS } from "../../src/lib/canonical/cvModels";
 import { db } from "../fixtures/db";
 import { expect, test } from "../fixtures/auth";
-import { openEditorPart } from "../fixtures/editor";
+import { openEditorPart, saveCv } from "../fixtures/editor";
 
 // The CV-model picker snapshots the current view under this exact name before
 // mutating section selection/order/display (see CvEditor `eu.modelSnapshot`).
@@ -31,8 +31,7 @@ test("CV-model picker → apply NSF → reversible snapshot + section selection/
   await expect(page.getByText(SNAPSHOT_NAME)).toBeVisible();
 
   // 3. Save and wait for the save to settle.
-  await page.getByRole("button", { name: /^Save$/ }).click();
-  await expect(page.getByText("Saved.")).toBeVisible();
+  await saveCv(page);
 
   // 4. Reload the canonical CV from the DB and assert the NSF model took.
   const row = await db.cv.findUnique({ where: { userId: authedUserId } });

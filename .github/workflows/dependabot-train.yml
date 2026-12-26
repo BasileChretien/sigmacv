@@ -3,12 +3,19 @@
 # main requires branches to be up to date, and auto-merge never updates a branch.
 # Dependabot rebases only on a conflict, so after one of its PRs merges, the
 # others that do not conflict would wait behind main forever. Once an hour this
-# updates the oldest such PR, then starts the two required workflows on it: a
-# push made with this workflow's token starts no workflow, and a dispatch is the
-# exception. One PR at a time, since each merge puts the rest behind again. It
-# also restarts the checks of an armed PR that an earlier update left with none.
-# When GitHub refuses an update, it logs a warning and tries the next PR, so a
-# refusal that will recur every hour does not turn every run red.
+# merges main into the oldest such PR. One PR at a time, since each merge puts the
+# rest behind again. A PR that conflicts gets a warning and the next one is tried,
+# so it does not turn every run red.
+#
+# Before that it completes the Playwright PR: it commits the matching runtime image
+# tag (and the builder's Node major) to the Dockerfile, which Dependabot cannot.
+# It carries the Audit fix workflow's PR along as well.
+#
+# It pushes with a write deploy key, because a push made with the workflow token
+# starts no check that GitHub counts for the PR. The key is the secret
+# UPDATE_TRAIN_DEPLOY_KEY of the `update-train` environment, which only runs on
+# main can open: no pull request, Dependabot's included, can read it. How to
+# replace it: docs/DEPENDENCY-HYGIENE.md.
 #
 # The logic is `pickNextToUpdate` in scripts/dependabot-automerge.mjs. Started by
 # hand from the Actions tab too.
@@ -32,21 +39,32 @@ jobs:
     if: github.repository == 'BasileChretien/sigmacv'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    environment:
+      name: update-train
+      deployment: false # its secret only; no deployment record every hour
     permissions:
-      contents: write # update the PR branch
-      pull-requests: write # update the PR branch
-      actions: write # start ci.yml and e2e.yml on it
+      contents: read
+      pull-requests: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-
+      # No `uses:` in this job, ever: the key does not expire, and Dependabot's
+      # updates of an action merge before anyone has read them.
       - name: Update the oldest armed PR that is behind main
         env:
+          DEPLOY_KEY: ${{ secrets.UPDATE_TRAIN_DEPLOY_KEY }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-        run: node scripts/dependabot-automerge.mjs train
+        run: |
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "::error::UPDATE_TRAIN_DEPLOY_KEY is not set in the update-train environment"
+            exit 1
+          fi
+          umask 077
+          ssh="$RUNNER_TEMP/train-ssh"
+          mkdir "$ssh"
+          printf '%s\n' "$DEPLOY_KEY" > "$ssh/key"
+          unset DEPLOY_KEY
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$ssh/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $ssh/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$ssh/known_hosts"
+          git clone --quiet --branch main "git@github.com:$REPO.git" repo
+          cd repo
+          node scripts/dependabot-automerge.mjs train

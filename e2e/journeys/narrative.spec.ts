@@ -1,7 +1,7 @@
 import { safeParseCanonicalCv } from "../../src/lib/canonical/schema";
 import { db } from "../fixtures/db";
 import { expect, test } from "../fixtures/auth";
-import { openEditorPart, publicPageLink, togglePublish } from "../fixtures/editor";
+import { openEditorPart, publicPageLink, saveCv, togglePublish } from "../fixtures/editor";
 
 // A recognizable, unique body string we can grep for in the rendered preview,
 // the persisted canonical document, and the published public page.
@@ -35,8 +35,7 @@ test("prose section → add from menu → type body → save → preview → pub
 
   // 3. Save and wait for the save to settle (the polite status region shows
   //    "Saved." once `/api/cv` PATCH resolves).
-  await page.getByRole("button", { name: /^Save$/ }).click();
-  await expect(page.getByText("Saved.")).toBeVisible();
+  await saveCv(page);
 
   // The prose section is persisted to the canonical document with the marker body.
   const row = await db.cv.findUnique({ where: { userId: authedUserId } });

@@ -1,6 +1,10 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "ignore": ["scripts/hanko-kanji/generate.mjs"],
+  "ignore": [
+    "scripts/hanko-kanji/generate.mjs",
+    "src/lib/citeproc/worker/thread.mjs",
+    "tests/fixtures/citation-worker/*.mjs"
+  ],
   "ignoreDependencies": ["lint-staged"],
   "ignoreExportsUsedInFile": {
     "interface": true,

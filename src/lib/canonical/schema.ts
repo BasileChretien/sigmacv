@@ -591,7 +591,7 @@ const CvItemSchema = z.object({
     dataLinksCheckedAt: z.string().optional(),
     /**
      * ISO timestamp of the last data-links ATTEMPT on this work — stamped on
-     * every work the pass examined, including one whose Europe PMC data-links
+     * every work the pass examined, including one whose Europe PMC search or data-links
      * call failed or was skipped by the open circuit breaker. Only the ROTATION
      * reads it: {@link dataLinksCheckedAt} means a COMPLETED lookup, so without a
      * separate attempt stamp a work that fails on every call stays "never
