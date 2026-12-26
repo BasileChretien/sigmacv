@@ -1,0 +1,170 @@
+import { extendsDepositDoi } from "@/lib/canonical/builders/deposits";
+import type { CanonicalCv, CvItem, CvSection } from "@/lib/canonical/schema";
+
+/**
+ * A source that did not answer says nothing about the researcher's record, yet
+ * every client fails soft to an empty list, which the build reads as "no longer
+ * there". The clients therefore report a failure, and this step puts back what the
+ * previous document held from that source, curation included.
+ */
+
+/**
+ * The sources matched by the owner's own ORCID iD, by the key they are timed under,
+ * with the prefix of the item ids each one builds. The registries matched by name
+ * (UKRI, NIH, NSF, trials, EPO) are not covered.
+ */
+const ITEM_ID_PREFIX = {
+  datacite: "dataset:datacite:",
+  openaire: "dataset:openaire:",
+  dblp: "conference:dblp:",
+  "crossref.grants": "grant:crossref:",
+  "crossref.reviews": "peer-review:crossref:",
+  "orcid.positions": "position:orcid:",
+  "orcid.education": "education:orcid:",
+  "orcid.distinctions": "award:orcid:",
+  "orcid.invited": "talk:orcid:",
+  "orcid.service": "service:orcid:",
+  "orcid.peerReviews": "peer-review:orcid:",
+  "orcid.fundings": "grant:orcid:",
+  "orcid.patents": "patent:orcid:",
+} as const;
+
+export type KeptSource = keyof typeof ITEM_ID_PREFIX;
+
+/** A shorter title is too common to say that two records are the same output. */
+const MIN_TITLE_LENGTH = 15;
+
+const plain = (s: string | undefined): string =>
+  (s ?? "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+const doiOf = (it: CvItem): string => (it.csl?.DOI ?? it.meta.doi ?? "").toLowerCase();
+
+/**
+ * The titles an item may carry. An OpenAIRE entry holds its title only in its text,
+ * "<title>. <publisher> (<year>) [<type>]. <doi>": with and without the publisher,
+ * which the two sources may spell differently.
+ */
+function titlesOf(it: CvItem): string[] {
+  if (!it.id.startsWith(ITEM_ID_PREFIX.openaire)) return [plain(it.csl?.title)];
+  const head = (it.displayText ?? "").replace(/(?: \(\d{4}\))? \[[^\]]*\](?:\. https?:\S+)?$/, "");
+  const lastStop = head.lastIndexOf(". ");
+  return [plain(head), plain(lastStop > 0 ? head.slice(0, lastStop) : "")];
+}
+
+/** What identifies the kept items, to recognise another source's copy of one. */
+interface KeptKeys {
+  dois: ReadonlySet<string>;
+  awards: ReadonlySet<string>;
+  institutions: ReadonlySet<string>;
+  texts: readonly string[];
+}
+
+function keysOf(kept: readonly CvItem[]): KeptKeys {
+  const set = (values: string[]) => new Set(values.filter(Boolean));
+  return {
+    dois: set(kept.map(doiOf)),
+    awards: set(kept.map((it) => plain(it.meta.awardId))),
+    institutions: set(
+      kept.filter((it) => it.id.startsWith("position:")).map((it) => plain(it.meta.institution)),
+    ),
+    texts: kept.map((it) => plain(it.displayText)),
+  };
+}
+
+/**
+ * Whether a NEW item is another source's copy of a kept one, which comes through once
+ * the source that owns it is silent. The copy of a deposit may carry a sibling DOI or
+ * the DOI of one of its files, so those and its title count too. The title does not
+ * among the publications: a data paper is often titled like its dataset.
+ */
+function isCopyOfKept(it: CvItem, section: CvSection, keys: KeptKeys): boolean {
+  const doi = doiOf(it);
+  if (keys.dois.has(doi) || extendsDepositDoi(doi, keys.dois)) return true;
+  if (it.meta.awardId && keys.awards.has(plain(it.meta.awardId))) return true;
+  if (it.id.startsWith("position:openalex:")) {
+    return keys.institutions.has(plain(it.meta.institution));
+  }
+  if (section.type === "publications") return false;
+  return titlesOf(it).some(
+    (title) => title.length >= MIN_TITLE_LENGTH && keys.texts.some((text) => text.includes(title)),
+  );
+}
+
+/**
+ * `own` with the missing items of `before` (the section's previous items) put back,
+ * each right after the item it followed there. The built items keep the order the
+ * build gave them: their `order` was renumbered without the missing ones, so the two
+ * cannot be sorted together.
+ */
+function putBack(
+  own: readonly CvItem[],
+  before: readonly CvItem[],
+  isMissing: (it: CvItem) => boolean,
+): CvItem[] {
+  let items = [...own];
+  let previousIndex = -1;
+  for (const it of [...before].sort((a, b) => a.order - b.order)) {
+    const index = items.findIndex((x) => x.id === it.id);
+    if (index >= 0) {
+      previousIndex = index;
+    } else if (isMissing(it)) {
+      previousIndex += 1;
+      items = [...items.slice(0, previousIndex), it, ...items.slice(previousIndex)];
+    }
+  }
+  return items.map((it, order) => ({ ...it, order }));
+}
+
+/**
+ * `cv` with the items the previous document held from the `failed` sources put back
+ * where they were, and without the new copies of them other sources brought in.
+ * Returns `cv` itself when nothing failed or there is nothing to keep. A source that
+ * answered, even with nothing, is not concerned.
+ */
+export function keepItemsOfFailedSources(
+  cv: CanonicalCv,
+  previous: CanonicalCv | null | undefined,
+  failed: ReadonlySet<KeptSource>,
+): CanonicalCv {
+  if (!previous || failed.size === 0) return cv;
+  const prefixes = [...failed].map((source) => ITEM_ID_PREFIX[source]);
+  const isKept = (it: CvItem) =>
+    it.source !== "manual" && prefixes.some((prefix) => it.id.startsWith(prefix));
+  const kept = previous.sections.flatMap((s) => s.items).filter(isKept);
+  if (kept.length === 0) return cv;
+
+  const previousItems = previous.sections.flatMap((s) => s.items);
+  const previousIds = new Set(previousItems.map((it) => it.id));
+  // OpenAlex sometimes gives a work a new id: the build knows it again by its DOI.
+  const previousWorkDois = new Set(previousItems.filter((it) => it.csl).map(doiOf));
+  previousWorkDois.delete("");
+  const wasThere = (it: CvItem) =>
+    previousIds.has(it.id) || (!!it.csl && previousWorkDois.has(doiOf(it)));
+  const builtIds = new Set(cv.sections.flatMap((s) => s.items.map((it) => it.id)));
+  const keys = keysOf(kept);
+
+  const isMissing = (it: CvItem) => isKept(it) && !builtIds.has(it.id);
+  const sections = cv.sections.map((section) => {
+    const own = section.items.filter(
+      (it) =>
+        it.source === "manual" || wasThere(it) || isKept(it) || !isCopyOfKept(it, section, keys),
+    );
+    const before = previous.sections.find((s) => s.id === section.id)?.items ?? [];
+    if (!before.some(isMissing) && own.length === section.items.length) return section;
+    // Fewer entries reached the build than usual, so it ranked the new ones too high.
+    const arranged = [...own.filter(wasThere), ...own.filter((it) => !wasThere(it))];
+    return { ...section, items: putBack(arranged, before, isMissing) };
+  });
+  // A section the build left out whole is carried over by the build itself.
+  return {
+    ...cv,
+    sections,
+    provenance: {
+      ...cv.provenance,
+      sources: [...new Set([...cv.provenance.sources, ...kept.map((it) => it.source)])],
+    },
+  };
+}

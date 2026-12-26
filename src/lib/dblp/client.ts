@@ -46,7 +46,7 @@ async function resolvePid(orcid: string): Promise<string | null> {
     next: { revalidate: 86_400 },
     timeoutMs: 12_000,
   });
-  if (!res.ok) return null;
+  if (!res.ok) throw new Error(`DBLP iD lookup failed (${res.status})`);
   const data = JSON.parse(await res.text()) as {
     results?: { bindings?: unknown[] };
   };
@@ -102,7 +102,12 @@ function parseConferencePapers(xml: string): DblpConferencePaper[] {
   return out;
 }
 
-export async function fetchDblpConferencePapers(orcid: string): Promise<DblpConferencePaper[]> {
+/** Fails soft → []; `onFailure` tells a DBLP that did not answer from one with
+ *  nothing to list. */
+export async function fetchDblpConferencePapers(
+  orcid: string,
+  onFailure?: () => void,
+): Promise<DblpConferencePaper[]> {
   // Strict: the iD is interpolated into SPARQL below, so anything that is not a
   // checksum-valid ORCID is "no such person", never a query fragment.
   const bare = validOrcidOrNull(orcid);
@@ -115,13 +120,14 @@ export async function fetchDblpConferencePapers(orcid: string): Promise<DblpConf
       next: { revalidate: 86_400 },
       timeoutMs: 12_000,
     });
-    if (!res.ok) return [];
+    if (!res.ok) throw new Error(`DBLP record request failed (${res.status})`);
     const xml = await res.text();
     /* v8 ignore next -- defensive cap on a pathological response */
-    if (xml.length > MAX_BYTES) return [];
+    if (xml.length > MAX_BYTES) throw new Error("DBLP record too large");
     return parseConferencePapers(xml);
   } catch (err) {
     logger.warn("dblp.fetch_failed", { err });
+    onFailure?.();
     return [];
   }
 }
