@@ -7,7 +7,7 @@ import {
 
 const activity = (over: Partial<OnboardingActivity> = {}): OnboardingActivity => ({
   syncReport: false,
-  coachmark: false,
+  nextSteps: false,
   institution: false,
   indexing: false,
   ...over,
@@ -20,25 +20,25 @@ describe("selectOnboardingStep", () => {
 
   it("shows the highest-priority active prompt (sync report wins)", () => {
     expect(
-      selectOnboardingStep(activity({ syncReport: true, coachmark: true, institution: true })),
+      selectOnboardingStep(activity({ syncReport: true, nextSteps: true, institution: true })),
     ).toBe("syncReport");
   });
 
-  it("falls through to the coachmark when the sync report is inactive", () => {
-    expect(selectOnboardingStep(activity({ coachmark: true, institution: true }))).toBe(
-      "coachmark",
+  it("falls through to the nextSteps when the sync report is inactive", () => {
+    expect(selectOnboardingStep(activity({ nextSteps: true, institution: true }))).toBe(
+      "nextSteps",
     );
   });
 
   it("the institution ask is last: it shows only when nothing else is on screen", () => {
     expect(selectOnboardingStep(activity({ institution: true }))).toBe("institution");
-    expect(selectOnboardingStep(activity({ coachmark: true }))).toBe("coachmark");
+    expect(selectOnboardingStep(activity({ nextSteps: true }))).toBe("nextSteps");
   });
 
-  it("documents the priority order: sync report → coachmark → institution", () => {
+  it("documents the priority order: sync report → nextSteps → institution", () => {
     expect([...ONBOARDING_PRIORITY]).toEqual([
       "syncReport",
-      "coachmark",
+      "nextSteps",
       "indexing",
       "institution",
     ]);

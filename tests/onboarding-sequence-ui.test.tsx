@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import CvWorkspace from "@/components/CvWorkspace";
-import { COACHMARK_DISMISS_KEY } from "@/components/DisambiguationCoachmark";
+import { NEXT_STEPS_DISMISS_KEY } from "@/components/NextSteps";
 import { CanonicalCvSchema, type CanonicalCv } from "@/lib/canonical/schema";
 import { NO_INSTITUTION_PAGE } from "@/lib/cv/institutionConsent";
 import type { SyncReport } from "@/lib/cv/syncReport";
@@ -67,27 +67,107 @@ const baseProps = {
 };
 
 describe("CvWorkspace — onboarding prompts show one at a time", () => {
-  it("shows only the sync-report banner first (coachmark + nudge held back)", async () => {
+  it("shows only the sync-report banner first (next steps + nudge held back)", async () => {
     render(<CvWorkspace {...baseProps} />);
     await waitFor(() => expect(document.querySelector(".sync-report-banner")).toBeTruthy());
-    expect(document.querySelector(".coachmark")).toBeNull();
+    expect(document.querySelector(".next-steps")).toBeNull();
     expect(document.querySelector(".publish-nudge")).toBeNull();
   });
 
-  it("advances sync-report → coachmark, then stops (no publish nudge in onboarding)", async () => {
+  it("advances sync-report → next steps, then stops (no publish nudge in onboarding)", async () => {
     render(<CvWorkspace {...baseProps} />);
-    // 1) sync report → dismiss → coachmark appears
+    // 1) sync report → dismiss → next steps appears
     await waitFor(() => expect(document.querySelector(".sync-report-banner")).toBeTruthy());
     fireEvent.click(screen.getByLabelText("Dismiss"));
-    await waitFor(() => expect(document.querySelector(".coachmark")).toBeTruthy());
+    await waitFor(() => expect(document.querySelector(".next-steps")).toBeTruthy());
     expect(document.querySelector(".sync-report-banner")).toBeNull();
     expect(document.querySelector(".publish-nudge")).toBeNull();
 
-    // 2) coachmark → dismiss → no further prompt; the publish nudge is no longer
+    // 2) next steps → dismiss → no further prompt; the publish nudge is no longer
     //    part of onboarding (it now fires after a successful export instead).
-    fireEvent.click(screen.getByText("Got it"));
-    await waitFor(() => expect(document.querySelector(".coachmark")).toBeNull());
+    fireEvent.click(screen.getByText("Close"));
+    await waitFor(() => expect(document.querySelector(".next-steps")).toBeNull());
     expect(document.querySelector(".publish-nudge")).toBeNull();
+  });
+});
+
+describe("CvWorkspace — the first-visit steps", () => {
+  const firstVisit = { ...baseProps, initialSyncReport: { ...CHANGED_REPORT, initial: true } };
+  const card = () => document.querySelector<HTMLElement>(".next-steps");
+
+  it("come before the first import's own report", async () => {
+    render(<CvWorkspace {...firstVisit} />);
+    await waitFor(() => expect(card()).toBeTruthy());
+    expect(document.querySelector(".sync-report-banner")).toBeNull();
+    fireEvent.click(screen.getByText("Close"));
+    await waitFor(() => expect(document.querySelector(".sync-report-banner")).toBeTruthy());
+    expect(card()).toBeNull();
+  });
+
+  it("open the place where each step is done", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    render(<CvWorkspace {...firstVisit} />);
+    await waitFor(() => expect(card()).toBeTruthy());
+    const tab = (part: string) => document.querySelector(`#cv-part-tab-${part}`);
+    fireEvent.click(screen.getByText("See my entries"));
+    expect(tab("content")?.getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByText("Open Design"));
+    expect(tab("design")?.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("design"));
+    fireEvent.click(screen.getByText("Go to download"));
+    expect(document.activeElement).toBe(document.querySelector(".export-btn"));
+    expect(document.querySelector(".export-split.publish-toggle-highlight")).toBeTruthy();
+  });
+
+  it("focus the format list while the export button is disabled by a sync", async () => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(() => new Promise<Response>(() => {})) as typeof fetch;
+    try {
+      render(<CvWorkspace {...firstVisit} autoSyncOnLoad />);
+      await waitFor(() => expect(card()).toBeTruthy());
+      const button = document.querySelector<HTMLButtonElement>(".export-btn");
+      await waitFor(() => expect(button?.disabled).toBe(true));
+      fireEvent.click(screen.getByText("Go to download"));
+      expect(document.activeElement).toBe(document.querySelector(".export-format"));
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("do not hold back the import report when storage cannot be read", async () => {
+    const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    try {
+      render(<CvWorkspace {...firstVisit} />);
+      await waitFor(() => expect(document.querySelector(".sync-report-banner")).toBeTruthy());
+      expect(card()).toBeNull();
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it("name what needs a decision, and ask nothing when nothing does", async () => {
+    const { unmount } = render(<CvWorkspace {...firstVisit} />);
+    await waitFor(() => expect(card()?.textContent).toContain("Nothing stands out"));
+    expect(card()?.textContent).toContain("“Not mine”");
+    unmount();
+    const cv = makeCv();
+    const [section] = cv.sections;
+    const flagged = {
+      ...cv,
+      sections: [
+        {
+          ...section!,
+          items: section!.items.map((i) => ({
+            ...i,
+            meta: { ...i.meta, reviewFlag: "likely-misattributed" as const },
+          })),
+        },
+      ],
+    };
+    render(<CvWorkspace {...firstVisit} initialCv={flagged} />);
+    await waitFor(() => expect(card()?.textContent).toContain("need your decision: 1"));
   });
 });
 
@@ -109,17 +189,17 @@ describe("CvWorkspace — the institution ask is last, and never stacks", () => 
   };
   const askCard = () => screen.queryByRole("region", { name: /list yourself under/i });
 
-  it("waits for the coachmark, then asks", async () => {
+  it("waits for the next steps, then asks", async () => {
     render(<CvWorkspace {...listable} />);
-    // The coachmark is the higher-priority step: the ask waits.
-    await waitFor(() => expect(document.querySelector(".coachmark")).toBeTruthy());
+    // The next steps is the higher-priority step: the ask waits.
+    await waitFor(() => expect(document.querySelector(".next-steps")).toBeTruthy());
     expect(askCard()).toBeNull();
-    fireEvent.click(screen.getByText("Got it"));
+    fireEvent.click(screen.getByText("Close"));
     await waitFor(() => expect(askCard()).not.toBeNull());
   });
 
   it("never opens the research panel by itself, and waits while the person has it open", async () => {
-    window.localStorage.setItem(COACHMARK_DISMISS_KEY, "1");
+    window.localStorage.setItem(NEXT_STEPS_DISMISS_KEY, "1");
     render(<CvWorkspace {...listable} researchEnabled />);
     // The study is open, yet nothing about it shows up on its own: the ask is free.
     await waitFor(() => expect(askCard()).not.toBeNull());
@@ -135,7 +215,7 @@ describe("CvWorkspace — the institution ask is last, and never stacks", () => 
   });
 
   it("never stacks on a freeze request carried in the URL", async () => {
-    window.localStorage.setItem(COACHMARK_DISMISS_KEY, "1");
+    window.localStorage.setItem(NEXT_STEPS_DISMISS_KEY, "1");
     window.history.replaceState(null, "", "/cv?freeze=erc&preset=hiring");
     render(<CvWorkspace {...listable} />);
     await waitFor(() =>
@@ -186,8 +266,8 @@ describe("CvWorkspace — publish nudge fires after a document export", () => {
 
   it("surfaces the publish nudge after a successful PDF export, when unpublished", async () => {
     // Quiet the onboarding prompts so the nudge isn't held back: no sync changes,
-    // coachmark already dismissed.
-    window.localStorage.setItem(COACHMARK_DISMISS_KEY, "1");
+    // next steps already dismissed.
+    window.localStorage.setItem(NEXT_STEPS_DISMISS_KEY, "1");
     render(
       <CvWorkspace
         {...baseProps}
@@ -205,8 +285,41 @@ describe("CvWorkspace — publish nudge fires after a document export", () => {
     });
   });
 
+  it("shows it to a new user too, in place of the prompts still open", async () => {
+    render(<CvWorkspace {...baseProps} />);
+    await waitFor(() => expect(document.querySelector(".sync-report-banner")).toBeTruthy());
+    fireEvent.click(document.querySelector(".export-btn") as HTMLButtonElement);
+    await waitFor(() => expect(document.querySelector(".publish-nudge")).toBeTruthy());
+    expect(document.querySelector(".sync-report-banner")).toBeNull();
+    // Answered, it gives way to the banner; the first-visit steps are done.
+    fireEvent.click(screen.getByText("Not now"));
+    await waitFor(() => expect(document.querySelector(".sync-report-banner")).toBeTruthy());
+    expect(window.localStorage.getItem(NEXT_STEPS_DISMISS_KEY)).toBe("1");
+  });
+
+  it("leaves the open prompts alone when the nudge was already answered", async () => {
+    window.localStorage.setItem("sigmacv:publish-nudge-dismissed-v2", "1");
+    render(<CvWorkspace {...baseProps} />);
+    await waitFor(() => expect(document.querySelector(".sync-report-banner")).toBeTruthy());
+    fireEvent.click(document.querySelector(".export-btn") as HTMLButtonElement);
+    await waitFor(() => expect(window.localStorage.getItem(NEXT_STEPS_DISMISS_KEY)).toBe("1"));
+    expect(document.querySelector(".publish-nudge")).toBeNull();
+    expect(document.querySelector(".sync-report-banner")).toBeTruthy();
+  });
+
+  it("ends the first-visit steps on a funder format, without offering a page", async () => {
+    render(<CvWorkspace {...baseProps} initialSyncReport={{ ...CHANGED_REPORT, initial: true }} />);
+    await waitFor(() => expect(document.querySelector(".next-steps")).toBeTruthy());
+    fireEvent.change(document.querySelector(".export-format") as HTMLSelectElement, {
+      target: { value: "erc" },
+    });
+    fireEvent.click(document.querySelector(".export-btn") as HTMLButtonElement);
+    await waitFor(() => expect(document.querySelector(".next-steps")).toBeNull());
+    expect(document.querySelector(".publish-nudge")).toBeNull();
+  });
+
   it("does NOT arm the nudge for a raw-data export (e.g. JSON)", async () => {
-    window.localStorage.setItem(COACHMARK_DISMISS_KEY, "1");
+    window.localStorage.setItem(NEXT_STEPS_DISMISS_KEY, "1");
     render(
       <CvWorkspace
         {...baseProps}
