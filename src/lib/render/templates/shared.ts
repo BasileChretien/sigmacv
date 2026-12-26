@@ -557,6 +557,12 @@ export function commonCss(theme: TemplateTheme): string {
   .cv-coauthors-list { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 0.2rem 0.85rem; font-size: 0.78rem; }
   .cv-coauthors-list a { color: var(--cv-accent); text-decoration: none; }
   a { color: inherit; }
+  /* On screen, a link inside running text needs more than its colour to be seen
+     (WCAG 1.4.1). Print keeps its own rules below; a template or public style that
+     marks its links another way overrides this. */
+  @media screen {
+    ol.cv-bib > li a:where(:not(.cv-ror-link, .cv-entry-url, .cv-badge, .cv-itemtools *)), .cv-attribution a, .cv-public-evaluations a, .cv-software-details a, .cv-datalinks a { text-decoration: underline; text-underline-offset: 0.15em; }
+  }
   /* A visible keyboard-focus ring for every link on the public page + document.
      Uses outline (not box-shadow) so it can't be clipped by an overflow/transform/
      backdrop-filter ancestor on the animated styles, where the UA default ring is
