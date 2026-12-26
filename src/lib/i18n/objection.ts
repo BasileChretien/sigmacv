@@ -57,7 +57,7 @@ const OBJECTION_I18N: Record<Locale, ObjectionStrings> = {
       "From now on, the automatic preview of your ORCID iD is answered as if no public record existed. SigmaCV created no account. To show it again, sign in and switch it back on in your account settings, or email privacy@sigmacv.org.",
     doneFailedHeading: "We couldn't record your objection",
     doneFailedBody:
-      "The verification at ORCID did not complete, or the iD could not be read. Nothing was stored. You can try again, or email privacy@sigmacv.org with your ORCID iD.",
+      "The verification at ORCID did not complete, or the iD could not be read. This attempt changed nothing. You can try again, or email privacy@sigmacv.org with your ORCID iD.",
     doneUnavailableHeading: "Objections are not available on this instance yet",
     doneUnavailableBody:
       "This SigmaCV instance has no objection key configured. Email privacy@sigmacv.org with your ORCID iD and we will exclude it by hand.",
@@ -87,7 +87,7 @@ const OBJECTION_I18N: Record<Locale, ObjectionStrings> = {
       "从现在起，您 ORCID iD 的自动预览将按“不存在公开记录”处理。SigmaCV 未创建任何账户。若要重新显示，请登录并在账户设置中重新开启，或发送邮件至 privacy@sigmacv.org。",
     doneFailedHeading: "我们无法记录您的反对",
     doneFailedBody:
-      "ORCID 的核实未完成，或无法读取 iD。未存储任何内容。您可以重试，或将您的 ORCID iD 发送至 privacy@sigmacv.org。",
+      "ORCID 的核实未完成，或无法读取 iD。本次尝试未更改任何内容。您可以重试，或将您的 ORCID iD 发送至 privacy@sigmacv.org。",
     doneUnavailableHeading: "此实例暂不支持反对功能",
     doneUnavailableBody:
       "此 SigmaCV 实例尚未配置反对密钥。请将您的 ORCID iD 发送至 privacy@sigmacv.org，我们将手动排除。",
@@ -120,7 +120,7 @@ const OBJECTION_I18N: Record<Locale, ObjectionStrings> = {
       "A partir de ahora, la vista previa automática de tu ORCID iD se responde como si no existiera ningún registro público. SigmaCV no ha creado ninguna cuenta. Para volver a mostrarla, inicia sesión y actívala en los ajustes de tu cuenta, o escribe a privacy@sigmacv.org.",
     doneFailedHeading: "No hemos podido registrar tu oposición",
     doneFailedBody:
-      "La verificación en ORCID no se completó, o no se pudo leer el iD. No se ha almacenado nada. Puedes intentarlo de nuevo o escribir a privacy@sigmacv.org con tu ORCID iD.",
+      "La verificación en ORCID no se completó, o no se pudo leer el iD. Este intento no ha cambiado nada. Puedes intentarlo de nuevo o escribir a privacy@sigmacv.org con tu ORCID iD.",
     doneUnavailableHeading: "Las oposiciones aún no están disponibles en esta instancia",
     doneUnavailableBody:
       "Esta instancia de SigmaCV no tiene configurada una clave de oposición. Escribe a privacy@sigmacv.org con tu ORCID iD y lo excluiremos manualmente.",
@@ -153,7 +153,7 @@ const OBJECTION_I18N: Record<Locale, ObjectionStrings> = {
       "Désormais, l'aperçu automatique de votre ORCID iD est traité comme s'il n'existait aucune notice publique. SigmaCV n'a créé aucun compte. Pour l'afficher de nouveau, connectez-vous et réactivez-le dans les réglages de votre compte, ou écrivez à privacy@sigmacv.org.",
     doneFailedHeading: "Nous n'avons pas pu enregistrer votre opposition",
     doneFailedBody:
-      "La vérification chez ORCID n'a pas abouti, ou l'iD n'a pas pu être lu. Rien n'a été enregistré. Vous pouvez réessayer, ou écrire à privacy@sigmacv.org avec votre ORCID iD.",
+      "La vérification chez ORCID n'a pas abouti, ou l'iD n'a pas pu être lu. Cette tentative n'a rien changé. Vous pouvez réessayer, ou écrire à privacy@sigmacv.org avec votre ORCID iD.",
     doneUnavailableHeading: "Les oppositions ne sont pas encore disponibles sur cette instance",
     doneUnavailableBody:
       "Cette instance de SigmaCV n'a pas de clé d'opposition configurée. Écrivez à privacy@sigmacv.org avec votre ORCID iD et nous l'exclurons manuellement.",
@@ -186,7 +186,7 @@ const OBJECTION_I18N: Record<Locale, ObjectionStrings> = {
       "Ab jetzt wird die automatische Vorschau Ihrer ORCID iD so beantwortet, als gäbe es keinen öffentlichen Nachweis. SigmaCV hat kein Konto angelegt. Um sie wieder anzuzeigen, melden Sie sich an und schalten Sie sie in den Kontoeinstellungen wieder ein, oder schreiben Sie an privacy@sigmacv.org.",
     doneFailedHeading: "Wir konnten Ihren Widerspruch nicht erfassen",
     doneFailedBody:
-      "Die Bestätigung bei ORCID wurde nicht abgeschlossen, oder die iD konnte nicht gelesen werden. Nichts wurde gespeichert. Sie können es erneut versuchen oder mit Ihrer ORCID iD an privacy@sigmacv.org schreiben.",
+      "Die Bestätigung bei ORCID wurde nicht abgeschlossen, oder die iD konnte nicht gelesen werden. Dieser Versuch hat nichts geändert. Sie können es erneut versuchen oder mit Ihrer ORCID iD an privacy@sigmacv.org schreiben.",
     doneUnavailableHeading: "Widersprüche sind auf dieser Instanz noch nicht verfügbar",
     doneUnavailableBody:
       "Für diese SigmaCV-Instanz ist kein Widerspruchsschlüssel konfiguriert. Schreiben Sie mit Ihrer ORCID iD an privacy@sigmacv.org, und wir schließen sie von Hand aus.",
@@ -219,7 +219,7 @@ const OBJECTION_I18N: Record<Locale, ObjectionStrings> = {
       "今後、ご自身の ORCID iD の自動プレビューは「公開記録なし」として扱われます。SigmaCV はアカウントを作成していません。再び表示するには、ログインしてアカウント設定で有効に戻すか、privacy@sigmacv.org までご連絡ください。",
     doneFailedHeading: "異議を記録できませんでした",
     doneFailedBody:
-      "ORCID での確認が完了しなかったか、iD を読み取れませんでした。何も保存されていません。もう一度お試しいただくか、ORCID iD を添えて privacy@sigmacv.org までご連絡ください。",
+      "ORCID での確認が完了しなかったか、iD を読み取れませんでした。今回の操作では何も変更されていません。もう一度お試しいただくか、ORCID iD を添えて privacy@sigmacv.org までご連絡ください。",
     doneUnavailableHeading: "このインスタンスでは異議申し立てはまだ利用できません",
     doneUnavailableBody:
       "この SigmaCV インスタンスには異議申し立て用の鍵が設定されていません。ORCID iD を添えて privacy@sigmacv.org までご連絡いただければ、手動で除外します。",
@@ -252,7 +252,7 @@ const OBJECTION_I18N: Record<Locale, ObjectionStrings> = {
       "A partir de agora, a prévia automática do seu ORCID iD é respondida como se não existisse registro público. O SigmaCV não criou nenhuma conta. Para exibi-la novamente, faça login e reative-a nas configurações da conta, ou escreva para privacy@sigmacv.org.",
     doneFailedHeading: "Não conseguimos registrar sua oposição",
     doneFailedBody:
-      "A confirmação no ORCID não foi concluída, ou o iD não pôde ser lido. Nada foi armazenado. Você pode tentar de novo ou escrever para privacy@sigmacv.org com o seu ORCID iD.",
+      "A confirmação no ORCID não foi concluída, ou o iD não pôde ser lido. Esta tentativa não alterou nada. Você pode tentar de novo ou escrever para privacy@sigmacv.org com o seu ORCID iD.",
     doneUnavailableHeading: "Oposições ainda não estão disponíveis nesta instância",
     doneUnavailableBody:
       "Esta instância do SigmaCV não tem uma chave de oposição configurada. Escreva para privacy@sigmacv.org com o seu ORCID iD e faremos a exclusão manualmente.",
@@ -285,7 +285,7 @@ const OBJECTION_I18N: Record<Locale, ObjectionStrings> = {
       "D'ora in poi l'anteprima automatica del tuo ORCID iD viene trattata come se non esistesse alcuna registrazione pubblica. SigmaCV non ha creato alcun account. Per mostrarla di nuovo, accedi e riattivala nelle impostazioni dell'account, oppure scrivi a privacy@sigmacv.org.",
     doneFailedHeading: "Non siamo riusciti a registrare la tua opposizione",
     doneFailedBody:
-      "La verifica su ORCID non è stata completata, o l'iD non è stato letto. Non è stato memorizzato nulla. Puoi riprovare, oppure scrivere a privacy@sigmacv.org con il tuo ORCID iD.",
+      "La verifica su ORCID non è stata completata, o l'iD non è stato letto. Questo tentativo non ha modificato nulla. Puoi riprovare, oppure scrivere a privacy@sigmacv.org con il tuo ORCID iD.",
     doneUnavailableHeading: "Le opposizioni non sono ancora disponibili su questa istanza",
     doneUnavailableBody:
       "Questa istanza di SigmaCV non ha una chiave di opposizione configurata. Scrivi a privacy@sigmacv.org con il tuo ORCID iD e lo escluderemo manualmente.",
@@ -317,7 +317,7 @@ const OBJECTION_I18N: Record<Locale, ObjectionStrings> = {
       "이제부터 본인 ORCID iD의 자동 미리보기는 공개 기록이 없는 것처럼 처리됩니다. SigmaCV는 계정을 만들지 않았습니다. 다시 표시하려면 로그인하여 계정 설정에서 다시 켜거나 privacy@sigmacv.org로 이메일을 보내 주십시오.",
     doneFailedHeading: "이의를 기록하지 못했습니다",
     doneFailedBody:
-      "ORCID 확인이 완료되지 않았거나 iD를 읽을 수 없었습니다. 아무것도 저장되지 않았습니다. 다시 시도하거나 ORCID iD를 첨부하여 privacy@sigmacv.org로 보내 주십시오.",
+      "ORCID 확인이 완료되지 않았거나 iD를 읽을 수 없었습니다. 이번 시도로 변경된 내용은 없습니다. 다시 시도하거나 ORCID iD를 첨부하여 privacy@sigmacv.org로 보내 주십시오.",
     doneUnavailableHeading: "이 인스턴스에서는 아직 이의 제기를 이용할 수 없습니다",
     doneUnavailableBody:
       "이 SigmaCV 인스턴스에는 이의 제기 키가 설정되어 있지 않습니다. ORCID iD를 첨부하여 privacy@sigmacv.org로 보내 주시면 수동으로 제외하겠습니다.",
@@ -350,7 +350,7 @@ const OBJECTION_I18N: Record<Locale, ObjectionStrings> = {
       "Отныне автоматический предпросмотр вашего ORCID iD обрабатывается так, будто открытой записи не существует. SigmaCV не создал учётную запись. Чтобы снова показывать его, войдите и включите его в настройках учётной записи или напишите на privacy@sigmacv.org.",
     doneFailedHeading: "Нам не удалось зарегистрировать ваше возражение",
     doneFailedBody:
-      "Подтверждение на ORCID не завершилось, или iD не удалось прочитать. Ничего не сохранено. Попробуйте ещё раз или напишите на privacy@sigmacv.org с указанием вашего ORCID iD.",
+      "Подтверждение на ORCID не завершилось, или iD не удалось прочитать. Эта попытка ничего не изменила. Попробуйте ещё раз или напишите на privacy@sigmacv.org с указанием вашего ORCID iD.",
     doneUnavailableHeading: "Возражения на этом экземпляре пока недоступны",
     doneUnavailableBody:
       "На этом экземпляре SigmaCV не настроен ключ для возражений. Напишите на privacy@sigmacv.org с указанием вашего ORCID iD, и мы исключим его вручную.",
