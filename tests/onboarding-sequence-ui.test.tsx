@@ -118,6 +118,34 @@ describe("CvWorkspace — the first-visit steps", () => {
     expect(document.activeElement).toBe(document.querySelector(".export-btn"));
   });
 
+  it("focus the format list while the export button is disabled by a sync", async () => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(() => new Promise<Response>(() => {})) as typeof fetch;
+    try {
+      render(<CvWorkspace {...firstVisit} autoSyncOnLoad />);
+      await waitFor(() => expect(card()).toBeTruthy());
+      const button = document.querySelector<HTMLButtonElement>(".export-btn");
+      await waitFor(() => expect(button?.disabled).toBe(true));
+      fireEvent.click(screen.getByText("Go to download"));
+      expect(document.activeElement).toBe(document.querySelector(".export-format"));
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("do not hold back the import report when storage cannot be read", async () => {
+    const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    try {
+      render(<CvWorkspace {...firstVisit} />);
+      await waitFor(() => expect(document.querySelector(".sync-report-banner")).toBeTruthy());
+      expect(card()).toBeNull();
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it("name what needs a decision, and ask nothing when nothing does", async () => {
     const { unmount } = render(<CvWorkspace {...firstVisit} />);
     await waitFor(() => expect(card()?.textContent).toContain("Nothing stands out"));

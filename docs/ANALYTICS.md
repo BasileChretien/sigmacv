@@ -453,6 +453,7 @@ path):
 | `Template`             | `template` (classic/modern/…)                                                                | a different template is selected                                                       |
 | `PublicStyle`          | `style` (public-page style id)                                                               | a different public-page style is selected                                              |
 | `Publish`              | `indexable` (bool)                                                                           | a public page is published                                                             |
+| `Next step`            | `action` (check / design / export)                                                           | a step of the first-visit card is used                                                 |
 | `Publish nudge`        | `action`                                                                                     | the post-export publish nudge is followed                                              |
 | `Badge snippet copied` | `format`                                                                                     | a Living-CV badge snippet is copied                                                    |
 

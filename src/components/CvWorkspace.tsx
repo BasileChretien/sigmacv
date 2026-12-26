@@ -25,7 +25,7 @@ import { isIndexingPromptDismissed, shouldOfferIndexingPrompt } from "@/lib/cv/i
 import CvEditor, { type CvEditorHandle } from "./CvEditor";
 import CvPreview from "./CvPreview";
 import NextSteps, {
-  NEXT_STEPS_DISMISS_KEY,
+  isNextStepsDismissed,
   dismissNextSteps,
   type NextStepAction,
 } from "./NextSteps";
@@ -468,11 +468,12 @@ export default function CvWorkspace({
         return null;
       }
     };
-    const nextSteps = hasPublications && read(NEXT_STEPS_DISMISS_KEY) !== "1";
+    const nextSteps = hasPublications && !isNextStepsDismissed();
     setActiveOnboarding(
       selectOnboardingStep({
-        // The first import's report only says how many entries came in, and the
-        // next steps say what to do with them: on a first visit they go first.
+        // On a first visit the next steps say what to do with the entries; the
+        // first import's report (counts, and per-source review links) follows
+        // once they are closed.
         syncReport:
           !!syncReport &&
           !(syncReport.initial && nextSteps) &&
@@ -565,7 +566,10 @@ export default function CvWorkspace({
   // The first-visit steps open the place where each one is done.
   const handleNextStep = useCallback((action: NextStepAction) => {
     if (action === "export") {
-      document.querySelector<HTMLButtonElement>(".export-btn")?.focus();
+      // The button is disabled during a save or a sync, and then cannot take the
+      // focus; the format list beside it always can.
+      const button = document.querySelector<HTMLButtonElement>(".export-btn:enabled");
+      (button ?? document.querySelector<HTMLElement>(".export-format"))?.focus();
       return;
     }
     setPane("editor");

@@ -37,4 +37,25 @@ test("first visit → the steps open Content and Design → an export brings the
   await page.reload();
   await expect(page.locator(".export-btn")).toBeVisible();
   await expect(steps).toHaveCount(0);
+  await page.locator(".export-format").selectOption("latex");
+  await Promise.all([page.waitForEvent("download"), page.locator(".export-btn").click()]);
+  await expect(page.locator(".export-btn")).toBeEnabled();
+  await expect(offer).toHaveCount(0);
+});
+
+test("on a phone the steps leave room for the editor and bring it back from the preview", async ({
+  page,
+  authedUserId,
+}) => {
+  expect(authedUserId).toBeTruthy();
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("/cv");
+  const steps = page.locator(".next-steps");
+  await expect(steps).toBeVisible({ timeout: 15_000 });
+  expect((await steps.boundingBox())?.height).toBeLessThan(210);
+
+  await page.locator(".pane-tab").last().click();
+  await expect(page.locator("#cv-part-tab-design")).toBeHidden();
+  await steps.getByRole("button", { name: "Open Design" }).click();
+  await expect(page.locator("#cv-part-tab-design")).toBeFocused();
 });

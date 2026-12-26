@@ -18,7 +18,7 @@ export type OnboardingStep = "syncReport" | "nextSteps" | "indexing" | "institut
 
 /**
  * Priority order, highest first:
- *  1. `syncReport`  — what the latest sync changed the most timely,
+ *  1. `syncReport`  — what the latest sync changed: the most timely,
  *     "here's what just happened" context. On a first visit the host holds the
  *     first import's report back until the next steps are closed.
  *  2. `nextSteps`   — the first-visit card: check, choose a layout, download.

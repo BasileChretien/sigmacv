@@ -12,12 +12,22 @@ import { nextStepsStrings } from "@/lib/i18n/nextSteps";
  *  coachmark), so nobody who closed that hint sees a first-visit card again. */
 export const NEXT_STEPS_DISMISS_KEY = "sigmacv:coachmarkDismissed";
 
+/** Whether the first visit is over in this browser. Unreadable storage counts as
+ *  over: the card could never be closed for good, and must not hold back others. */
+export function isNextStepsDismissed(): boolean {
+  try {
+    return window.localStorage.getItem(NEXT_STEPS_DISMISS_KEY) === "1";
+  } catch {
+    return true;
+  }
+}
+
 /** Remember, in this browser, that the first visit is over. */
 export function dismissNextSteps(): void {
   try {
     window.localStorage.setItem(NEXT_STEPS_DISMISS_KEY, "1");
   } catch {
-    /* storage unavailable: the card returns on the next visit */
+    /* not writable (a full quota, say): the card returns on the next visit */
   }
 }
 
@@ -51,13 +61,7 @@ export default function NextSteps({
 }: NextStepsProps) {
   const [dismissed, setDismissed] = useState(true);
 
-  useEffect(() => {
-    try {
-      setDismissed(window.localStorage.getItem(NEXT_STEPS_DISMISS_KEY) === "1");
-    } catch {
-      /* storage unavailable: leave it hidden */
-    }
-  }, []);
+  useEffect(() => setDismissed(isNextStepsDismissed()), []);
 
   if (suppressed || !show || dismissed) return null;
 
