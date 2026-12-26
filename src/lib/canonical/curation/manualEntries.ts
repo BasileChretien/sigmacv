@@ -18,7 +18,7 @@ import { mapSection, bareDoi } from "./shared";
 /**
  * Add a user-authored ("manual") item to the section of the given type, creating
  * that section if it doesn't exist yet. Manual items are preserved across
- * OpenAlex/ORCID re-syncs (see build.ts `previousManualItems`). The caller
+ * OpenAlex/ORCID re-syncs (see `previousManualItems` in builders/carryOver.ts). The caller
  * supplies a stable unique id (e.g. `position:manual:<uuid>`).
  */
 export function addManualEntry(
