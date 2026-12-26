@@ -24,6 +24,8 @@ test("first visit → the steps open Content and Design → an export brings the
 
   await steps.getByRole("button", { name: "Go to download" }).click();
   await expect(page.locator(".export-btn")).toBeFocused();
+  // A browser draws no focus ring after a mouse click: the ring is ours.
+  await expect(page.locator(".export-split")).not.toHaveCSS("box-shadow", "none");
   await page.locator(".export-format").selectOption("latex");
   await Promise.all([page.waitForEvent("download"), page.locator(".export-btn").click()]);
 
@@ -61,5 +63,5 @@ test("on a phone the steps leave room for the editor and bring it back from the 
 
   // Held sideways it is wider than the phone breakpoint, but lower than ever.
   await page.setViewportSize({ width: 844, height: 390 });
-  expect((await steps.boundingBox())?.height).toBeLessThan(170);
+  expect((await steps.boundingBox())?.height).toBeLessThan(130);
 });

@@ -3576,6 +3576,9 @@ button.cv-review-badge.is-duplicate[aria-expanded="true"] {
   margin: 0;
   font-size: var(--text-base);
 }
+.next-steps-head .link-btn {
+  flex: none;
+}
 .next-steps-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -3603,8 +3606,8 @@ button.cv-review-badge.is-duplicate[aria-expanded="true"] {
   font-size: var(--text-xs);
 }
 /* The editor below gets whatever height the card leaves: one line per step on a
-   phone, held either way, keeping only the text that says what needs a decision. */
-@media (max-width: 720px), (max-height: 500px) {
+   phone, keeping only the text that says what needs a decision. */
+@media (max-width: 720px) {
   .next-steps {
     margin: 0 var(--space-3) var(--space-2);
     padding: var(--space-2) var(--space-3);
@@ -3626,6 +3629,19 @@ button.cv-review-badge.is-duplicate[aria-expanded="true"] {
     margin: 0;
   }
   .next-steps-list li:not(:first-child) p {
+    display: none;
+  }
+}
+/* A phone held sideways: three columns fit, but the height is scarcer still. */
+@media (min-width: 721px) and (max-height: 500px) {
+  .next-steps {
+    margin-bottom: var(--space-2);
+    padding: var(--space-1) var(--space-3) var(--space-2);
+  }
+  .next-steps-list {
+    margin-top: var(--space-1);
+  }
+  .next-steps-list p {
     display: none;
   }
 }
@@ -4754,6 +4770,8 @@ button.cv-review-badge.is-duplicate[aria-expanded="true"] {
 }
 .publish-toggle-highlight {
   border-radius: var(--radius-sm);
+  /* Also there when reduced motion takes the pulse away. */
+  box-shadow: 0 0 0 3px var(--accent);
   animation: publish-toggle-pulse 0.6s ease-in-out 2;
 }
 

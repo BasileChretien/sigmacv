@@ -580,6 +580,7 @@ export default function CvWorkspace({
   }, []);
 
   // The first-visit steps open the place where each one is done.
+  const highlightTimer = useRef<number | undefined>(undefined);
   const handleNextStep = useCallback((action: NextStepAction) => {
     if (action === "export") {
       // The button is disabled during a save or a sync, and then cannot take the
@@ -587,9 +588,17 @@ export default function CvWorkspace({
       const button = document.querySelector<HTMLButtonElement>(".export-btn:enabled");
       (button ?? document.querySelector<HTMLElement>(".export-format"))?.focus();
       // Browsers draw no focus ring after a click, so point at the controls too.
-      const controls = document.querySelector(".export-split");
-      controls?.classList.add("publish-toggle-highlight");
-      window.setTimeout(() => controls?.classList.remove("publish-toggle-highlight"), HIGHLIGHT_MS);
+      // Taking the class off first replays the pulse on a second click.
+      const controls = document.querySelector<HTMLElement>(".export-split");
+      if (!controls) return;
+      window.clearTimeout(highlightTimer.current);
+      controls.classList.remove("publish-toggle-highlight");
+      void controls.offsetWidth;
+      controls.classList.add("publish-toggle-highlight");
+      highlightTimer.current = window.setTimeout(
+        () => controls.classList.remove("publish-toggle-highlight"),
+        HIGHLIGHT_MS,
+      );
       return;
     }
     setPane("editor");
