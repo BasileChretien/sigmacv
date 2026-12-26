@@ -12,8 +12,6 @@ interface PopoverProps {
   trigger: ReactNode;
   /** Trigger button class (defaults to a ghost button). */
   triggerClassName?: string;
-  /** Accessible name for the trigger (use when the trigger is icon-only). */
-  triggerAriaLabel?: string;
   triggerTitle?: string;
   /** Accessible name for the dialog panel. */
   panelLabel: string;
@@ -45,7 +43,6 @@ export default function Popover({
   locale,
   trigger,
   triggerClassName,
-  triggerAriaLabel,
   triggerTitle,
   panelLabel,
   panelClassName,
@@ -106,7 +103,6 @@ export default function Popover({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
-        aria-label={triggerAriaLabel}
         title={triggerTitle}
         onClick={() => setOpen(!open)}
       >
