@@ -7,12 +7,12 @@ import { OPENAIRE_PRODUCTS_API } from "./endpoint";
 /**
  * OpenAIRE Graph API — the researcher's datasets & software, matched by ORCID.
  *
- * `research-products?authorId=…` returns a person's outputs (identifier-matched, so
- * reliable to auto-include once {@link isConfirmedAuthor} has kept the confirmed ones). The product objects carry NO inline project /
- * funding links, so OpenAIRE is used for DATASETS + SOFTWARE (supplementing
- * DataCite), NOT grants — grants come from ORCID funding + Crossref + the
- * national funder APIs. Fails soft → []. Uses a cached access token for higher
- * rate limits when configured, else anonymous.
+ * `research-products?authorId=…` returns a person's outputs. {@link isConfirmedAuthor}
+ * keeps the identifier-matched ones, reliable to auto-include. The product objects carry
+ * NO inline project / funding links, so OpenAIRE is used for DATASETS + SOFTWARE
+ * (supplementing DataCite), NOT grants — grants come from ORCID funding + Crossref + the
+ * national funder APIs. Fails soft → []. Uses a cached access token for higher rate
+ * limits when configured, else anonymous.
  */
 
 const USER_AGENT = "SigmaCV (+https://github.com/BasileChretien/sigmacv)";
