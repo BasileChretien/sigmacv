@@ -15,9 +15,8 @@ export interface ResilientFetchOptions {
   /**
    * Wall-clock budget over ALL attempts and the waits between them (default: none,
    * so a hung upstream costs `timeoutMs` × attempts). No attempt outlives it and no
-   * retry starts past it. Set equal to `timeoutMs`, it lets one slow answer use the
-   * whole budget, where a shorter timeout would abandon it and queue again, while a
-   * quick 5xx is still retried.
+   * retry starts past it. It allows a `timeoutMs` long enough for a slow answer
+   * without multiplying it by the number of attempts.
    */
   totalMs?: number;
   headers?: Record<string, string>;
