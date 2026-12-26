@@ -46,20 +46,23 @@ function doiFromPids(pids: unknown): string | undefined {
   return undefined;
 }
 
+/** The iDs a product's authors carry, each with how sure OpenAIRE is of it. */
+function authorIds(product: unknown): Record<string, unknown>[] {
+  const authors = asRecord(product)?.authors;
+  if (!Array.isArray(authors)) return [];
+  return authors
+    .map((a) => asRecord(asRecord(asRecord(a)?.pid)?.id))
+    .filter((id) => id !== undefined);
+}
+
 /**
  * Whether OpenAIRE holds `orcid` as a confirmed iD of one of the product's authors.
  * The search also matches `orcid_pending`, an iD read in another source's metadata and
  * not confirmed by ORCID, which the versions before v3 left out. Those records come
  * mostly from DataCite, which SigmaCV asks itself, with its own exclusions.
  */
-function isConfirmedAuthor(product: unknown, orcid: string): boolean {
-  const authors = asRecord(product)?.authors;
-  if (!Array.isArray(authors)) return false;
-  return authors.some((a) => {
-    const id = asRecord(asRecord(asRecord(a)?.pid)?.id);
-    return id?.scheme === "orcid" && id.value === orcid;
-  });
-}
+const isConfirmedAuthor = (product: unknown, orcid: string): boolean =>
+  authorIds(product).some((id) => id.scheme === "orcid" && id.value === orcid);
 
 function mapProduct(raw: unknown, type: "dataset" | "software"): OpenaireOutput | null {
   const p = asRecord(raw);
@@ -82,6 +85,7 @@ async function fetchOutputsOfType(
   orcid: string,
   type: "dataset" | "software",
   token: string | null,
+  onIncomplete: () => void,
 ): Promise<OpenaireOutput[]> {
   const url = new URL(OPENAIRE_PRODUCTS_API);
   url.searchParams.set("authorId", orcid);
@@ -102,8 +106,17 @@ async function fetchOutputsOfType(
   const body = await res.text();
   /* v8 ignore next -- defensive cap on a pathological response */
   if (body.length > MAX_BYTES) throw new Error("OpenAIRE answer too large");
-  const data = JSON.parse(body) as { results?: unknown };
+  const data = JSON.parse(body) as { header?: unknown; results?: unknown };
   const results = Array.isArray(data.results) ? data.results : [];
+  if (results.length > 0 && !results.some((item) => authorIds(item).length > 0)) {
+    throw new Error("OpenAIRE answer without readable author iDs");
+  }
+  // Unconfirmed matches count towards the page, so a confirmed product may be past it.
+  const found = Number(asRecord(data.header)?.numFound);
+  if (found > results.length) {
+    logger.warn("openaire.outputs_truncated", { type, found, read: results.length });
+    onIncomplete();
+  }
   const out: OpenaireOutput[] = [];
   for (const item of results) {
     if (!isConfirmedAuthor(item, orcid)) continue;
@@ -116,7 +129,7 @@ async function fetchOutputsOfType(
 /**
  * The researcher's datasets & software from OpenAIRE, matched by author ORCID.
  * De-duplicated by OpenAIRE id. Fails soft → []; `onFailure` tells a source that did
- * not answer (for either type) from one with nothing to list.
+ * not answer in full (for either type) from one with nothing more to list.
  */
 export async function fetchOpenaireOutputs(
   orcid: string,
@@ -134,9 +147,10 @@ export async function fetchOpenaireOutputs(
       onFailure?.();
       return [];
     };
+    const incomplete = () => onFailure?.();
     const [datasets, software] = await Promise.all([
-      fetchOutputsOfType(bare, "dataset", token).catch(failed),
-      fetchOutputsOfType(bare, "software", token).catch(failed),
+      fetchOutputsOfType(bare, "dataset", token, incomplete).catch(failed),
+      fetchOutputsOfType(bare, "software", token, incomplete).catch(failed),
     ]);
     const seen = new Set<string>();
     const out: OpenaireOutput[] = [];

@@ -124,7 +124,7 @@ describe("fetchOpenaireOutputs", () => {
 
   it("keeps only the products whose iD OpenAIRE holds as confirmed", async () => {
     // v3 also matches an iD read in another source's metadata ("orcid_pending"), which
-    // v1 did not: a Figshare supplement, or 457 datasets on ORCID's own example iD.
+    // v1 did not: 457 datasets on ORCID's own example iD.
     const other = author("0000-0001-5109-3700", "orcid");
     const results = [
       dataset("oa::pending", { mainTitle: "P", authors: [author(ORCID, "orcid_pending")] }),
@@ -144,6 +144,39 @@ describe("fetchOpenaireOutputs", () => {
       }),
     );
     expect((await fetchOpenaireOutputs(ORCID)).map((o) => o.openaireId)).toEqual(["oa::kept"]);
+  });
+
+  /** The client's answer when the dataset search answers `body` and software nothing. */
+  async function askedForDatasets(body: Record<string, unknown>) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: unknown) => {
+        const type = new URL(String(url)).searchParams.get("type");
+        return new Response(JSON.stringify(type === "dataset" ? body : { results: [] }));
+      }),
+    );
+    const onFailure = vi.fn();
+    const ids = (await fetchOpenaireOutputs(ORCID, onFailure)).map((o) => o.openaireId);
+    return { ids, reported: onFailure.mock.calls.length };
+  }
+
+  it("reports a list cut at the page size as incomplete, and still returns what it holds", async () => {
+    // A confirmed product may be on the page not read: its stored entry must be kept.
+    const results = [dataset("oa::1", { mainTitle: "One" })];
+    expect(await askedForDatasets({ header: { numFound: 101 }, results })).toEqual({
+      ids: ["oa::1"],
+      reported: 1,
+    });
+    expect(await askedForDatasets({ header: { numFound: 1 }, results })).toEqual({
+      ids: ["oa::1"],
+      reported: 0,
+    });
+  });
+
+  it("reports an answer whose authors it cannot read, instead of taking it for an empty list", async () => {
+    const authors = [{ fullName: "A. Person", pid: { scheme: "orcid", value: ORCID } }];
+    const results = [dataset("oa::1", { mainTitle: "One", authors })];
+    expect(await askedForDatasets({ results })).toEqual({ ids: [], reported: 1 });
   });
 
   it("still returns software results when the dataset fetch fails to parse", async () => {
