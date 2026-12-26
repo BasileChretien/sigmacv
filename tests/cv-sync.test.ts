@@ -417,6 +417,23 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
     expect(mocks.enrichCvWithCreditRoles.mock.calls[0]![2]).toBe(lookup);
   });
 
+  it("waits long for DataCite until the CV holds an entry from it, then briefly", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    const deposit = { doi: "10.5281/zenodo.7", title: "Kiln log", type: "Dataset", year: 2024 };
+    const waits: unknown[] = [];
+    mocks.fetchDatacite.mockImplementation(async (_orcid, _onFailure, options) => {
+      waits.push(options);
+      return waits.length > 1 ? [deposit] : [];
+    });
+    const input = { orcid: RESOLVED.orcid, id: "cv_1" };
+    const first = (await buildCvFromOrcid(input)).cv;
+    const second = (await buildCvFromOrcid({ ...input, previous: first })).cv;
+    await buildCvFromOrcid({ ...input, previous: second });
+    // The second build still waits long: the first may have found nothing for want of an answer.
+    expect(waits).toEqual([{ briefly: false }, { briefly: false }, { briefly: true }]);
+  });
+
   it("keeps what a source had brought when it does not answer", async () => {
     mocks.resolveAuthor.mockResolvedValue(RESOLVED);
     mocks.fetchWorks.mockResolvedValue(works);

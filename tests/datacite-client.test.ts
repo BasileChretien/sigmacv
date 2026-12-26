@@ -499,16 +499,18 @@ describe("fetchDataciteOutputs when DataCite is slow", () => {
         }),
     );
 
-  async function timedFetch(ms: number, thenMs = ms) {
+  async function timedFetch(ms: number, thenMs = ms, briefly = false) {
     vi.useFakeTimers();
     const later = answersAfter(thenMs);
     const f = vi.fn(later).mockImplementationOnce(answersAfter(ms));
     vi.stubGlobal("fetch", f);
     const t0 = Date.now();
-    const pending = fetchDataciteOutputs("0000-0002-1825-0097").then((out) => ({
-      found: out.length,
-      waited: Date.now() - t0,
-    }));
+    const pending = fetchDataciteOutputs("0000-0002-1825-0097", undefined, { briefly }).then(
+      (out) => ({
+        found: out.length,
+        waited: Date.now() - t0,
+      }),
+    );
     await vi.runAllTimersAsync();
     return { ...(await pending), asked: f.mock.calls.length };
   }
@@ -527,5 +529,11 @@ describe("fetchDataciteOutputs when DataCite is slow", () => {
 
   it("gives up after 33 s in all", async () => {
     expect(await timedFetch(120_000)).toEqual({ found: 0, waited: 33_000, asked: 2 });
+  });
+
+  it("asked briefly, takes an answer within 12 s and gives up there, asking once", async () => {
+    expect(await timedFetch(11_900, 0, true)).toEqual({ found: 2, waited: 11_900, asked: 1 });
+    vi.useRealTimers();
+    expect(await timedFetch(15_000, 0, true)).toEqual({ found: 0, waited: 12_000, asked: 1 });
   });
 });

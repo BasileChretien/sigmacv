@@ -31,6 +31,15 @@ const ITEM_ID_PREFIX = {
 
 export type KeptSource = keyof typeof ITEM_ID_PREFIX;
 
+/** Whether `it` was built from `source`. An entry the owner added by hand never is. */
+const isFrom = (it: CvItem, source: KeptSource): boolean =>
+  it.source !== "manual" && it.id.startsWith(ITEM_ID_PREFIX[source]);
+
+/** Whether `cv` holds an entry from `source`, which it would keep if it did not answer. */
+export function holdsItemsFrom(cv: CanonicalCv | null | undefined, source: KeptSource): boolean {
+  return !!cv?.sections.some((s) => s.items.some((it) => isFrom(it, source)));
+}
+
 /** A shorter title is too common to say that two records are the same output. */
 const MIN_TITLE_LENGTH = 15;
 
@@ -130,9 +139,7 @@ export function keepItemsOfFailedSources(
   failed: ReadonlySet<KeptSource>,
 ): CanonicalCv {
   if (!previous || failed.size === 0) return cv;
-  const prefixes = [...failed].map((source) => ITEM_ID_PREFIX[source]);
-  const isKept = (it: CvItem) =>
-    it.source !== "manual" && prefixes.some((prefix) => it.id.startsWith(prefix));
+  const isKept = (it: CvItem) => [...failed].some((source) => isFrom(it, source));
   const kept = previous.sections.flatMap((s) => s.items).filter(isKept);
   if (kept.length === 0) return cv;
 

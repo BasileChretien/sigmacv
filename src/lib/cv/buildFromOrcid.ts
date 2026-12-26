@@ -58,7 +58,7 @@ import { fetchEpoPatents } from "@/lib/epo/client";
 import { computeSyncReport, type SyncReport } from "./syncReport";
 import { applyHoldForReview } from "./holdForReview";
 import { MAX_TOTAL_CV_ITEMS, capCvItems } from "@/lib/cv/cvSize";
-import { keepItemsOfFailedSources, type KeptSource } from "@/lib/cv/keepOnFailure";
+import { holdsItemsFrom, keepItemsOfFailedSources, type KeptSource } from "@/lib/cv/keepOnFailure";
 
 /** What a sync returns: the rebuilt document plus its "what changed" report. */
 export interface SyncResult {
@@ -166,10 +166,13 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
 
   // DataCite is awaited on its own: its search can take half a minute when every
   // other source takes a few seconds, and what does not need it goes ahead meanwhile.
+  // A CV that holds entries from it keeps them without an answer, so it waits less.
   let dataciteSettled = false;
   const dataciteOutputsPromise = timed(
     "datacite",
-    fetchDataciteOutputs(orcid, didNotAnswer("datacite")),
+    fetchDataciteOutputs(orcid, didNotAnswer("datacite"), {
+      briefly: holdsItemsFrom(previous, "datacite"),
+    }),
   ).finally(() => {
     dataciteSettled = true;
   });
