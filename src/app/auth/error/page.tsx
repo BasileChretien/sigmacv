@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import Link from "next/link";
+import { cache } from "react";
 import { auth } from "@/auth";
 import { signInWithOrcid } from "@/app/auth-actions";
 import "@/components/landing/home.css";
 import AuthErrorPing from "@/components/AuthErrorPing";
 import SignInButton from "@/components/SignInButton";
-import { DEFAULT_UI_LOCALE } from "@/lib/i18n";
+import type { Locale } from "@/lib/i18n";
 import { localeFromAcceptLanguage } from "@/lib/i18n/acceptLanguage";
 import { landingStrings } from "@/lib/i18n/landing";
 import { logger } from "@/lib/log";
@@ -18,9 +19,9 @@ import { logger } from "@/lib/log";
  * and offer a clear way forward — instead of Auth.js's bare default error screen.
  *
  * "Configuration" is Auth.js's code for every failure it will not name, and here
- * it is almost always a round trip to ORCID that took longer than the 15 minutes
- * its state cookie lives, or a callback address opened a second time. Two things
- * follow: the retry signs in from this page, in one click, and a visitor whose
+ * that covers a round trip to ORCID that took longer than the 15 minutes its
+ * state cookie lives, a callback address opened a second time, and ORCID being
+ * out of reach. Two things follow: the retry signs in from this page, in one click, and a visitor whose
  * first round trip did succeed is told they are signed in, not that it failed.
  *
  * Conventions matched to the rest of the app:
@@ -35,11 +36,14 @@ import { logger } from "@/lib/log";
  * internals or be used for reflected injection.
  */
 
-export const metadata: Metadata = {
-  title: landingStrings(DEFAULT_UI_LOCALE).authError.metaTitle,
-  // An error URL should never be indexed or followed.
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const e = landingStrings(await visitorLocale()).authError;
+  return {
+    title: (await isSignedIn()) ? e.alreadySignedIn : e.metaTitle,
+    // An error URL should never be indexed or followed.
+    robots: { index: false, follow: false },
+  };
+}
 
 type ErrorCode = keyof ReturnType<typeof landingStrings>["authError"]["messages"];
 
@@ -76,18 +80,26 @@ function resolveCode(raw: string | undefined): ErrorCode {
 
 type SearchParams = { searchParams: Promise<{ error?: string | string[] }> };
 
-/** Whether the visitor holds a session. A failed lookup must not break the error page. */
-async function isSignedIn(): Promise<boolean> {
+async function visitorLocale(): Promise<Locale> {
+  return localeFromAcceptLanguage((await headers()).get("accept-language"));
+}
+
+/**
+ * Whether the visitor holds a session, asked once per request. Auth.js answers a
+ * database failure with "no session" by itself; whatever else it may throw must
+ * not break the error page either.
+ */
+const isSignedIn = cache(async (): Promise<boolean> => {
   try {
     return !!(await auth())?.user;
   } catch (err) {
     logger.warn("auth.error_page_session_failed", { err });
     return false;
   }
-}
+});
 
 export default async function AuthErrorPage({ searchParams }: SearchParams) {
-  const loc = localeFromAcceptLanguage((await headers()).get("accept-language"));
+  const loc = await visitorLocale();
   const s = landingStrings(loc);
   const e = s.authError;
 

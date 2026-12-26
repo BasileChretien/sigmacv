@@ -9,7 +9,7 @@ vi.mock("next/headers", () => ({
 }));
 vi.mock("@/lib/log", () => ({ logger: { error: vi.fn(), warn: mocks.warn, info: vi.fn() } }));
 
-import AuthErrorPage from "@/app/auth/error/page";
+import AuthErrorPage, { generateMetadata } from "@/app/auth/error/page";
 import { localeFromAcceptLanguage } from "@/lib/i18n/acceptLanguage";
 import { landingStrings } from "@/lib/i18n/landing";
 
@@ -36,12 +36,13 @@ describe("/auth/error", () => {
     const html = await page("Configuration");
     expect(html).toContain("You are already signed in.");
     expect(html).toContain('href="/cv"');
+    expect((await generateMetadata()).title).toBe("You are already signed in.");
     expect(html).not.toContain('role="alert"');
     expect(html).not.toContain("<form");
   });
 
-  it("still renders when the session cannot be read", async () => {
-    mocks.auth.mockRejectedValue(new Error("db down"));
+  it("still renders if the session lookup throws", async () => {
+    mocks.auth.mockRejectedValue(new Error("unexpected"));
     expect(await page("Configuration")).toContain("Sign in with ORCID");
     expect(mocks.warn).toHaveBeenCalledOnce();
   });
@@ -51,6 +52,7 @@ describe("/auth/error", () => {
     const html = await page("Configuration");
     expect(html).toContain('lang="fr-FR"');
     expect(html).toContain(landingStrings("fr-FR").signInOrcid);
+    expect((await generateMetadata()).title).toBe("Problème de connexion");
   });
 
   it("never echoes an unknown code", async () => {

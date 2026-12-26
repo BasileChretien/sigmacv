@@ -138,7 +138,7 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       intro: "We couldn’t finish signing you in.",
       messages: {
         Configuration:
-          "The sign-in didn’t finish. This usually happens when it takes longer than 15 minutes, or when the page is reopened or reloaded. Nothing is wrong with your account: please sign in again.",
+          "The sign-in didn’t finish. This usually happens when it takes longer than 15 minutes, or when the page is reopened or reloaded. Nothing is wrong with your account: please sign in again. If it happens again, ORCID may be briefly unavailable: try later.",
         AccessDenied:
           "Sign-in was cancelled or access wasn’t granted. You can try again whenever you’re ready.",
         Verification:
@@ -239,7 +239,7 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       intro: "我们无法完成您的登录。",
       messages: {
         Configuration:
-          "登录没有完成。这通常是因为登录过程超过了 15 分钟，或者页面被重新打开或刷新。您的账户没有问题，请重新登录。",
+          "登录没有完成。这通常是因为登录过程超过了 15 分钟，或者页面被重新打开或刷新。您的账户没有问题，请重新登录。如果再次出现，可能是 ORCID 暂时不可用，请稍后再试。",
         AccessDenied: "登录已取消或未获授权。您可以在准备好后重试。",
         Verification: "该登录链接已过期或已被使用。请重新获取链接后再试。",
         OAuthSignin: "我们无法连接登录服务提供方。通常这是暂时性问题——请重试。",
@@ -330,7 +330,7 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       intro: "No pudimos completar tu inicio de sesión.",
       messages: {
         Configuration:
-          "El inicio de sesión no se completó. Suele ocurrir cuando tarda más de 15 minutos o cuando la página se vuelve a abrir o a cargar. Tu cuenta no tiene ningún problema: inicia sesión de nuevo.",
+          "El inicio de sesión no se completó. Suele ocurrir cuando tarda más de 15 minutos o cuando la página se vuelve a abrir o a cargar. Tu cuenta no tiene ningún problema: inicia sesión de nuevo. Si vuelve a ocurrir, puede que ORCID no esté disponible por un momento: inténtalo más tarde.",
         AccessDenied:
           "Se canceló el inicio de sesión o no se concedió el acceso. Puedes intentarlo de nuevo cuando quieras.",
         Verification:
@@ -433,7 +433,7 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       intro: "Nous n’avons pas pu finaliser votre connexion.",
       messages: {
         Configuration:
-          "La connexion n’a pas abouti. Cela arrive le plus souvent quand elle dure plus de 15 minutes, ou quand la page est rouverte ou rechargée. Votre compte n’a aucun problème : veuillez vous reconnecter.",
+          "La connexion n’a pas abouti. Cela arrive le plus souvent quand elle dure plus de 15 minutes, ou quand la page est rouverte ou rechargée. Votre compte n’a aucun problème : veuillez vous reconnecter. Si cela se reproduit, ORCID est peut-être momentanément indisponible : réessayez plus tard.",
         AccessDenied:
           "La connexion a été annulée ou l’accès n’a pas été accordé. Vous pouvez réessayer quand vous le souhaitez.",
         Verification:
@@ -537,7 +537,7 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       intro: "Wir konnten Ihre Anmeldung nicht abschließen.",
       messages: {
         Configuration:
-          "Die Anmeldung wurde nicht abgeschlossen. Das passiert meist, wenn sie länger als 15 Minuten dauert oder wenn die Seite erneut geöffnet oder neu geladen wird. Mit Ihrem Konto ist alles in Ordnung: Bitte melden Sie sich noch einmal an.",
+          "Die Anmeldung wurde nicht abgeschlossen. Das passiert meist, wenn sie länger als 15 Minuten dauert oder wenn die Seite erneut geöffnet oder neu geladen wird. Mit Ihrem Konto ist alles in Ordnung: Bitte melden Sie sich noch einmal an. Falls es erneut passiert, ist ORCID möglicherweise kurz nicht erreichbar: Versuchen Sie es später.",
         AccessDenied:
           "Die Anmeldung wurde abgebrochen oder der Zugriff wurde nicht gewährt. Sie können es jederzeit erneut versuchen.",
         Verification:
@@ -638,7 +638,7 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       intro: "サインインを完了できませんでした。",
       messages: {
         Configuration:
-          "サインインが完了しませんでした。多くの場合、15分以上かかったか、ページを開き直したり再読み込みしたりしたことが原因です。アカウントに問題はありません。もう一度サインインしてください。",
+          "サインインが完了しませんでした。多くの場合、15分以上かかったか、ページを開き直したり再読み込みしたりしたことが原因です。アカウントに問題はありません。もう一度サインインしてください。再び起こる場合は、ORCIDが一時的に利用できない可能性があります。しばらくしてからお試しください。",
         AccessDenied:
           "サインインがキャンセルされたか、アクセスが許可されませんでした。準備ができたらもう一度お試しください。",
         Verification:
@@ -740,7 +740,7 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       intro: "Não conseguimos concluir o seu login.",
       messages: {
         Configuration:
-          "O login não foi concluído. Isso costuma acontecer quando ele leva mais de 15 minutos ou quando a página é reaberta ou recarregada. Não há nada de errado com sua conta: faça login novamente.",
+          "O login não foi concluído. Isso costuma acontecer quando ele leva mais de 15 minutos ou quando a página é reaberta ou recarregada. Não há nada de errado com sua conta: faça login novamente. Se acontecer de novo, a ORCID pode estar momentaneamente indisponível: tente mais tarde.",
         AccessDenied:
           "O login foi cancelado ou o acesso não foi concedido. Você pode tentar novamente quando quiser.",
         Verification:
@@ -842,7 +842,7 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       intro: "Non siamo riusciti a completare l’accesso.",
       messages: {
         Configuration:
-          "L’accesso non è stato completato. Di solito succede quando richiede più di 15 minuti o quando la pagina viene riaperta o ricaricata. Il tuo account non ha problemi: accedi di nuovo.",
+          "L’accesso non è stato completato. Di solito succede quando richiede più di 15 minuti o quando la pagina viene riaperta o ricaricata. Il tuo account non ha problemi: accedi di nuovo. Se succede ancora, ORCID potrebbe essere momentaneamente non disponibile: riprova più tardi.",
         AccessDenied:
           "L’accesso è stato annullato o non è stato concesso. Puoi riprovare quando vuoi.",
         Verification:
@@ -943,7 +943,7 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       intro: "로그인을 완료하지 못했습니다.",
       messages: {
         Configuration:
-          "로그인이 완료되지 않았습니다. 보통 15분 넘게 걸렸거나 페이지를 다시 열거나 새로 고쳤을 때 발생합니다. 계정에는 문제가 없으니 다시 로그인해 주세요.",
+          "로그인이 완료되지 않았습니다. 보통 15분 넘게 걸렸거나 페이지를 다시 열거나 새로 고쳤을 때 발생합니다. 계정에는 문제가 없으니 다시 로그인해 주세요. 다시 발생하면 ORCID를 일시적으로 사용할 수 없는 것일 수 있으니 나중에 시도해 주세요.",
         AccessDenied:
           "로그인이 취소되었거나 접근이 허용되지 않았습니다. 원하실 때 다시 시도하세요.",
         Verification:
@@ -1042,7 +1042,7 @@ const LANDING_I18N: Record<Locale, LandingStrings> = {
       intro: "Не удалось завершить вход.",
       messages: {
         Configuration:
-          "Вход не был завершён. Обычно это происходит, если он длится дольше 15 минут либо если страницу открыли заново или обновили. С вашей учётной записью всё в порядке: войдите ещё раз.",
+          "Вход не был завершён. Обычно это происходит, если он длится дольше 15 минут либо если страницу открыли заново или обновили. С вашей учётной записью всё в порядке: войдите ещё раз. Если это повторится, возможно, ORCID временно недоступен: попробуйте позже.",
         AccessDenied:
           "Вход был отменён или доступ не предоставлен. Вы можете повторить попытку в любое время.",
         Verification:
