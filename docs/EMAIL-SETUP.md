@@ -103,8 +103,9 @@ temporarily add `EMAIL_LOGIN_ENABLED="true"` to `.env` + `docker compose up -d`
    ```
 
    Expect `{"ok":true,"configured":true,...}`. A real digest only sends when a
-   re-sync actually **changed** your CV since the last digest (per-user monthly
-   floor) — so `"sent":0` on a quiet account is correct, not a failure. The
+   **scheduled** re-sync found something new since the last digest and since you
+   last opened the editor (per-user monthly floor) — so `"sent":0` on a quiet
+   account is correct, not a failure. The
    `digest-cron` container then handles the daily ping forever.
 
 4. **Unsubscribe round-trip:** when a digest arrives, click its unsubscribe

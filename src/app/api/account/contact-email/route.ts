@@ -50,10 +50,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Expected { email: string }" }, { status: 422 });
   }
 
-  const { confirmationSent } = await requestContactEmail(
+  const { confirmationSent, verified } = await requestContactEmail(
     session.user.id,
     parsed.data.email,
     parsed.data.locale ?? "en-US",
   );
-  return NextResponse.json({ ok: true, email: parsed.data.email, confirmationSent });
+  return NextResponse.json({ ok: true, email: parsed.data.email, confirmationSent, verified });
 }

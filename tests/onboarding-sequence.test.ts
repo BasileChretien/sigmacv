@@ -10,6 +10,7 @@ const activity = (over: Partial<OnboardingActivity> = {}): OnboardingActivity =>
   nextSteps: false,
   institution: false,
   indexing: false,
+  digest: false,
   ...over,
 });
 
@@ -30,17 +31,18 @@ describe("selectOnboardingStep", () => {
     );
   });
 
-  it("the institution ask is last: it shows only when nothing else is on screen", () => {
+  it("the institution ask shows only when nothing else is on screen", () => {
     expect(selectOnboardingStep(activity({ institution: true }))).toBe("institution");
     expect(selectOnboardingStep(activity({ nextSteps: true }))).toBe("nextSteps");
   });
 
-  it("documents the priority order: sync report → nextSteps → institution", () => {
+  it("documents the priority order: sync report → nextSteps → institution → email offer", () => {
     expect([...ONBOARDING_PRIORITY]).toEqual([
       "syncReport",
       "nextSteps",
       "indexing",
       "institution",
+      "digest",
     ]);
   });
 });

@@ -338,3 +338,83 @@ describe("CvWorkspace — publish nudge fires after a document export", () => {
     expect(document.querySelector(".publish-nudge")).toBeNull();
   });
 });
+
+describe("CvWorkspace — the email updates are offered last, and once", () => {
+  const offer = () => document.querySelector(".digest-prompt");
+
+  it("waits for the next steps, and a No is remembered", async () => {
+    const props = { ...baseProps, initialSyncReport: null };
+    const { unmount } = render(<CvWorkspace {...props} />);
+    await waitFor(() => expect(document.querySelector(".next-steps")).toBeTruthy());
+    expect(offer()).toBeNull();
+    fireEvent.click(screen.getByText("Close"));
+    await waitFor(() => expect(offer()).toBeTruthy());
+    fireEvent.click(screen.getByText("No, thanks"));
+    await waitFor(() => expect(offer()).toBeNull());
+    unmount();
+    render(<CvWorkspace {...props} />);
+    await waitFor(() => expect(document.querySelector(".cv-workspace")).toBeTruthy());
+    expect(offer()).toBeNull();
+  });
+
+  it("is not made to someone who has them, and a yes shows in the account menu", async () => {
+    window.localStorage.setItem(NEXT_STEPS_DISMISS_KEY, "1");
+    const props = { ...baseProps, initialSyncReport: null };
+    const { unmount } = render(<CvWorkspace {...props} digestOptIn />);
+    await waitFor(() => expect(document.querySelector(".cv-workspace")).toBeTruthy());
+    expect(offer()).toBeNull();
+    unmount();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) })),
+    );
+    render(<CvWorkspace {...props} />);
+    fireEvent.click(await screen.findByText("Email me"));
+    await screen.findByText(/Email updates are on/);
+    fireEvent.click(screen.getByText("Close"));
+    fireEvent.click(document.querySelector(".account-trigger")!);
+    expect((screen.getByLabelText("Email updates") as HTMLInputElement).checked).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it("gives way to the page offer after an export, before and after a yes", async () => {
+    window.localStorage.setItem(NEXT_STEPS_DISMISS_KEY, "1");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({ ok: true }),
+        blob: async () => new Blob(["x"]),
+        headers: new Headers(),
+      })),
+    );
+    URL.createObjectURL = vi.fn(() => "blob:x");
+    URL.revokeObjectURL = vi.fn();
+    const nudge = () => document.querySelector(".publish-nudge");
+    const exportPdf = () =>
+      fireEvent.click(document.querySelector(".export-btn") as HTMLButtonElement);
+    const props = { ...baseProps, initialSyncReport: null };
+
+    const { unmount } = render(<CvWorkspace {...props} />);
+    await waitFor(() => expect(offer()).toBeTruthy());
+    exportPdf();
+    await waitFor(() => expect(nudge()).toBeTruthy());
+    expect(offer()).toBeNull();
+    fireEvent.click(screen.getByText("Not now"));
+    await waitFor(() => expect(offer()).toBeTruthy());
+    unmount();
+
+    // Accepted, the offer still asks for an address: that step gives way too.
+    window.localStorage.removeItem("sigmacv:publish-nudge-dismissed-v2");
+    render(<CvWorkspace {...props} />);
+    fireEvent.click(await screen.findByText("Email me"));
+    await screen.findByText(/Email updates are on/);
+    exportPdf();
+    await waitFor(() => expect(nudge()).toBeTruthy());
+    expect(offer()).toBeNull();
+    fireEvent.click(screen.getByText("Not now"));
+    await screen.findByText(/Email updates are on/);
+    vi.unstubAllGlobals();
+  });
+});
