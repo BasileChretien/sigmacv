@@ -58,6 +58,7 @@ import { fetchEpoPatents } from "@/lib/epo/client";
 import { computeSyncReport, type SyncReport } from "./syncReport";
 import { applyHoldForReview } from "./holdForReview";
 import { MAX_TOTAL_CV_ITEMS, capCvItems } from "@/lib/cv/cvSize";
+import { keepItemsOfFailedSources, type KeptSource } from "@/lib/cv/keepOnFailure";
 
 /** What a sync returns: the rebuilt document plus its "what changed" report. */
 export interface SyncResult {
@@ -130,6 +131,13 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
     return done;
   };
 
+  // The sources that did not answer: what the previous document held from them is
+  // kept, not read as withdrawn.
+  const unanswered = new Set<KeptSource>();
+  const didNotAnswer = (source: KeptSource) => (): void => {
+    unanswered.add(source);
+  };
+
   const resolved = await timed("openalex.resolveAuthor", resolveAuthorByOrcid(orcid));
   const mailto = getEnv().OPENALEX_MAILTO;
 
@@ -139,7 +147,11 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
   // so without this each consumer would hit ORCID's polite pool for the identical
   // endpoint. Started here (needs only the iD) so it runs concurrently with the
   // rest of the fan-out; fails soft to `null`.
-  const orcidWorksPromise = timed("orcid.works", fetchOrcidWorks(orcid));
+  const orcidWorksPromise = timed(
+    "orcid.works",
+    // The patents are the items this payload is the only source of.
+    fetchOrcidWorks(orcid, didNotAnswer("orcid.patents")),
+  );
 
   // The two answers the second wave needs. Held as promises so that wave starts
   // when THEY settle, not when the slowest source of the first one does.
@@ -147,12 +159,18 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
     "openalex.works",
     resolved ? fetchWorksByAuthorIds(resolved.authorIds) : Promise.resolve([]),
   );
-  const employmentsPromise = timed("orcid.positions", fetchOrcidPositions(orcid));
+  const employmentsPromise = timed(
+    "orcid.positions",
+    fetchOrcidPositions(orcid, didNotAnswer("orcid.positions")),
+  );
 
   // DataCite is awaited on its own: its search can take half a minute when every
   // other source takes a few seconds, and what does not need it goes ahead meanwhile.
   let dataciteSettled = false;
-  const dataciteOutputsPromise = timed("datacite", fetchDataciteOutputs(orcid)).finally(() => {
+  const dataciteOutputsPromise = timed(
+    "datacite",
+    fetchDataciteOutputs(orcid, didNotAnswer("datacite")),
+  ).finally(() => {
     dataciteSettled = true;
   });
 
@@ -160,19 +178,25 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
     worksPromise,
     timed("oep", fetchEditorialRoles(orcid)),
     employmentsPromise,
-    timed("orcid.fundings", fetchOrcidFundings(orcid)),
-    timed("orcid.invited", fetchOrcidInvitedPositions(orcid)),
-    timed("orcid.education", fetchOrcidEducation(orcid)),
-    timed("orcid.distinctions", fetchOrcidDistinctions(orcid)),
-    timed("orcid.service", fetchOrcidService(orcid)),
-    timed("orcid.peerReviews", fetchOrcidPeerReviews(orcid)),
+    timed("orcid.fundings", fetchOrcidFundings(orcid, didNotAnswer("orcid.fundings"))),
+    timed("orcid.invited", fetchOrcidInvitedPositions(orcid, didNotAnswer("orcid.invited"))),
+    timed("orcid.education", fetchOrcidEducation(orcid, didNotAnswer("orcid.education"))),
+    timed("orcid.distinctions", fetchOrcidDistinctions(orcid, didNotAnswer("orcid.distinctions"))),
+    timed("orcid.service", fetchOrcidService(orcid, didNotAnswer("orcid.service"))),
+    timed("orcid.peerReviews", fetchOrcidPeerReviews(orcid, didNotAnswer("orcid.peerReviews"))),
     // ORCID-matched supplements (auto-included): datasets/software, conference
     // papers, Crossref grants; plus the owner's Wikidata identity for the page.
-    timed("openaire", fetchOpenaireOutputs(orcid)),
-    timed("dblp", fetchDblpConferencePapers(orcid)),
-    timed("crossref.grants", fetchCrossrefGrantsByOrcid(orcid, mailto)),
+    timed("openaire", fetchOpenaireOutputs(orcid, didNotAnswer("openaire"))),
+    timed("dblp", fetchDblpConferencePapers(orcid, didNotAnswer("dblp"))),
+    timed(
+      "crossref.grants",
+      fetchCrossrefGrantsByOrcid(orcid, mailto, didNotAnswer("crossref.grants")),
+    ),
     // DOI-bearing open peer reviews the publisher registered against the iD.
-    timed("crossref.reviews", fetchCrossrefPeerReviewsByOrcid(orcid, mailto)),
+    timed(
+      "crossref.reviews",
+      fetchCrossrefPeerReviewsByOrcid(orcid, mailto, didNotAnswer("crossref.reviews")),
+    ),
     timed("wikidata", fetchWikidataIdentity(orcid)),
     // ORCID self-asserted work TYPES (DOI → type) — refine section placement so
     // posters/talks/datasets aren't mis-filed as preprints. Parses the shared
@@ -351,7 +375,8 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
     : crossref.load(crossrefDoisOf(buildWith([])));
   const dataciteOutputs = await dataciteOutputsPromise;
 
-  let cv = buildWith(dataciteOutputs);
+  let cv = keepItemsOfFailedSources(buildWith(dataciteOutputs), previous, unanswered);
+  if (unanswered.size > 0) logger.warn("cv.sources_unanswered", { sources: [...unanswered] });
   if (usedRor) cv = withRorProvenance(cv);
 
   // Wikidata is an OWNER-LEVEL identity enrichment (sameAs links for the public
