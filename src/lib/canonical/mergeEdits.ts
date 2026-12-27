@@ -1,5 +1,5 @@
 import { sortByOrder } from "./curation/shared";
-import { MAX_CV_SECTIONS, type CanonicalCv, type CvItem, type CvSection } from "./schema";
+import { isHidden, MAX_CV_SECTIONS, type CanonicalCv, type CvItem, type CvSection } from "./schema";
 
 /**
  * A sync starts from the document as it was, asks the sources for seconds, and
@@ -104,17 +104,14 @@ const doiOf = (it: CvItem): string =>
 const itemsById = (cv: CanonicalCv | null): Map<string, CvItem> =>
   new Map((cv?.sections ?? []).flatMap((s) => s.items).map((it) => [it.id, it]));
 
-const isTyped = (it: CvItem): boolean => it.source === "manual";
-
 /**
  * For each entry of `built`, by id, the entry of `base` it comes from. OpenAlex
  * sometimes gives a work a new id: an entry in neither other version then stands for
  * one with its DOI that the sync no longer has. One for one: entries may share a DOI,
  * and of those one the owner shows comes first, and there one they just edited (a new
- * place in the list is not an edit). One that went with a section they removed comes last.
+ * place in the list is not an edit).
  *
- * Never for a typed entry they deleted: a work a source has under its DOI is new to
- * the CV, as at the next sync.
+ * Never for one no longer in `edited`: `withoutGone` is about those.
  */
 function originsOf(
   base: ReadonlyMap<string, CvItem>,
@@ -124,13 +121,11 @@ function originsOf(
   const origins = new Map<string, CvItem>();
   const rank = (it: CvItem) => {
     const own = edited.get(it.id);
-    if (!own) return 3;
-    if (!own.included || own.notMine) return 2;
+    if (!own || isHidden(own)) return 2;
     return same({ ...it, order: own.order }, own) ? 1 : 0;
   };
   let gone = [...base.values()]
-    .filter((it) => edited.has(it.id) || !isTyped(it))
-    .filter((it) => !built.has(it.id) && doiOf(it) !== "")
+    .filter((it) => edited.has(it.id) && !built.has(it.id) && doiOf(it) !== "")
     .sort((a, b) => rank(a) - rank(b));
   for (const it of built.values()) {
     const isNew = !base.has(it.id) && !edited.has(it.id);
@@ -145,6 +140,8 @@ function originsOf(
 
 /** `it` with what the owner set on `own`, or as a work new to the CV without one. */
 function withSettingsOf(it: CvItem, own: CvItem | undefined): CvItem {
+  // Roles Crossref gave are the work's own, whichever entry they came through.
+  const roles = own?.meta.creditRoles || it.meta.creditRolesSource !== "crossref" ? own : it;
   return {
     ...it,
     included: own?.included ?? true,
@@ -157,34 +154,63 @@ function withSettingsOf(it: CvItem, own: CvItem | undefined): CvItem {
       ...it.meta,
       yearOverride: own?.meta.yearOverride,
       venueOverride: own?.meta.venueOverride,
+      creditRoles: roles?.meta.creditRoles,
+      creditRolesSource: roles?.meta.creditRolesSource,
     },
   };
 }
 
+/** The DOI by which a build gives a work an earlier entry's settings (`assemble.ts`):
+ *  unlike `doiOf`, also that of an entry without a citation. */
+const settingsDoiOf = (it: CvItem): string => (it.csl?.DOI ?? it.meta.doi ?? "").toLowerCase();
+
 /**
- * `built` without the settings of typed entries the owner deleted. The build gives an
- * OpenAlex work it finds under an entry's DOI that entry's settings (`assemble.ts`),
- * so one hidden, then deleted, would leave the work hidden for good.
+ * `built` without what entries no longer in `edited` left on the works new to the CV.
+ *
+ * Their settings: the build gives an OpenAlex work those of an entry with its DOI, so one
+ * hidden, then deleted, would leave the work hidden for good. The work gets those of the
+ * entry it replaces, or of another the owner still has with its DOI, a hidden one first as
+ * in a build. With none, it is new, as at the next sync.
+ *
+ * The work itself, when the entry went with a section the owner removed and they have no
+ * other: it is left out of this sync, like the rest of that section.
  */
-function withoutDeletedSettings(
-  base: ReadonlyMap<string, CvItem>,
-  edited: ReadonlyMap<string, CvItem>,
+function withoutGone(
+  base: CanonicalCv | null,
+  edited: CanonicalCv,
   built: CanonicalCv,
-  ownOf: (it: CvItem) => CvItem | undefined,
+  replacedBy: (it: CvItem) => CvItem | undefined,
 ): CanonicalCv {
-  const deleted = new Set(
-    [...base.values()].filter((it) => isTyped(it) && !edited.has(it.id)).map(doiOf),
+  const known = itemsById(base);
+  const own = itemsById(edited);
+  const isGone = (it: CvItem) => !own.has(it.id);
+  const gone = new Set([...known.values()].filter(isGone).map(settingsDoiOf));
+  gone.delete("");
+  if (gone.size === 0) return built;
+  const sectionIds = new Set(edited.sections.map((s) => s.id));
+  // The owner can delete by itself only an entry they typed in: any other went with its
+  // section, even if they have since added that section again.
+  const goneWithSection = new Set(
+    (base?.sections ?? []).flatMap((s) =>
+      s.items
+        .filter((it) => isGone(it) && (it.source !== "manual" || !sectionIds.has(s.id)))
+        .map(settingsDoiOf),
+    ),
   );
-  deleted.delete("");
-  if (deleted.size === 0) return built;
-  const inherits = (it: CvItem) =>
-    it.source === "openalex" &&
-    it.meta.reviewFlag !== "orcid-doi" && // a candidate from ORCID starts hidden
-    !base.has(it.id) &&
-    !edited.has(it.id) &&
-    deleted.has(doiOf(it));
-  const fixed = (it: CvItem) => (inherits(it) ? withSettingsOf(it, ownOf(it)) : it);
-  return { ...built, sections: built.sections.map((s) => ({ ...s, items: s.items.map(fixed) })) };
+
+  const clean = (it: CvItem): CvItem[] => {
+    if (known.has(it.id) || own.has(it.id) || !gone.has(settingsDoiOf(it))) return [it];
+    const others = [...own.values()].filter((o) => settingsDoiOf(o) === settingsDoiOf(it));
+    const kept = replacedBy(it) ?? others.find(isHidden) ?? others[0];
+    if (!kept && goneWithSection.has(settingsDoiOf(it))) return [];
+    // Only those works take settings by DOI; a candidate from ORCID starts hidden.
+    const inherits = it.source === "openalex" && it.meta.reviewFlag !== "orcid-doi";
+    return [inherits ? withSettingsOf(it, kept) : it];
+  };
+  return {
+    ...built,
+    sections: built.sections.map((s) => ({ ...s, items: s.items.flatMap(clean) })),
+  };
 }
 
 const keysOf = (rows: readonly { id: string; order: number }[]): string[] =>
@@ -221,7 +247,7 @@ export function mergeOwnerEdits(
   const editedItems = itemsById(edited);
   const origins = originsOf(baseItems, editedItems, itemsById(built));
   const ownOf = (it: CvItem) => editedItems.get(origins.get(it.id)?.id ?? it.id);
-  const found = withoutDeletedSettings(baseItems, editedItems, built, ownOf);
+  const found = withoutGone(base, edited, built, ownOf);
   const kept = keptSections(baseSections, editedSections, found);
 
   // The owner's entries the merge gives a place through the sync's version of them.
