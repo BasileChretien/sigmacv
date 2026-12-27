@@ -7,6 +7,7 @@ import {
   removeSection,
   renameSection,
   reorderSections,
+  setCreditRoles,
   setItemFeatured,
   setItemIncluded,
   setItemNotMine,
@@ -276,6 +277,71 @@ describe("mergeOwnerEdits", () => {
         expect(byId(merged, "W9")).toMatchObject({ included: true });
       });
 
+      it("keeps it rejected when an entry with its DOI that the owner rejected is still there", () => {
+        const rejected = (id: string, order: number) =>
+          item(id, order, { csl: csl(id), notMine: true });
+        const before = makeCv([rejected("W5", 0), typed("M1", 1)]);
+        const deleted = removeItem(before, "publications", "M1");
+        const merged = mergeOwnerEdits(
+          before,
+          deleted,
+          makeCv([rejected("W5", 0), rejected("W9", 1)]),
+        );
+        expect(byId(merged, "W9")).toMatchObject({ notMine: true });
+      });
+
+      it("keeps it rejected when the rejected entry has its DOI but no citation", () => {
+        const { csl: _csl, ...dblp } = item("D5", 0, { source: "dblp", notMine: true });
+        const talks = section("conference", "conference", 1, [
+          { ...dblp, displayText: "Talk", meta: { doi: "10.1/X" } } as unknown as Item,
+        ]);
+        const before = makeCv([typed("M1")], [talks]);
+        const deleted = removeItem(before, "publications", "M1");
+        const built = makeCv([item("W9", 0, { csl: csl("W9"), notMine: true })], [talks]);
+        expect(byId(mergeOwnerEdits(before, deleted, built), "W9")).toMatchObject({
+          notMine: true,
+        });
+      });
+
+      it("shows it when it replaces a shown entry, whatever another with its DOI says", () => {
+        const all = makeCv([typed("M1"), typed("M2", 1), typed("M3", 2)]);
+        const before = setItemIncluded(all, "publications", "M2", false);
+        const pinned = setItemFeatured(before, "publications", "M3", true);
+        const edited = removeItem(pinned, "publications", "M1");
+        const merged = mergeOwnerEdits(before, edited, found({ included: false }));
+        expect(byId(merged, "W9")).toMatchObject({ included: true, featured: true });
+      });
+
+      describe("CRediT roles", () => {
+        const self = { creditRoles: ["software"], creditRolesSource: "self" };
+        const both = makeCv([typed("M1"), typed("M2", 1)]);
+        const rolesOf = (before: CanonicalCv, meta: Record<string, unknown>) => {
+          const deleted = removeItem(before, "publications", "M1");
+          const { creditRoles, creditRolesSource } = byId(
+            mergeOwnerEdits(before, deleted, found({ meta })),
+            "W9",
+          )!.meta;
+          return { creditRoles, creditRolesSource };
+        };
+
+        it("drops those the owner ticked on the deleted entry", () => {
+          expect(rolesOf(makeCv([typed("M1")]), self)).toEqual({});
+        });
+
+        it("keeps those Crossref gave the work", () => {
+          const crossref = { creditRoles: ["software"], creditRolesSource: "crossref" };
+          expect(rolesOf(makeCv([typed("M1")]), crossref)).toEqual(crossref);
+        });
+
+        it("takes those of the entry the owner kept", () => {
+          const kept = setCreditRoles(both, "publications", "M2", ["supervision"]);
+          expect(rolesOf(kept, self)).toEqual({
+            creditRoles: ["supervision"],
+            creditRolesSource: "self",
+          });
+        });
+      });
+
       it.each([
         ["a candidate of another source", false, { source: "openaire" }],
         ["a candidate from ORCID", false, { meta: { reviewFlag: "orcid-doi" } }],
@@ -308,6 +374,54 @@ describe("mergeOwnerEdits", () => {
         const published = makeCv([item("W1", 0), item(id, 1, { csl: csl(id) })]);
         expect(allIds(mergeOwnerEdits(before, edited, published))).toEqual(["W1"]);
       }
+    });
+
+    it("leaves out a work found for a typed entry that went with its section", () => {
+      const hidden = { ...typed("M1"), included: false };
+      const before = makeCv([], [section("preprints", "preprints", 1, [hidden])]);
+      const edited = removeSection(before, "preprints");
+      const found = makeCv([item("W9", 0, { csl: csl("W9"), included: false })]);
+      expect(allIds(mergeOwnerEdits(before, edited, found))).toEqual([]);
+    });
+
+    describe("an entry that went with its section", () => {
+      const hidden = { ...typed("M1"), included: false };
+      const work = (id: string, order = 0) => item(id, order, { csl: csl(id), included: false });
+
+      it("takes every work found for it along, even while the build still holds it", () => {
+        const talks = section("conference", "conference", 1, [hidden]);
+        const before = makeCv([], [talks]);
+        const edited = removeSection(before, "conference");
+        const found = makeCv([work("W9"), work("W10", 1)], [talks]);
+        expect(allIds(mergeOwnerEdits(before, edited, found))).toEqual([]);
+      });
+
+      it("takes the work along when it has a DOI but no citation", () => {
+        const { csl: _csl, ...dblp } = item("D5", 0, { source: "dblp", notMine: true });
+        const talk = { ...dblp, displayText: "Talk", meta: { doi: "10.1/x" } } as unknown as Item;
+        const talks = section("conference", "conference", 1, [talk]);
+        const before = makeCv([], [talks]);
+        const found = makeCv([item("W9", 0, { csl: csl("W9"), notMine: true })], [talks]);
+        const edited = removeSection(before, "conference");
+        expect(allIds(mergeOwnerEdits(before, edited, found))).toEqual([]);
+      });
+
+      it("takes the work along when the section was added again, empty", () => {
+        const before = makeCv([], [section("preprints", "preprints", 1, [work("W2")])]);
+        const edited = addSection(removeSection(before, "preprints"), "preprints");
+        expect(allIds(mergeOwnerEdits(before, edited, makeCv([work("W22")])))).toEqual([]);
+      });
+
+      it.each([
+        ["typed in", hidden],
+        ["from a source", work("W2")],
+      ])("leaves nothing of its settings on the work of one the owner kept: %s", (_name, gone) => {
+        const before = makeCv([typed("M2")], [section("preprints", "preprints", 1, [gone])]);
+        const edited = removeSection(before, "preprints");
+        const merged = mergeOwnerEdits(before, edited, makeCv([work("W9")]));
+        expect(allIds(merged)).toEqual(["W9"]);
+        expect(byId(merged, "W9")).toMatchObject({ included: true });
+      });
     });
 
     it("prefers an entry the owner kept to one that went with its section", () => {
