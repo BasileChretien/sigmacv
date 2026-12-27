@@ -27,7 +27,7 @@ import {
   carryOverUserItems,
   mergeSection,
 } from "./carryOver";
-import { reindexItems, itemDois } from "./entryItem";
+import { reindexAsBefore, itemDois } from "./entryItem";
 import {
   depositParentDois,
   extendsDepositDoi,
@@ -310,7 +310,7 @@ export function buildCanonicalCv(args: BuildArgs): CanonicalCv {
     const doi = it.csl?.DOI?.toLowerCase();
     return !(doi && datasetConferenceDois.has(doi)); // drop ones already listed
   };
-  const pubItems = reindexItems(
+  const pubItems = reindexAsBefore(
     carryOverUserItems(
       orderedDeduped.filter(
         (it) =>
@@ -325,8 +325,10 @@ export function buildCanonicalCv(args: BuildArgs): CanonicalCv {
       fetchedIds,
       fetchedDois,
     ),
+    previous,
+    "publications",
   );
-  const preprintItems = reindexItems(
+  const preprintItems = reindexAsBefore(
     carryOverUserItems(
       orderedDeduped.filter((it) => preprintIds.has(it.id)),
       carryFrom,
@@ -334,8 +336,10 @@ export function buildCanonicalCv(args: BuildArgs): CanonicalCv {
       fetchedIds,
       fetchedDois,
     ),
+    previous,
+    "preprints",
   );
-  const otherItems = reindexItems(
+  const otherItems = reindexAsBefore(
     carryOverUserItems(
       orderedDeduped.filter(isOtherOutput),
       carryFrom,
@@ -343,8 +347,10 @@ export function buildCanonicalCv(args: BuildArgs): CanonicalCv {
       fetchedIds,
       fetchedDois,
     ),
+    previous,
+    "other",
   );
-  const preregItems = reindexItems(
+  const preregItems = reindexAsBefore(
     carryOverUserItems(
       orderedDeduped.filter((it) => preregistrationIds.has(it.id)),
       carryFrom,
@@ -352,6 +358,8 @@ export function buildCanonicalCv(args: BuildArgs): CanonicalCv {
       fetchedIds,
       fetchedDois,
     ),
+    previous,
+    "preregistrations",
   );
 
   // Datasets and Software: DataCite/OpenAIRE entry items (split by their recorded
@@ -370,7 +378,7 @@ export function buildCanonicalCv(args: BuildArgs): CanonicalCv {
   const softwareWorkItems = orderedDeduped
     .filter((it) => softwareWorkIds.has(it.id))
     .map((it) => ({ ...it, meta: { ...it.meta, type: "software" } }));
-  const datasetItems = reindexItems(
+  const datasetItems = reindexAsBefore(
     carryOverUserItems(
       [...depositEntries.filter((it) => !isSoftwareItem(it)), ...datasetWorkItems].map((it, i) => ({
         ...it,
@@ -382,8 +390,10 @@ export function buildCanonicalCv(args: BuildArgs): CanonicalCv {
       fetchedDois,
       { pick: (it) => !isSoftwareItem(it) },
     ),
+    previous,
+    "datasets",
   );
-  const softwareItems = reindexItems(
+  const softwareItems = reindexAsBefore(
     carryOverUserItems(
       [...depositEntries.filter(isSoftwareItem), ...softwareWorkItems].map((it, i) => ({
         ...it,
@@ -396,6 +406,8 @@ export function buildCanonicalCv(args: BuildArgs): CanonicalCv {
       // One the owner typed into Software has no recorded type: it stays where it is.
       { alsoFrom: ["datasets"], pick: (it, from) => from === "software" || isSoftwareItem(it) },
     ),
+    previous,
+    "software",
   );
   const datasetsSection: CvSection | null =
     datasetItems.length > 0
