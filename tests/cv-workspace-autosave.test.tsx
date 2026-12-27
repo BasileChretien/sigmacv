@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CvWorkspace from "@/components/CvWorkspace";
 import { buildCanonicalCv } from "@/lib/canonical/build";
-import { removeItem, updateOwner } from "@/lib/canonical/curate";
+import { addSection, removeItem, removeSection, updateOwner } from "@/lib/canonical/curate";
 import type { CanonicalCv } from "@/lib/canonical/schema";
 import { t } from "@/lib/i18n";
 
@@ -21,6 +21,12 @@ vi.mock("@/components/CvEditor", () => ({
       <button onClick={() => onChange(updateOwner(cv, { displayName: "Before" }))}>undo</button>
       <button onClick={() => onChange(removeItem(cv, cv.sections[0]!.id, "typed"))}>delete</button>
       <button onClick={() => onChange(holding("typed", "manual"))}>add</button>
+      <button onClick={() => onChange(removeSection(cv, initialCv.sections[0]!.id))}>
+        remove section
+      </button>
+      <button onClick={() => onChange(addSection(cv, initialCv.sections[0]!.type))}>
+        add section
+      </button>
       <button onClick={() => onChange(cv)}>no-op edit</button>
     </>
   ),
@@ -243,6 +249,41 @@ describe("CvWorkspace — a sync that ends while the owner edits", () => {
     await wait(PAST_AUTOSAVE_MS);
     expect(savedNames()).toEqual(["First edit", "First edit"]);
     expect(saves[1]!.notes).toBe("from the sync");
+  });
+
+  describe("when a section is removed, then added again", () => {
+    const removeAndAdd = () => {
+      edit("remove section");
+      edit("add section");
+    };
+    const lastSaved = async () => {
+      await endSync(holding("W9", "openalex"));
+      await wait(PAST_AUTOSAVE_MS);
+      return saves.at(-1)!.itemIds;
+    };
+
+    it("leaves out the work found for a typed entry it held, during a sync", async () => {
+      renderWorkspace({ autoSync: true, cv: holding("typed", "manual") });
+      removeAndAdd();
+      expect(await lastSaved()).toEqual([]);
+    });
+
+    it("leaves it out just before a sync", async () => {
+      renderWorkspace({ cv: holding("typed", "manual") });
+      removeAndAdd();
+      edit(t("en-US", "resync"));
+      expect(await lastSaved()).toEqual([]);
+    });
+
+    it("leaves it out while the save before a sync is in flight", async () => {
+      renderWorkspace({ cv: holding("typed", "manual") });
+      edit("edit 1");
+      await wait(PAST_AUTOSAVE_MS);
+      removeAndAdd();
+      edit(t("en-US", "resync"));
+      await saves[0]!.succeed();
+      expect(await lastSaved()).toEqual([]);
+    });
   });
 
   it("does not take what was saved elsewhere for something the owner removed here", async () => {

@@ -384,6 +384,41 @@ describe("mergeOwnerEdits", () => {
       expect(allIds(mergeOwnerEdits(before, edited, found))).toEqual([]);
     });
 
+    it("leaves it out too when another sync was stored meanwhile", () => {
+      const before = makeCv([], [section("preprints", "preprints", 1, [typed("M1")])]);
+      const edited = removeSection(before, "preprints");
+      const found = makeCv([item("W9", 0, { csl: csl("W9") })]);
+      const merged = mergeOwnerEdits(before, edited, found, { syncedMeanwhile: true });
+      expect(allIds(merged)).toEqual([]);
+    });
+
+    describe("when another sync that was stored meanwhile dropped a rejected entry", () => {
+      const rejected = { notMine: true, included: false };
+      const built = item("W9", 0, { csl: csl("W9"), ...rejected });
+      const merge = (other: Item) => {
+        const before = makeCv([item("W2", 0, { csl: csl("W2"), ...rejected }), other]);
+        const options = { syncedMeanwhile: true };
+        return mergeOwnerEdits(before, makeCv([other]), makeCv([built, other]), options);
+      };
+
+      it("keeps the work rejected beside another entry the owner shows", () => {
+        const merged = merge(item("D5", 1, { csl: csl("D5"), source: "dblp" }));
+        expect(byId(merged, "W9")).toMatchObject(rejected);
+        expect(byId(merged, "D5")).toMatchObject({ included: true });
+      });
+
+      it("shows the work when it is the new id of an entry the owner shows", () => {
+        const shown = item("W3", 1, { csl: csl("W3") });
+        const before = makeCv([item("W2", 0, { csl: csl("W2"), ...rejected }), shown]);
+        const merged = mergeOwnerEdits(before, makeCv([shown]), makeCv([built]), {
+          syncedMeanwhile: true,
+        });
+        expect(merged.sections.flatMap((s) => s.items)).toMatchObject([
+          { included: true, notMine: false },
+        ]);
+      });
+    });
+
     describe("an entry that went with its section", () => {
       const hidden = { ...typed("M1"), included: false };
       const work = (id: string, order = 0) => item(id, order, { csl: csl(id), included: false });

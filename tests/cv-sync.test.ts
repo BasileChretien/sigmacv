@@ -2005,6 +2005,7 @@ describe("the OAI datestamp (publicChangedAt) moves only when what is harvested 
         id: true,
         document: true,
         updatedAt: true,
+        lastSyncedAt: true,
       },
     });
     const { data } = mocks.updateMany.mock.calls[0]![0];
@@ -2029,7 +2030,7 @@ describe("syncCvForUser — edits saved while it runs", () => {
     (doc as CanonicalCv).sections[0]!.items.find((it) => it.id === WORK_ID)!.included;
 
   /** One stored row, written the way PostgreSQL would: only if its version still matches. */
-  let row: { id: string; document: CanonicalCv; updatedAt: Date } | null;
+  let row: { id: string; document: CanonicalCv; updatedAt: Date; lastSyncedAt?: Date } | null;
   /** The owner saves `hidden` while the sources are being asked. */
   let duringFetch: () => void;
 
@@ -2081,6 +2082,52 @@ describe("syncCvForUser — edits saved while it runs", () => {
     await sync();
     expect(mocks.upsert).not.toHaveBeenCalled();
     expect(included(row!.document)).toBe(false);
+  });
+
+  describe("when an entry with the DOI of a work it finds is gone", () => {
+    const [first, ...others] = DOC.sections;
+    const work = first!.items.find((it) => it.id === WORK_ID)!;
+    const holding = (items: CanonicalCv["sections"][number]["items"]): CanonicalCv => ({
+      ...DOC,
+      sections: [{ ...first!, items }, ...others],
+    });
+    const found = () => row!.document.sections[0]!.items.map((it) => it.id).includes(WORK_ID);
+
+    beforeEach(() => {
+      const old = { ...work, id: "OLD", sourceId: "OLD", csl: { ...work.csl!, DOI: "10.1/x" } };
+      mocks.fetchWorks.mockImplementation(async () => {
+        duringFetch();
+        return works.map((w) => ({ ...w, doi: "https://doi.org/10.1/x" }));
+      });
+      row = { id: "cv_1", document: holding([old]), updatedAt: at(0), lastSyncedAt: at(0) };
+    });
+
+    it("leaves the work out when the owner removed the entry", async () => {
+      duringFetch = () => {
+        row = { ...row!, document: holding([]), updatedAt: at(1) };
+      };
+      await sync();
+      expect(found()).toBe(false);
+    });
+
+    it("keeps the work when another sync dropped the entry", async () => {
+      duringFetch = () => {
+        row = { ...row!, document: holding([]), updatedAt: at(1), lastSyncedAt: at(1) };
+      };
+      await sync();
+      expect(found()).toBe(true);
+    });
+
+    it("keeps the owner's decision on the work when another sync dropped the entry", async () => {
+      const [old] = row!.document.sections[0]!.items;
+      row!.document = holding([{ ...old!, included: false, notMine: true }]);
+      duringFetch = () => {
+        row = { ...row!, document: holding([]), updatedAt: at(1), lastSyncedAt: at(1) };
+      };
+      await sync();
+      const stored = row!.document.sections[0]!.items.find((it) => it.id === WORK_ID);
+      expect(stored).toMatchObject({ included: false, notMine: true });
+    });
   });
 
   it("writes nothing and fails when the row never stops changing", async () => {

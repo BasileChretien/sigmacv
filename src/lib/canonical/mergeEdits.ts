@@ -178,12 +178,17 @@ const settingsDoiOf = (it: CvItem): string => (it.csl?.DOI ?? it.meta.doi ?? "")
  *
  * The work itself, when the entry went with a section the owner removed and they have no
  * other: it is left out of this sync, like the rest of that section.
+ *
+ * Neither when another sync was stored meanwhile, as that one may have dropped the entry,
+ * not the owner. The work stays as built if it is hidden or they have no other with its
+ * DOI. A sync drops one they typed in with a DOI only for a work that takes its place.
  */
 function withoutGone(
   base: CanonicalCv | null,
   edited: CanonicalCv,
   built: CanonicalCv,
   replacedBy: (it: CvItem) => CvItem | undefined,
+  syncedMeanwhile: boolean,
 ): CanonicalCv {
   const known = itemsById(base);
   const own = itemsById(edited);
@@ -193,7 +198,8 @@ function withoutGone(
   if (gone.size === 0) return built;
   const sectionIds = new Set(edited.sections.map((s) => s.id));
   // The owner can delete by itself only an entry they typed in: any other went with its
-  // section, even if they have since added that section again.
+  // section, even if they have since added that section again. For a typed one the editor
+  // gives the version without the section (`withLaterEdits`).
   const goneWithSection = new Set(
     (base?.sections ?? []).flatMap((s) =>
       s.items
@@ -201,11 +207,19 @@ function withoutGone(
         .map(settingsDoiOf),
     ),
   );
+  const maybeDropped = new Set(
+    [...known.values()]
+      .filter((it) => syncedMeanwhile && isGone(it) && it.source !== "manual")
+      .map(settingsDoiOf),
+  );
 
   const clean = (it: CvItem): CvItem[] => {
     if (known.has(it.id) || own.has(it.id) || !gone.has(settingsDoiOf(it))) return [it];
     const others = [...own.values()].filter((o) => settingsDoiOf(o) === settingsDoiOf(it));
-    const kept = replacedBy(it) ?? others.find(isHidden) ?? others[0];
+    const replaced = replacedBy(it);
+    const kept = replaced ?? others.find(isHidden) ?? others[0];
+    const isDropped = !replaced && maybeDropped.has(settingsDoiOf(it));
+    if (isDropped && (!kept || isHidden(it))) return [it];
     if (!kept && goneWithSection.has(settingsDoiOf(it))) return [];
     // Only those works take settings by DOI; a candidate from ORCID starts hidden.
     const inherits = it.source === "openalex" && it.meta.reviewFlag !== "orcid-doi";
@@ -238,11 +252,13 @@ function keptSections(
 
 /** `built`, with what the owner changed between `base` and `edited` applied to it.
  *  `built` itself when they changed nothing. `base` is null when the sync found no
- *  document to start from: then all that `edited` holds is the owner's. */
+ *  document to start from: then all that `edited` holds is the owner's.
+ *  `syncedMeanwhile`: `edited` also holds what another sync stored since `base`. */
 export function mergeOwnerEdits(
   base: CanonicalCv | null,
   edited: CanonicalCv,
   built: CanonicalCv,
+  { syncedMeanwhile = false }: { syncedMeanwhile?: boolean } = {},
 ): CanonicalCv {
   if (same(base, edited)) return built;
   const baseSections = new Map((base?.sections ?? []).map((s) => [s.id, s]));
@@ -251,7 +267,7 @@ export function mergeOwnerEdits(
   const editedItems = itemsById(edited);
   const origins = originsOf(baseItems, editedItems, itemsById(built));
   const ownOf = (it: CvItem) => editedItems.get(origins.get(it.id)?.id ?? it.id);
-  const found = withoutGone(base, edited, built, ownOf);
+  const found = withoutGone(base, edited, built, ownOf, syncedMeanwhile);
   const kept = keptSections(baseSections, editedSections, found);
 
   // The owner's entries the merge gives a place through the sync's version of them.
@@ -297,7 +313,8 @@ export function mergeOwnerEdits(
 
 /**
  * A sync's answer with what the owner changed since it started. `versions` is what
- * the server may have held since then, oldest first, and last what is on screen. The
+ * the server may have held since then and each version that removed a section, oldest
+ * first, and last what is on screen. The
  * answer may include any of them, so each change is applied in turn: one that was
  * saved, then undone, ends undone whether or not the sync had seen it.
  */
