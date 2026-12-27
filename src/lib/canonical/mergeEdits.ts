@@ -1,5 +1,5 @@
 import { sortByOrder } from "./curation/shared";
-import { MAX_CV_SECTIONS, type CanonicalCv, type CvItem, type CvSection } from "./schema";
+import { isHidden, MAX_CV_SECTIONS, type CanonicalCv, type CvItem, type CvSection } from "./schema";
 
 /**
  * A sync starts from the document as it was, asks the sources for seconds, and
@@ -104,7 +104,19 @@ const doiOf = (it: CvItem): string =>
 const itemsById = (cv: CanonicalCv | null): Map<string, CvItem> =>
   new Map((cv?.sections ?? []).flatMap((s) => s.items).map((it) => [it.id, it]));
 
-const isTyped = (it: CvItem): boolean => it.source === "manual";
+/** The entries the owner deleted one by one, by id: only one typed in by hand can be.
+ *  Those that went with a section they removed are not among them. */
+function deletedEntries(
+  base: CanonicalCv | null,
+  editedSections: ReadonlyMap<string, CvSection>,
+  edited: ReadonlyMap<string, CvItem>,
+): Map<string, CvItem> {
+  const deleted = (base?.sections ?? [])
+    .filter((s) => editedSections.has(s.id))
+    .flatMap((s) => s.items)
+    .filter((it) => it.source === "manual" && !edited.has(it.id));
+  return new Map(deleted.map((it) => [it.id, it]));
+}
 
 /**
  * For each entry of `built`, by id, the entry of `base` it comes from. OpenAlex
@@ -113,24 +125,24 @@ const isTyped = (it: CvItem): boolean => it.source === "manual";
  * and of those one the owner shows comes first, and there one they just edited (a new
  * place in the list is not an edit). One that went with a section they removed comes last.
  *
- * Never for a typed entry they deleted: a work a source has under its DOI is new to
+ * Never for one they `deleted`: a work a source has under its DOI is new to
  * the CV, as at the next sync.
  */
 function originsOf(
   base: ReadonlyMap<string, CvItem>,
   edited: ReadonlyMap<string, CvItem>,
   built: ReadonlyMap<string, CvItem>,
+  deleted: ReadonlyMap<string, CvItem>,
 ): Map<string, CvItem> {
   const origins = new Map<string, CvItem>();
   const rank = (it: CvItem) => {
     const own = edited.get(it.id);
     if (!own) return 3;
-    if (!own.included || own.notMine) return 2;
+    if (isHidden(own)) return 2;
     return same({ ...it, order: own.order }, own) ? 1 : 0;
   };
   let gone = [...base.values()]
-    .filter((it) => edited.has(it.id) || !isTyped(it))
-    .filter((it) => !built.has(it.id) && doiOf(it) !== "")
+    .filter((it) => !deleted.has(it.id) && !built.has(it.id) && doiOf(it) !== "")
     .sort((a, b) => rank(a) - rank(b));
   for (const it of built.values()) {
     const isNew = !base.has(it.id) && !edited.has(it.id);
@@ -145,6 +157,8 @@ function originsOf(
 
 /** `it` with what the owner set on `own`, or as a work new to the CV without one. */
 function withSettingsOf(it: CvItem, own: CvItem | undefined): CvItem {
+  // Roles Crossref gave are the work's own, whichever entry they came through.
+  const roles = own?.meta.creditRoles || it.meta.creditRolesSource !== "crossref" ? own : it;
   return {
     ...it,
     included: own?.included ?? true,
@@ -157,33 +171,37 @@ function withSettingsOf(it: CvItem, own: CvItem | undefined): CvItem {
       ...it.meta,
       yearOverride: own?.meta.yearOverride,
       venueOverride: own?.meta.venueOverride,
+      creditRoles: roles?.meta.creditRoles,
+      creditRolesSource: roles?.meta.creditRolesSource,
     },
   };
 }
 
 /**
- * `built` without the settings of typed entries the owner deleted. The build gives an
+ * `built` without the settings of entries the owner `deleted`. The build gives an
  * OpenAlex work it finds under an entry's DOI that entry's settings (`assemble.ts`),
- * so one hidden, then deleted, would leave the work hidden for good.
+ * so one hidden, then deleted, would leave the work hidden for good. The work gets
+ * those of an entry they still have with its DOI, a hidden one first, as in a build.
  */
 function withoutDeletedSettings(
   base: ReadonlyMap<string, CvItem>,
   edited: ReadonlyMap<string, CvItem>,
   built: CanonicalCv,
-  ownOf: (it: CvItem) => CvItem | undefined,
+  deleted: ReadonlyMap<string, CvItem>,
 ): CanonicalCv {
-  const deleted = new Set(
-    [...base.values()].filter((it) => isTyped(it) && !edited.has(it.id)).map(doiOf),
-  );
-  deleted.delete("");
-  if (deleted.size === 0) return built;
+  const dois = new Set([...deleted.values()].map(doiOf).filter((doi) => doi !== ""));
+  if (dois.size === 0) return built;
   const inherits = (it: CvItem) =>
     it.source === "openalex" &&
     it.meta.reviewFlag !== "orcid-doi" && // a candidate from ORCID starts hidden
     !base.has(it.id) &&
     !edited.has(it.id) &&
-    deleted.has(doiOf(it));
-  const fixed = (it: CvItem) => (inherits(it) ? withSettingsOf(it, ownOf(it)) : it);
+    dois.has(doiOf(it));
+  const keptWithDoiOf = (it: CvItem) => {
+    const kept = [...edited.values()].filter((own) => doiOf(own) === doiOf(it));
+    return kept.find(isHidden) ?? kept[0];
+  };
+  const fixed = (it: CvItem) => (inherits(it) ? withSettingsOf(it, keptWithDoiOf(it)) : it);
   return { ...built, sections: built.sections.map((s) => ({ ...s, items: s.items.map(fixed) })) };
 }
 
@@ -219,9 +237,10 @@ export function mergeOwnerEdits(
   const editedSections = new Map(edited.sections.map((s) => [s.id, s]));
   const baseItems = itemsById(base);
   const editedItems = itemsById(edited);
-  const origins = originsOf(baseItems, editedItems, itemsById(built));
+  const deleted = deletedEntries(base, editedSections, editedItems);
+  const origins = originsOf(baseItems, editedItems, itemsById(built), deleted);
   const ownOf = (it: CvItem) => editedItems.get(origins.get(it.id)?.id ?? it.id);
-  const found = withoutDeletedSettings(baseItems, editedItems, built, ownOf);
+  const found = withoutDeletedSettings(baseItems, editedItems, built, deleted);
   const kept = keptSections(baseSections, editedSections, found);
 
   // The owner's entries the merge gives a place through the sync's version of them.

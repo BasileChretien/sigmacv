@@ -7,6 +7,7 @@ import {
   removeSection,
   renameSection,
   reorderSections,
+  setCreditRoles,
   setItemFeatured,
   setItemIncluded,
   setItemNotMine,
@@ -276,6 +277,49 @@ describe("mergeOwnerEdits", () => {
         expect(byId(merged, "W9")).toMatchObject({ included: true });
       });
 
+      it("keeps it rejected when an entry with its DOI that the owner rejected is still there", () => {
+        const rejected = (id: string, order: number) =>
+          item(id, order, { csl: csl(id), notMine: true });
+        const before = makeCv([rejected("W5", 0), typed("M1", 1)]);
+        const deleted = removeItem(before, "publications", "M1");
+        const merged = mergeOwnerEdits(
+          before,
+          deleted,
+          makeCv([rejected("W5", 0), rejected("W9", 1)]),
+        );
+        expect(byId(merged, "W9")).toMatchObject({ notMine: true });
+      });
+
+      describe("CRediT roles", () => {
+        const self = { creditRoles: ["software"], creditRolesSource: "self" };
+        const both = makeCv([typed("M1"), typed("M2", 1)]);
+        const rolesOf = (before: CanonicalCv, meta: Record<string, unknown>) => {
+          const deleted = removeItem(before, "publications", "M1");
+          const { creditRoles, creditRolesSource } = byId(
+            mergeOwnerEdits(before, deleted, found({ meta })),
+            "W9",
+          )!.meta;
+          return { creditRoles, creditRolesSource };
+        };
+
+        it("drops those the owner ticked on the deleted entry", () => {
+          expect(rolesOf(makeCv([typed("M1")]), self)).toEqual({});
+        });
+
+        it("keeps those Crossref gave the work", () => {
+          const crossref = { creditRoles: ["software"], creditRolesSource: "crossref" };
+          expect(rolesOf(makeCv([typed("M1")]), crossref)).toEqual(crossref);
+        });
+
+        it("takes those of the entry the owner kept", () => {
+          const kept = setCreditRoles(both, "publications", "M2", ["supervision"]);
+          expect(rolesOf(kept, self)).toEqual({
+            creditRoles: ["supervision"],
+            creditRolesSource: "self",
+          });
+        });
+      });
+
       it.each([
         ["a candidate of another source", false, { source: "openaire" }],
         ["a candidate from ORCID", false, { meta: { reviewFlag: "orcid-doi" } }],
@@ -308,6 +352,14 @@ describe("mergeOwnerEdits", () => {
         const published = makeCv([item("W1", 0), item(id, 1, { csl: csl(id) })]);
         expect(allIds(mergeOwnerEdits(before, edited, published))).toEqual(["W1"]);
       }
+    });
+
+    it("leaves out a work found for a typed entry that went with its section", () => {
+      const hidden = { ...typed("M1"), included: false };
+      const before = makeCv([], [section("preprints", "preprints", 1, [hidden])]);
+      const edited = removeSection(before, "preprints");
+      const found = makeCv([item("W9", 0, { csl: csl("W9"), included: false })]);
+      expect(allIds(mergeOwnerEdits(before, edited, found))).toEqual([]);
     });
 
     it("prefers an entry the owner kept to one that went with its section", () => {
