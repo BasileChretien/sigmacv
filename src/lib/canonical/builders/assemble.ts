@@ -393,7 +393,8 @@ export function buildCanonicalCv(args: BuildArgs): CanonicalCv {
       "software",
       fetchedIds,
       fetchedDois,
-      { alsoFrom: ["datasets"], pick: isSoftwareItem },
+      // One the owner typed into Software has no recorded type: it stays where it is.
+      { alsoFrom: ["datasets"], pick: (it, from) => from === "software" || isSoftwareItem(it) },
     ),
   );
   const datasetsSection: CvSection | null =
