@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildCanonicalCv } from "@/lib/canonical/build";
 import { keepItemsOfFailedSources, type KeptSource } from "@/lib/cv/keepOnFailure";
+import { mergeOwnerEdits } from "@/lib/canonical/mergeEdits";
+import { projectCvForPublic, projectCvForPreview } from "@/lib/cv/publicProjection";
 import type { CanonicalCv, CvItem } from "@/lib/canonical/schema";
 import type { OpenAlexWork } from "@/lib/openalex/types";
 import worksFixture from "./fixtures/openalex-works.json";
@@ -124,6 +126,228 @@ describe("keepItemsOfFailedSources", () => {
     expect(ids(rebuilt, "datasets")).toContain("dataset:openaire:oa2");
     const kept = keepItemsOfFailedSources(rebuilt, previous, failed("datacite"));
     expect(ids(kept, "datasets")).toEqual(ids(previous, "datasets"));
+  });
+
+  describe("a new version or namesake of a kept software deposit, under a sibling DOI", () => {
+    /** The other sources' items left beside the kept deposit `title` when they bring `copy`. */
+    function leftBeside(title: string, copy: string): string[] {
+      const deposit = { ...DEPOSIT, title, type: "Software", publisher: "Zenodo" };
+      const creators = [{ name: "Carberry, Josiah" }];
+      const before = build({ dataciteOutputs: [{ ...deposit, creators }] });
+      const work = openAlexCopy({
+        doi: "https://doi.org/10.5281/zenodo.2",
+        title: copy,
+        display_name: copy,
+        type: "software",
+      } as Partial<OpenAlexWork>);
+      const output = { ...OTHER, openaireId: "oa2", title: copy, type: "software" as const };
+      const kept = (over: Partial<Args>) =>
+        keepItemsOfFailedSources(build({ previous: before, ...over }), before, failed("datacite"))
+          .sections.flatMap((s) => s.items)
+          .map((it) => it.id);
+      const both = [
+        ...kept({ works: [work] }),
+        ...kept({ openaireOutputs: [{ ...output, publisher: "Zenodo" }] }),
+      ];
+      expect(both.filter((id) => id === DEPOSIT_ID)).toHaveLength(2);
+      return both.filter((id) => id !== DEPOSIT_ID);
+    }
+
+    it.each([
+      ["a short title", "SigmaCV", "SigmaCV"],
+      ["GitHub's version titles", "owner/repo: v2.0", "owner/repo: v1.0"],
+      ["a longer one", "owner/a-long-repository: v2.0.1", "owner/a-long-repository: v1.0"],
+      ["a version on one side only", "SigmaCV", "SigmaCV v0.4.0"],
+      ["a version without a dot", "owner/repo: v2", "owner/repo: v1 - first release"],
+    ])("does not list it: %s", (_case, title, copy) => {
+      expect(leftBeside(title, copy)).toEqual([]);
+    });
+
+    it.each([
+      ["a title that only starts alike", "SigmaCV", "Sigma"],
+      ["a title inside a longer one", "Data on pots", "Data"],
+      ["another repository", "owner/repo: v2.0", "owner/repo2: v2.0"],
+      ["notes of another date", "Field notes 12.03.2024", "Field notes 15.06.2025"],
+      ["another area, not a version", "Macaque V1 recordings", "Macaque V4 recordings"],
+      ["another numbered table", "Table 1.1 - Age", "Table 2.1 - Income"],
+    ])("still lists %s", (_case, title, copy) => {
+      expect(leftBeside(title, copy)).toHaveLength(2);
+    });
+  });
+
+  it.each([
+    ["its DOI", DEPOSIT.doi],
+    ["a version DOI of it", "10.5281/zenodo.2"],
+  ])("keeps the owner's word on an OpenAIRE entry DataCite lists later, under %s", (_case, doi) => {
+    // DataCite did not answer when the deposit first came in, so OpenAIRE's entry did.
+    const copy = { ...OTHER, openaireId: "oa2", title: DEPOSIT.title, doi };
+    const first = build({ openaireOutputs: [OTHER, copy] });
+    const judged = edit(first, "dataset:openaire:oa2", { included: false, notMine: true });
+    const next = build({
+      previous: judged,
+      openaireOutputs: [OTHER, copy],
+      dataciteOutputs: [{ ...DEPOSIT, relatedDois: ["10.5281/zenodo.2"] }],
+    });
+    expect(ids(next, "datasets")).not.toContain("dataset:openaire:oa2");
+    const deposit = items(next, "datasets").find((it) => it.id === DEPOSIT_ID);
+    expect(deposit).toMatchObject({ included: false, notMine: true });
+  });
+
+  describe("while OpenAIRE answers with part of its list only, sync after sync", () => {
+    /** Whether a new OpenAlex dataset `title` is listed, given OpenAIRE's `held` entry. */
+    function listsNew(title: string, held: string, answered: boolean): boolean {
+      const entry = { ...OTHER, title: held, publisher: "Zenodo" };
+      const before = build({ openaireOutputs: [entry] });
+      const work = openAlexCopy({
+        doi: "https://doi.org/10.5281/zenodo.77",
+        title,
+        display_name: title,
+        type: "dataset",
+      } as Partial<OpenAlexWork>);
+      const openaireOutputs = answered ? [entry] : [];
+      const rebuilt = build({ previous: before, openaireOutputs, works: [work] });
+      const kept = keepItemsOfFailedSources(rebuilt, before, failed("openaire"));
+      expect(kept.sections.flatMap((s) => s.items).map((it) => it.id)).toContain(
+        "dataset:openaire:oa1",
+      );
+      return kept.sections.some((s) => s.items.some((it) => it.id === "W999"));
+    }
+
+    it.each([
+      ["in the part received", true],
+      ["in the part cut off", false],
+    ])("lists a new dataset of a like short title: the old one is %s", (_case, answered) => {
+      expect(listsNew("Macaque V4 recordings", "Macaque V1 recordings", answered)).toBe(true);
+      expect(listsNew("Data", "Data", answered)).toBe(true);
+    });
+
+    it("lists a new dataset of the same long title when the old one was received", () => {
+      const title = "Cracked pottery measurements";
+      expect(listsNew(title, title, true)).toBe(true);
+    });
+  });
+
+  it("reads a hostile title in no time", () => {
+    const title = `${" v1.1".repeat(900)}\nx`;
+    const copy = { ...OTHER, openaireId: "oa2", title };
+    const rebuilt = build({ previous, openaireOutputs: [OTHER, copy] });
+    const start = performance.now();
+    keepItemsOfFailedSources(rebuilt, previous, failed("datacite"));
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
+  describe("when OpenAIRE had listed several DOIs of one deposit", () => {
+    const [CONCEPT, V1, V2] = ["10.5281/zenodo.1", "10.5281/zenodo.2", "10.5281/zenodo.3"];
+    const product = (openaireId: string, doi: string) => ({ ...OTHER, openaireId, doi });
+    const record = (doi: string, year: number) => ({
+      ...DEPOSIT,
+      doi,
+      year,
+      relatedDois: [CONCEPT],
+    });
+    const hidden = { included: false };
+    const notMine = { included: false, notMine: true };
+
+    /** The DataCite entry that replaces OpenAIRE's, whose items took the `decisions`. */
+    function replacing(
+      listed: { id: string; doi: string; decision?: Partial<CvItem> }[],
+      records: ReturnType<typeof record>[],
+    ) {
+      const openaireOutputs = listed.map(({ id, doi }) => product(id, doi));
+      const previous = listed.reduce(
+        (cv, { id, decision }) => edit(cv, `dataset:openaire:${id}`, decision ?? {}),
+        build({ openaireOutputs }),
+      );
+      const all = items(build({ previous, openaireOutputs, dataciteOutputs: records }), "datasets");
+      expect(all).toHaveLength(1);
+      return all[0];
+    }
+
+    it.each([
+      ["the concept and the version", [record(CONCEPT, 2024), record(V1, 2024)]],
+      ["two versions and no concept", [record(V1, 2023), record(V2, 2024)]],
+    ])("follows the decision on a version DataCite's list folds away: %s", (_case, records) => {
+      const listed = [{ id: "v1", doi: V1, decision: notMine }];
+      expect(replacing(listed, records)).toMatchObject(notMine);
+    });
+
+    it("keeps the deposit shown when the owner hid one of its entries and showed the other", () => {
+      const records = [record(CONCEPT, 2024), record(V1, 2024)];
+      const concept = { id: "c", doi: CONCEPT, decision: hidden };
+      for (const doi of [V1, CONCEPT]) {
+        const shown = { id: "other", doi };
+        expect(replacing([concept, shown], records)).toMatchObject({ included: true });
+        expect(replacing([shown, concept], records)).toMatchObject({ included: true });
+      }
+    });
+
+    it("prefers a not-mine to a plain hide when none is shown", () => {
+      const listed = [
+        { id: "c", doi: CONCEPT, decision: hidden },
+        { id: "v1", doi: V1, decision: notMine },
+      ];
+      expect(replacing(listed, [record(CONCEPT, 2024), record(V1, 2024)])).toMatchObject(notMine);
+    });
+
+    it("notes the replaced entries for that sync only, and never in public", () => {
+      const openaireOutputs = [product("c", CONCEPT)];
+      const dataciteOutputs = [record(CONCEPT, 2024)];
+      const previous = build({ openaireOutputs });
+      const replacing = build({ previous, openaireOutputs, dataciteOutputs });
+      const noted = (cv: CanonicalCv) => items(cv, "datasets").map((it) => it.meta.replaces);
+      expect(noted(replacing)).toEqual([["dataset:openaire:c"]]);
+      expect(noted(projectCvForPublic(replacing))).toEqual([undefined]);
+      expect(noted(projectCvForPreview(replacing))).toEqual([undefined]);
+      const next = build({ previous: replacing, openaireOutputs, dataciteOutputs });
+      expect(noted(next)).toEqual([undefined]);
+    });
+
+    describe("and the owner changes one while the sync that replaces it runs", () => {
+      const records = [record(CONCEPT, 2024), record(V1, 2024)];
+      const shown = { included: true, notMine: false };
+      const bothHidden = { c: hidden, v1: hidden };
+
+      /** The entry stored, given what was decided before that sync and during it. */
+      function stored(
+        before: Record<string, Partial<CvItem>>,
+        during: Record<string, Partial<CvItem>>,
+      ) {
+        const decide = (cv: CanonicalCv, decisions: Record<string, Partial<CvItem>>) =>
+          Object.entries(decisions).reduce(
+            (acc, [id, decision]) => edit(acc, `dataset:openaire:${id}`, decision),
+            cv,
+          );
+        const openaireOutputs = Object.keys(before).map((id) =>
+          product(id, id === "c" ? CONCEPT : V1),
+        );
+        const base = decide(build({ openaireOutputs }), before);
+        const built = build({ previous: base, openaireOutputs, dataciteOutputs: records });
+        const all = items(mergeOwnerEdits(base, decide(base, during), built), "datasets");
+        expect(all).toHaveLength(1);
+        expect(all[0]!.id).toMatch(/^dataset:datacite:/);
+        return all[0];
+      }
+
+      it.each([
+        ["show it again", { c: hidden }, { c: shown }, shown],
+        ["hide it", { c: shown }, { c: hidden }, hidden],
+        ["mark it not mine", { c: shown }, { c: notMine }, notMine],
+        ["hide it, listed under a version DOI", { v1: shown }, { v1: hidden }, hidden],
+        ["show it, listed under a version DOI", { v1: hidden }, { v1: shown }, shown],
+        ["hide the one still shown", { c: hidden, v1: shown }, { v1: hidden }, hidden],
+        ["show one of two hidden", bothHidden, { v1: shown }, shown],
+        ["show the hidden one beside a not-mine", { c: hidden, v1: notMine }, { c: shown }, shown],
+        [
+          "hide the one still shown and move the other",
+          { c: hidden, v1: shown },
+          { c: { order: 1 }, v1: { ...hidden, order: 0 } },
+          hidden,
+        ],
+        ["hide a double of one shown", { c: shown, v1: shown }, { v1: hidden }, shown],
+      ])("keeps the last word when they %s", (_case, before, during, expected) => {
+        expect(stored(before, during)).toMatchObject(expected);
+      });
+    });
   });
 
   it("puts several kept items back in the owner's order, and new ones last", () => {

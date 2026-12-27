@@ -104,12 +104,15 @@ const doiOf = (it: CvItem): string =>
 const itemsById = (cv: CanonicalCv | null): Map<string, CvItem> =>
   new Map((cv?.sections ?? []).flatMap((s) => s.items).map((it) => [it.id, it]));
 
+/** Whether the owner changed an entry. A new place in the list is not an edit. */
+const isEdited = (from: CvItem, own: CvItem): boolean => !same({ ...from, order: own.order }, own);
+
 /**
  * For each entry of `built`, by id, the entry of `base` it comes from. OpenAlex
- * sometimes gives a work a new id: an entry in neither other version then stands for
- * one with its DOI that the sync no longer has. One for one: entries may share a DOI,
- * and of those one the owner shows comes first, and there one they just edited (a new
- * place in the list is not an edit).
+ * sometimes gives a work a new id, and a deposit may change source: an entry in neither
+ * other version then stands for one the sync no longer has, with its DOI or named in its
+ * `replaces`. One for one: there may be several, and of those one the owner shows comes
+ * first, and there, as among those they do not show, one they just edited.
  *
  * Never for one no longer in `edited`: `withoutGone` is about those.
  */
@@ -121,16 +124,17 @@ function originsOf(
   const origins = new Map<string, CvItem>();
   const rank = (it: CvItem) => {
     const own = edited.get(it.id);
-    if (!own || isHidden(own)) return 2;
-    return same({ ...it, order: own.order }, own) ? 1 : 0;
+    if (!own) return 4;
+    return (isHidden(own) ? 2 : 0) + (isEdited(it, own) ? 0 : 1);
   };
   let gone = [...base.values()]
-    .filter((it) => edited.has(it.id) && !built.has(it.id) && doiOf(it) !== "")
+    .filter((it) => edited.has(it.id) && !built.has(it.id))
     .sort((a, b) => rank(a) - rank(b));
   for (const it of built.values()) {
     const isNew = !base.has(it.id) && !edited.has(it.id);
-    const from =
-      base.get(it.id) ?? (isNew ? gone.find((old) => doiOf(old) === doiOf(it)) : undefined);
+    const isSame = (old: CvItem) =>
+      it.meta.replaces?.includes(old.id) || (doiOf(it) !== "" && doiOf(old) === doiOf(it));
+    const from = base.get(it.id) ?? (isNew ? gone.find(isSame) : undefined);
     if (!from) continue;
     origins.set(it.id, from);
     gone = gone.filter((old) => old !== from);
@@ -263,7 +267,10 @@ export function mergeOwnerEdits(
       const from = origins.get(it.id);
       const own = ownOf(it);
       if (!own) return from ? [] : [{ key: it.id, value: it }]; // removed by the owner, or new
-      const value = { ...(mergeValue(from, own, it) as CvItem), order: it.order };
+      // The build may have taken the decision of another entry that this one replaces.
+      const isDecided = !!from && it.meta.replaces?.includes(own.id) && isEdited(from, own);
+      const fresh = isDecided ? withSettingsOf(it, own) : it;
+      const value = { ...(mergeValue(from, own, fresh) as CvItem), order: it.order };
       return [{ key: own.id, value }];
     });
     const added = now.filter(isLeft).map((it) => ({ key: it.id, value: it }));

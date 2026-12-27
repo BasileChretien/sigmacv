@@ -31,6 +31,15 @@ const ITEM_ID_PREFIX = {
 
 export type KeptSource = keyof typeof ITEM_ID_PREFIX;
 
+/** Whether `it` was built from `source`. An entry the owner added by hand never is. */
+const isFrom = (it: CvItem, source: KeptSource): boolean =>
+  it.source !== "manual" && it.id.startsWith(ITEM_ID_PREFIX[source]);
+
+/** Whether `cv` holds an entry from `source`, which it would keep if it did not answer. */
+export function holdsItemsFrom(cv: CanonicalCv | null | undefined, source: KeptSource): boolean {
+  return !!cv?.sections.some((s) => s.items.some((it) => isFrom(it, source)));
+}
+
 /** A shorter title is too common to say that two records are the same output. */
 const MIN_TITLE_LENGTH = 15;
 
@@ -40,6 +49,27 @@ const plain = (s: string | undefined): string =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
+/** A release number, with what follows it: "owner/repo: v2.0", "Tool v2 - name". The
+ *  small "v" is required: a bare number may be a date, and "V1" an area of the brain. */
+const VERSION = String.raw`[\s:,(-]{1,3}v\d+(?:\.\d+)*\b.*`;
+/** Longer titles are only looked for as they are, release number included. */
+const MAX_SHORT_TITLE = 200;
+
+/**
+ * Whether the deposit entry `text`, "<authors>. <title>. <publisher> (<year>) [<type>]…",
+ * carries `title`, release number aside: two versions are the same deposit. This is what
+ * recognises a title too short to be looked for anywhere in the text.
+ */
+function isTitleOf(title: string, text: string): boolean {
+  if (title.length > MAX_SHORT_TITLE) return false;
+  const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+  const name = oneLine(title).replace(new RegExp(`${VERSION}$`), "");
+  if (!name) return false;
+  const literal = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const whole = new RegExp(`(?:^|\\. )${literal}(?:${VERSION})?(?:\\. | \\(| \\[)`);
+  return whole.test(oneLine(text));
+}
+
 const doiOf = (it: CvItem): string => (it.csl?.DOI ?? it.meta.doi ?? "").toLowerCase();
 
 /**
@@ -48,10 +78,10 @@ const doiOf = (it: CvItem): string => (it.csl?.DOI ?? it.meta.doi ?? "").toLower
  * which the two sources may spell differently.
  */
 function titlesOf(it: CvItem): string[] {
-  if (!it.id.startsWith(ITEM_ID_PREFIX.openaire)) return [plain(it.csl?.title)];
+  if (!it.id.startsWith(ITEM_ID_PREFIX.openaire)) return [it.csl?.title ?? ""];
   const head = (it.displayText ?? "").replace(/(?: \(\d{4}\))? \[[^\]]*\](?:\. https?:\S+)?$/, "");
   const lastStop = head.lastIndexOf(". ");
-  return [plain(head), plain(lastStop > 0 ? head.slice(0, lastStop) : "")];
+  return [head, lastStop > 0 ? head.slice(0, lastStop) : ""];
 }
 
 /** What identifies the kept items, to recognise another source's copy of one. */
@@ -60,6 +90,9 @@ interface KeptKeys {
   awards: ReadonlySet<string>;
   institutions: ReadonlySet<string>;
   texts: readonly string[];
+  /** The DataCite entries, as printed. Not OpenAIRE's: it can answer in part at every
+   *  sync, and a new deposit with a like short title would then never be listed. */
+  deposits: readonly string[];
 }
 
 function keysOf(kept: readonly CvItem[]): KeptKeys {
@@ -71,6 +104,7 @@ function keysOf(kept: readonly CvItem[]): KeptKeys {
       kept.filter((it) => it.id.startsWith("position:")).map((it) => plain(it.meta.institution)),
     ),
     texts: kept.map((it) => plain(it.displayText)),
+    deposits: kept.filter((it) => isFrom(it, "datacite")).map((it) => it.displayText ?? ""),
   };
 }
 
@@ -88,9 +122,13 @@ function isCopyOfKept(it: CvItem, section: CvSection, keys: KeptKeys): boolean {
     return keys.institutions.has(plain(it.meta.institution));
   }
   if (section.type === "publications") return false;
-  return titlesOf(it).some(
-    (title) => title.length >= MIN_TITLE_LENGTH && keys.texts.some((text) => text.includes(title)),
-  );
+  return titlesOf(it).some((title) => {
+    const words = plain(title);
+    return (
+      (words.length >= MIN_TITLE_LENGTH && keys.texts.some((text) => text.includes(words))) ||
+      keys.deposits.some((text) => isTitleOf(title, text))
+    );
+  });
 }
 
 /**
@@ -130,9 +168,7 @@ export function keepItemsOfFailedSources(
   failed: ReadonlySet<KeptSource>,
 ): CanonicalCv {
   if (!previous || failed.size === 0) return cv;
-  const prefixes = [...failed].map((source) => ITEM_ID_PREFIX[source]);
-  const isKept = (it: CvItem) =>
-    it.source !== "manual" && prefixes.some((prefix) => it.id.startsWith(prefix));
+  const isKept = (it: CvItem) => [...failed].some((source) => isFrom(it, source));
   const kept = previous.sections.flatMap((s) => s.items).filter(isKept);
   if (kept.length === 0) return cv;
 
@@ -144,9 +180,10 @@ export function keepItemsOfFailedSources(
   const wasThere = (it: CvItem) =>
     previousIds.has(it.id) || (!!it.csl && previousWorkDois.has(doiOf(it)));
   const builtIds = new Set(cv.sections.flatMap((s) => s.items.map((it) => it.id)));
-  const keys = keysOf(kept);
-
   const isMissing = (it: CvItem) => isKept(it) && !builtIds.has(it.id);
+  // An entry the source did bring was compared with its copies by the build.
+  const keys = keysOf(kept.filter(isMissing));
+
   const sections = cv.sections.map((section) => {
     const own = section.items.filter(
       (it) =>
