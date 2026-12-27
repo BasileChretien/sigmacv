@@ -316,6 +316,10 @@ const DATACITE_BUDGET_MS = 33_000;
 /** One attempt's share. It covers most slow answers, and leaves a second request the
  *  12 s it had before when the first hangs or takes longer still. */
 const DATACITE_ATTEMPT_MS = 20_000;
+/** The wait in all for a CV that already holds DataCite entries, which it keeps when
+ *  there is no answer. On a bad day the full wait is most of a sync, and can still end
+ *  with nothing (measured in production 2026-12-26: 33 s of 43 s). */
+const DATACITE_BRIEF_BUDGET_MS = 12_000;
 
 /** The first page (100 records) DataCite returns for `query`, by `deadline` (epoch ms). */
 function requestDois(query: string, deadline: number): Promise<Response> {
@@ -338,10 +342,12 @@ function requestDois(query: string, deadline: number): Promise<Response> {
 /**
  * The owner's datasets, software and other deposits, by ORCID iD. Fails soft → [];
  * `onFailure` tells a source that did not answer from one with nothing to list.
+ * `briefly` is for a CV that keeps its entries when no answer comes.
  */
 export async function fetchDataciteOutputs(
   orcid: string,
   onFailure?: () => void,
+  { briefly = false }: { briefly?: boolean } = {},
 ): Promise<DataciteOutput[]> {
   const bare = normalizeOrcid(orcid);
   // Match BOTH the URL form ("https://orcid.org/X") and the BARE form ("X") of the
@@ -352,7 +358,7 @@ export async function fetchDataciteOutputs(
   const field = "creators.nameIdentifiers.nameIdentifier";
   const byOrcid = `(${field}:"https://orcid.org/${bare}" OR ${field}:"${bare}")`;
 
-  const deadline = Date.now() + DATACITE_BUDGET_MS;
+  const deadline = Date.now() + (briefly ? DATACITE_BRIEF_BUDGET_MS : DATACITE_BUDGET_MS);
 
   try {
     let res = await requestDois(`${byOrcid} AND ${NOT_A_DATAVERSE_FILE}`, deadline);

@@ -1366,6 +1366,12 @@
                     "peerReviewed": {
                       "type": "boolean"
                     },
+                    "replaces": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "enriched": {
                       "type": "boolean"
                     },

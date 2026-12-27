@@ -893,6 +893,12 @@ const CvItemSchema = z.object({
      * the "peer-reviewed only" display filter. Undefined for non-citation items.
      */
     peerReviewed: z.boolean().optional(),
+    /**
+     * Ids of the entries this one replaced in the sync that built it: the same deposit,
+     * from another source. An edit the owner made to one of them during that sync is
+     * carried over by it (`mergeEdits.ts`). Gone once that source answers again; never public.
+     */
+    replaces: z.array(z.string()).optional(),
     /** True when this item's metadata was gap-filled from Crossref (source display). */
     enriched: z.boolean().optional(),
     /**

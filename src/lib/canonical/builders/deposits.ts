@@ -65,9 +65,11 @@ function formatOpenaireText(o: OpenaireOutput): string {
  * whose DOI sets connect are the same deposit — listing every version would clutter
  * the CV. We keep the concept DOI (stable, resolves to the latest version), else the
  * newest. Single-pass grouping suffices because every version carries the concept
- * DOI, so all siblings share it.
+ * DOI, so all siblings share it. `dois` are those of the whole group.
  */
-function collapseDataciteVersions(outputs: DataciteOutput[]): DataciteOutput[] {
+function collapseDataciteVersions(
+  outputs: DataciteOutput[],
+): { record: DataciteOutput; dois: ReadonlySet<string> }[] {
   const groups: { dois: Set<string>; members: DataciteOutput[] }[] = [];
   for (const o of outputs) {
     const ids = [o.doi.toLowerCase(), ...(o.relatedDois ?? []).map((d) => d.toLowerCase())];
@@ -79,22 +81,40 @@ function collapseDataciteVersions(outputs: DataciteOutput[]): DataciteOutput[] {
       groups.push({ dois: new Set(ids), members: [o] });
     }
   }
-  return groups.map(({ members }) => {
-    if (members.length === 1) return members[0]!;
+  return groups.map(({ members, dois }) => {
+    if (members.length === 1) return { record: members[0]!, dois };
     // The concept DOI is the one the siblings point to — its own DOI is referenced
     // most across the group; tie-break on the newest year.
     const refs = new Map<string, number>();
     for (const m of members)
       for (const r of m.relatedDois ?? [])
         refs.set(r.toLowerCase(), (refs.get(r.toLowerCase()) ?? 0) + 1);
-    return members.reduce((best, m) => {
+    const record = members.reduce((best, m) => {
       const s = refs.get(m.doi.toLowerCase()) ?? 0;
       const bs = refs.get(best.doi.toLowerCase()) ?? 0;
       if (s > bs) return m;
       if (s === bs && (m.year ?? 0) > (best.year ?? 0)) return m;
       return best;
     });
+    return { record, dois };
   });
+}
+
+/**
+ * The previous OpenAIRE entries a new DataCite entry replaces: those listed under one of
+ * the deposit's `dois`. First the one whose decision it takes over. The owner may have
+ * hidden one as a double of another: the deposit stays shown if any was, and "not mine"
+ * goes before a plain hide.
+ */
+function replacedOpenaireEntries(
+  prevItems: ReadonlyMap<string, CvItem>,
+  dois: ReadonlySet<string>,
+): CvItem[] {
+  const replaced = [...prevItems.values()].filter(
+    (it) => it.id.startsWith("dataset:openaire:") && dois.has((it.meta.doi ?? "").toLowerCase()),
+  );
+  const rank = (it: CvItem) => (it.notMine ? 1 : it.included ? 0 : 2);
+  return replaced.sort((a, b) => rank(a) - rank(b));
 }
 
 /** The DOIs (bare-lowercased) of the deposits themselves, DataCite's and
@@ -152,15 +172,20 @@ export function buildDepositEntries(
     for (const f of o.fileDois ?? []) seenDois.add(f.toLowerCase());
   }
   // One entry per deposit (concept DOI), not every version.
-  const sorted = collapseDataciteVersions(outputs).sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
-  for (const o of sorted) {
+  const sorted = collapseDataciteVersions(outputs).sort(
+    (a, b) => (b.record.year ?? 0) - (a.record.year ?? 0),
+  );
+  for (const { record: o, dois } of sorted) {
     const id = `dataset:datacite:${o.doi.replace(/[^a-z0-9]+/gi, "-")}`;
+    const known = prevItems.get(id);
+    // A deposit DataCite did not list yet came in as OpenAIRE's entry.
+    const replaced = known ? [] : replacedOpenaireEntries(prevItems, dois);
     const it = makeEntryItem(
       id,
       "datacite",
       o.doi,
       formatDatasetText(o),
-      prevItems.get(id),
+      known ?? replaced[0],
       rank++,
       o.year,
       { lastVerifiedAt: now },
@@ -177,6 +202,7 @@ export function buildDepositEntries(
       meta: {
         ...it.meta,
         doi: o.doi,
+        ...(replaced.length > 0 ? { replaces: replaced.map((r) => r.id) } : {}),
         // DataCite's resourceTypeGeneral ("Dataset"/"Software"/…) — the section
         // split (Datasets vs Software), the public JSON-LD (SoftwareSourceCode vs
         // Dataset) and the Software Heritage enrichment all key off it.
