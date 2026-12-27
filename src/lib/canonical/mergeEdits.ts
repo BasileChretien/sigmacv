@@ -188,18 +188,21 @@ function withoutGone(
   gone.delete("");
   if (gone.size === 0) return built;
   const sectionIds = new Set(edited.sections.map((s) => s.id));
+  // The owner can delete by itself only an entry they typed in: any other went with its
+  // section, even if they have since added that section again.
   const goneWithSection = new Set(
-    (base?.sections ?? [])
-      .filter((s) => !sectionIds.has(s.id))
-      .flatMap((s) => s.items.filter(isGone).map(doiOf)),
+    (base?.sections ?? []).flatMap((s) =>
+      s.items
+        .filter((it) => isGone(it) && (it.source !== "manual" || !sectionIds.has(s.id)))
+        .map(settingsDoiOf),
+    ),
   );
-  goneWithSection.delete("");
 
   const clean = (it: CvItem): CvItem[] => {
     if (known.has(it.id) || own.has(it.id) || !gone.has(settingsDoiOf(it))) return [it];
     const others = [...own.values()].filter((o) => settingsDoiOf(o) === settingsDoiOf(it));
     const kept = replacedBy(it) ?? others.find(isHidden) ?? others[0];
-    if (!kept && goneWithSection.has(doiOf(it))) return [];
+    if (!kept && goneWithSection.has(settingsDoiOf(it))) return [];
     // Only those works take settings by DOI; a candidate from ORCID starts hidden.
     const inherits = it.source === "openalex" && it.meta.reviewFlag !== "orcid-doi";
     return [inherits ? withSettingsOf(it, kept) : it];

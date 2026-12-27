@@ -396,6 +396,22 @@ describe("mergeOwnerEdits", () => {
         expect(allIds(mergeOwnerEdits(before, edited, found))).toEqual([]);
       });
 
+      it("takes the work along when it has a DOI but no citation", () => {
+        const { csl: _csl, ...dblp } = item("D5", 0, { source: "dblp", notMine: true });
+        const talk = { ...dblp, displayText: "Talk", meta: { doi: "10.1/x" } } as unknown as Item;
+        const talks = section("conference", "conference", 1, [talk]);
+        const before = makeCv([], [talks]);
+        const found = makeCv([item("W9", 0, { csl: csl("W9"), notMine: true })], [talks]);
+        const edited = removeSection(before, "conference");
+        expect(allIds(mergeOwnerEdits(before, edited, found))).toEqual([]);
+      });
+
+      it("takes the work along when the section was added again, empty", () => {
+        const before = makeCv([], [section("preprints", "preprints", 1, [work("W2")])]);
+        const edited = addSection(removeSection(before, "preprints"), "preprints");
+        expect(allIds(mergeOwnerEdits(before, edited, makeCv([work("W22")])))).toEqual([]);
+      });
+
       it.each([
         ["typed in", hidden],
         ["from a source", work("W2")],
