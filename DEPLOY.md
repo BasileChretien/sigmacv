@@ -83,6 +83,7 @@ Fill `.env`:
 - `AUTH_SECRET` — `openssl rand -base64 33`.
 - `AUTH_URL` — `https://cv.example.org` (your domain, no trailing slash).
 - `SITE_ADDRESS` — `cv.example.org` (Caddy uses this for TLS).
+- (optional) `WWW_ADDRESS` — `www.example.org`, if you serve a bare domain and its `www` DNS record points here: Caddy redirects it to `SITE_ADDRESS`.
 - `ORCID_CLIENT_ID` / `ORCID_CLIENT_SECRET` — your **production** ORCID app.
 - `ORCID_ENVIRONMENT=production`, `OPENALEX_MAILTO=you@example.org`.
 - (optional) `RESYNC_SECRET` (≥16 chars) to enable living-CV re-sync.

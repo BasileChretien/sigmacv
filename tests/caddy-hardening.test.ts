@@ -42,6 +42,27 @@ describe("Caddy blocks the machine-to-machine surface", () => {
   });
 });
 
+describe("Caddy redirects www to the bare domain", () => {
+  it("keeps the path and query, on the canonical host", () => {
+    expect(caddy).toMatch(
+      /\{\$WWW_ADDRESS::8084\} \{[^}]*includeSubDomains"\s+redir https:\/\/\{\$SITE_ADDRESS\}\{uri\} permanent\s+\}/,
+    );
+  });
+
+  // A variable the container never receives leaves the block dormant, silently.
+  it.each(["docker-compose.yml", "docker-compose.prod.yml"])("%s passes WWW_ADDRESS on", (file) => {
+    expect(readFileSync(join(repoRoot, file), "utf8")).toContain(
+      "WWW_ADDRESS: ${WWW_ADDRESS:-:8084}",
+    );
+  });
+
+  it("gives every dormant block its own internal port", () => {
+    const ports = [...caddy.matchAll(/^\{\$\w+::(\d+)\}/gm)].map((m) => m[1]);
+    expect(ports.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(ports).size).toBe(ports.length);
+  });
+});
+
 describe("deploy.sh actually applies a Caddyfile change", () => {
   const script = readFileSync(join(repoRoot, "scripts", "deploy.sh"), "utf8");
   // The comment block explains the trap and names the mounted path, so assert

@@ -303,6 +303,9 @@ services:
       # Set SITE_ADDRESS to your domain (e.g. cv.example.org) for automatic TLS,
       # or leave as :80 for local/plain HTTP.
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+      # Optional: www.<your domain>, redirected to SITE_ADDRESS. Internal-only port
+      # (dormant) until set.
+      WWW_ADDRESS: ${WWW_ADDRESS:-:8084}
       # Analytics subdomains — the Caddyfile reads these from the container env.
       # Default to internal-only ports so the blocks stay dormant until you set
       # real hostnames in .env (then Caddy auto-issues their TLS certs).
