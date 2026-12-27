@@ -272,6 +272,8 @@ export default function CvWorkspace({
   const savingRef = useRef(false);
   // What the server may hold, oldest first: the last document it is known to have
   // stored, then every one sent since. They tell an edit from what a sync brings.
+  // Between them, each version that removed a section: added again, a section no longer
+  // shows that what it held was removed.
   const sentRef = useRef<CanonicalCv[]>(initialCv ? [initialCv] : []);
   const syncRunningRef = useRef(false);
   const saveInFlightRef = useRef<Promise<unknown> | null>(null);
@@ -356,6 +358,10 @@ export default function CvWorkspace({
       ) {
         setPreviewSurface("public");
       }
+      const nextIds = new Set(next.sections.map((s) => s.id));
+      if (prev?.sections.some((s) => !nextIds.has(s.id))) {
+        sentRef.current = [...sentRef.current, next];
+      }
       setCv(next);
       setDirty(true);
       showStatus("");
@@ -387,7 +393,10 @@ export default function CvWorkspace({
       saveInFlightRef.current = request;
       await request;
       failedSaveRef.current = null;
-      if (!syncRunningRef.current) sentRef.current = [snapshot];
+      if (!syncRunningRef.current) {
+        const stored = sentRef.current.lastIndexOf(snapshot);
+        sentRef.current = stored < 0 ? [snapshot] : sentRef.current.slice(stored);
+      }
       // Only report the document as saved if nothing was edited while the save
       // was in flight; otherwise the auto-save persists the newer one next.
       if (cvRef.current === snapshot) {

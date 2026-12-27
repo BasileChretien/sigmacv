@@ -102,19 +102,26 @@ async function storeSyncedCv(opts: {
   userId: string;
   id: string;
   previous: CanonicalCv | null;
+  /** When the document `previous` was last synced. */
+  previousSyncedAt: Date | null;
   built: CanonicalCv;
   report: SyncReport;
 }): Promise<CanonicalCv> {
-  const { userId, id, previous, built, report } = opts;
+  const { userId, id, previous, previousSyncedAt, built, report } = opts;
   for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
     const row = await prisma.cv.findUnique({
       where: { userId },
-      select: { ...HARVEST_FLAGS, id: true, document: true, updatedAt: true },
+      select: { ...HARVEST_FLAGS, id: true, document: true, updatedAt: true, lastSyncedAt: true },
     });
     const parsed = row ? safeParseCanonicalCv(row.document) : null;
     const stored = parsed?.success ? parsed.data : null;
+    // Two syncs of one CV can overlap: a scheduled one, and the editor's.
+    const syncedMeanwhile = row?.lastSyncedAt?.getTime() !== previousSyncedAt?.getTime();
     const cv = stored
-      ? capCvItems(mergeOwnerEdits(previous, stored, built), MAX_TOTAL_CV_ITEMS)
+      ? capCvItems(
+          mergeOwnerEdits(previous, stored, built, { syncedMeanwhile }),
+          MAX_TOTAL_CV_ITEMS,
+        )
       : built;
 
     // The OAI affiliation-set key follows the document on every write (see
@@ -211,7 +218,14 @@ export async function syncCvForUser(opts: SyncOptions): Promise<SyncResult> {
   // capped, budgeted, fail-soft (`pubmed/guidelineCitationsPass.ts`). Owner sync
   // only, like the three passes above; adds or removes no item.
   const complete = await enrichCvWithGuidelineCitations(withCopies, getEnv().OPENALEX_MAILTO);
-  const cv = await storeSyncedCv({ userId, id, previous, built: complete, report });
+  const cv = await storeSyncedCv({
+    userId,
+    id,
+    previous,
+    previousSyncedAt: existing?.lastSyncedAt ?? null,
+    built: complete,
+    report,
+  });
 
   // AFTER the write: the OpenAlex funder crosswalk for the funders printed on
   // the owner's works (the owner worklist's funder join reads it). Reference
