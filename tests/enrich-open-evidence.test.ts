@@ -25,7 +25,9 @@ vi.mock("@/lib/log", () => ({
 
 import { logger } from "@/lib/log";
 import {
+  openCitationsDois,
   ENRICH_PASS_BUDGET_MS,
+  createOpenCitationsCounts,
   enrichCvWithOpenCitations,
   enrichCvWithSciety,
   enrichCvWithSoftwareHeritage,
@@ -145,6 +147,33 @@ describe("enrichCvWithOpenCitations", () => {
       "10.1/fresh",
       "10.1/older",
       "10.1/newer",
+    ]);
+  });
+
+  it("reuses the counts asked for beforehand, and spends one budget over both", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const works = ["a", "b", "c"].map((x) => item(x, { csl: csl({ DOI: `10.1/${x}` }) }));
+    const counts = createOpenCitationsCounts();
+    mocks.fetchOpenCitationsCount.mockResolvedValue(3);
+    await counts.ask(openCitationsDois(makeCv([section("publications", works.slice(0, 1))])));
+    // The next answer takes what is left of the budget.
+    mocks.fetchOpenCitationsCount.mockImplementation(async () => {
+      vi.setSystemTime(Date.now() + ENRICH_PASS_BUDGET_MS);
+      return 5;
+    });
+    await counts.ask(["10.1/b"]);
+    const out = await enrichCvWithOpenCitations(
+      makeCv([section("publications", works)]),
+      NOW,
+      counts,
+    );
+    vi.useRealTimers();
+    expect(mocks.fetchOpenCitationsCount.mock.calls.map((c) => c[0])).toEqual(["10.1/a", "10.1/b"]);
+    // The work the budget left out is not marked as checked: it goes first next time.
+    expect(out.sections[0]!.items.map((it) => it.meta)).toEqual([
+      { citedByOpenCitations: 3, openCitationsCheckedAt: NOW },
+      { citedByOpenCitations: 5, openCitationsCheckedAt: NOW },
+      {},
     ]);
   });
 
