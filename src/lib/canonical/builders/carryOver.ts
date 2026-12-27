@@ -54,10 +54,11 @@ export function carryOverUserItems(
      * Extra previous section types to draw from, and the item predicate that
      * decides what belongs here. Datasets and Software split one former section:
      * a carried software deposit still filed under `datasets` in the stored CV
-     * belongs to Software, and a dataset never does.
+     * belongs to Software, and a dataset never does. `from` is the section the item
+     * was in: an item both sections refuse is lost.
      */
     alsoFrom?: readonly CvSection["type"][];
-    pick?: (item: CvItem) => boolean;
+    pick?: (item: CvItem, from: CvSection["type"]) => boolean;
   },
 ): CvItem[] {
   const types = new Set<CvSection["type"]>([sectionType, ...(opts?.alsoFrom ?? [])]);
@@ -68,11 +69,10 @@ export function carryOverUserItems(
   // fetched section (by id OR DOI) — not just this one — so a claimed/discovered
   // preprint that becomes a published article isn't listed in both.
   const carried = prevSections
-    .flatMap((s) => s.items)
+    .flatMap((s) => s.items.filter((it) => pick(it, s.type)))
     .filter(
       (it) =>
         isCarriableUserItem(it) &&
-        pick(it) &&
         !fetchedIds.has(it.id) &&
         !(it.csl?.DOI && fetchedDois.has(it.csl.DOI.toLowerCase())),
     );
