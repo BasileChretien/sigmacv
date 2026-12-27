@@ -20,6 +20,7 @@ vi.mock("@/components/CvEditor", () => ({
       </button>
       <button onClick={() => onChange(updateOwner(cv, { displayName: "Before" }))}>undo</button>
       <button onClick={() => onChange(removeItem(cv, cv.sections[0]!.id, "typed"))}>delete</button>
+      <button onClick={() => onChange(holding("typed", "manual"))}>add</button>
       <button onClick={() => onChange(cv)}>no-op edit</button>
     </>
   ),
@@ -38,6 +39,9 @@ interface PendingSave {
 
 /** Every PATCH /api/cv made so far; each stays in flight until the test ends it. */
 let saves: PendingSave[] = [];
+
+/** How many syncs were asked for. */
+let syncs = 0;
 
 /** Ends the sync in flight with the document the server built. */
 let endSync: (cv: CanonicalCv) => Promise<void> = async () => {};
@@ -61,6 +65,23 @@ const initialCv = buildCanonicalCv({
   now: "2026-06-02T00:00:00.000Z",
 });
 
+/** The CV with one work in it; every such work has the same DOI. */
+function holding(id: string, source: "manual" | "openalex"): CanonicalCv {
+  const [first, ...others] = initialCv.sections;
+  const work = {
+    id,
+    source,
+    sourceId: id,
+    authoredBySelf: true,
+    selfNameVariants: [],
+    included: true,
+    order: 0,
+    csl: { id, type: "article-journal", title: "Shared", DOI: "10.1/x" },
+    meta: {},
+  } as unknown as CanonicalCv["sections"][number]["items"][number];
+  return { ...initialCv, sections: [{ ...first!, items: [work] }, ...others] };
+}
+
 function renderWorkspace({ autoSync = false, cv = initialCv } = {}) {
   render(
     <CvWorkspace
@@ -79,11 +100,13 @@ function renderWorkspace({ autoSync = false, cv = initialCv } = {}) {
 
 beforeEach(() => {
   saves = [];
+  syncs = 0;
   vi.useFakeTimers();
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
       if (url === "/api/cv/sync") {
+        syncs += 1;
         return new Promise<Response>((resolve) => {
           endSync = (cv) => act(async () => resolve(json({ cv })));
         });
@@ -185,30 +208,6 @@ describe("CvWorkspace — a sync that ends while the owner edits", () => {
   });
 
   it("keeps a work found with the DOI of an entry deleted and saved before the server looked", async () => {
-    const shared = { type: "article-journal", title: "Shared", DOI: "10.1/x" };
-    const [first, ...others] = initialCv.sections;
-    const holding = (id: string, source: "manual" | "openalex"): CanonicalCv => ({
-      ...initialCv,
-      sections: [
-        {
-          ...first!,
-          items: [
-            {
-              id,
-              source,
-              sourceId: id,
-              authoredBySelf: true,
-              selfNameVariants: [],
-              included: true,
-              order: 0,
-              csl: { id, ...shared },
-              meta: {},
-            } as unknown as CanonicalCv["sections"][number]["items"][number],
-          ],
-        },
-        ...others,
-      ],
-    });
     renderWorkspace({ autoSync: true, cv: holding("typed", "manual") });
     edit("delete");
     await wait(PAST_AUTOSAVE_MS);
@@ -216,6 +215,34 @@ describe("CvWorkspace — a sync that ends while the owner edits", () => {
     await endSync(holding("W9", "openalex"));
     await wait(PAST_AUTOSAVE_MS);
     expect(saves.map((s) => s.itemIds)).toEqual([[], ["W9"]]);
+  });
+
+  it("starts after the save in flight, so an entry that save holds is not added twice", async () => {
+    renderWorkspace();
+    edit("add");
+    await wait(PAST_AUTOSAVE_MS);
+    edit(t("en-US", "resync"));
+    await wait(0);
+    expect(syncs).toBe(0);
+    expect(screen.getByRole("button", { name: t("en-US", "resyncing") })).toBeTruthy();
+    await saves[0]!.succeed();
+    expect(syncs).toBe(1);
+    await endSync(holding("W9", "openalex"));
+    await wait(PAST_AUTOSAVE_MS);
+    expect(saves.map((s) => s.itemIds)).toEqual([["typed"]]);
+  });
+
+  it("starts even when the save in flight fails, and keeps the edit", async () => {
+    renderWorkspace();
+    edit("edit 1");
+    await wait(PAST_AUTOSAVE_MS);
+    edit(t("en-US", "resync"));
+    await saves[0]!.fail();
+    expect(syncs).toBe(1);
+    await endSync(synced);
+    await wait(PAST_AUTOSAVE_MS);
+    expect(savedNames()).toEqual(["First edit", "First edit"]);
+    expect(saves[1]!.notes).toBe("from the sync");
   });
 
   it("does not take what was saved elsewhere for something the owner removed here", async () => {

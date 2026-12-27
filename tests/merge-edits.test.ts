@@ -12,7 +12,7 @@ import {
   setItemNotMine,
   updateOwner,
 } from "@/lib/canonical/curate";
-import { mergeOwnerEdits } from "@/lib/canonical/mergeEdits";
+import { mergeOwnerEdits, withLaterEdits } from "@/lib/canonical/mergeEdits";
 import {
   CANONICAL_SCHEMA_VERSION,
   CanonicalCvSchema,
@@ -241,6 +241,81 @@ describe("mergeOwnerEdits", () => {
       const deleted = removeItem(before, "publications", "M1");
       const found = makeCv([item("W9", 0, { csl: csl("W9") })]);
       expect(allIds(mergeOwnerEdits(before, deleted, found))).toEqual(["W9"]);
+    });
+
+    describe("when a work replaces an entry deleted during the sync", () => {
+      const found = (over: Record<string, unknown> = {}) =>
+        makeCv([item("W9", 0, { csl: csl("W9"), ...over })]);
+
+      it("shows it as new, without what the owner had set on the deleted entry", () => {
+        const visible = makeCv([typed("M1")]);
+        const hidden = setItemIncluded(visible, "publications", "M1", false);
+        const deleted = removeItem(hidden, "publications", "M1");
+        const merged = withLaterEdits(found(), [visible, hidden, deleted]);
+        expect(byId(merged, "W9")).toMatchObject({ included: true, notMine: false });
+
+        // The build copies the old entry's settings to the work it finds under its DOI.
+        const carried = found({
+          included: false,
+          notMine: true,
+          notMineAssertedAt: "2026-01-01T00:00:00.000Z",
+          featured: true,
+          reviewedAt: "2026-01-01T00:00:00.000Z",
+          meta: { citedByCount: 9, yearOverride: 1999, venueOverride: "Typed venue" },
+        });
+        const fresh = byId(mergeOwnerEdits(hidden, deleted, carried), "W9")!;
+        expect(fresh).toEqual(byId(found({ meta: { citedByCount: 9 } }), "W9"));
+      });
+
+      it("gives it the settings of the other entry with its DOI that the owner kept", () => {
+        const both = makeCv([typed("M1"), typed("M2", 1)]);
+        const before = setItemIncluded(both, "publications", "M1", false);
+        const deleted = removeItem(before, "publications", "M1");
+        const merged = mergeOwnerEdits(before, deleted, found({ included: false }));
+        expect(allIds(merged)).toEqual(["W9"]);
+        expect(byId(merged, "W9")).toMatchObject({ included: true });
+      });
+
+      it.each([
+        ["a candidate of another source", false, { source: "openaire" }],
+        ["a candidate from ORCID", false, { meta: { reviewFlag: "orcid-doi" } }],
+        ["a work with an ORCID conflict", true, { meta: { reviewFlag: "orcid-conflict" } }],
+      ])("shows it only when it does not start hidden: %s", (_name, included, over) => {
+        const before = makeCv([typed("M1")]);
+        const deleted = removeItem(before, "publications", "M1");
+        const merged = mergeOwnerEdits(before, deleted, found({ included: false, ...over }));
+        expect(byId(merged, "W9")).toMatchObject({ included });
+      });
+    });
+
+    it("does not take an entry that only changed place for one the owner edited", () => {
+      const before = makeCv([item("M0", 0, { source: "manual" }), typed("M1", 1), typed("M2", 2)]);
+      const edited = setItemFeatured(
+        removeItem(before, "publications", "M0"),
+        "publications",
+        "M2",
+        true,
+      );
+      const found = makeCv([item("W9", 0, { csl: csl("W9") })]);
+      expect(byId(mergeOwnerEdits(before, edited, found), "W9")).toMatchObject({ featured: true });
+    });
+
+    it("leaves out a work of a removed section that moved, whether or not its id changed", () => {
+      const preprints = section("preprints", "preprints", 1, [item("W2", 0, { csl: csl("W2") })]);
+      const before = makeCv([item("W1", 0)], [preprints]);
+      const edited = removeSection(before, "preprints");
+      for (const id of ["W2", "W22"]) {
+        const published = makeCv([item("W1", 0), item(id, 1, { csl: csl(id) })]);
+        expect(allIds(mergeOwnerEdits(before, edited, published))).toEqual(["W1"]);
+      }
+    });
+
+    it("prefers an entry the owner kept to one that went with its section", () => {
+      const preprints = section("preprints", "preprints", 1, [item("W2", 0, { csl: csl("W2") })]);
+      const before = makeCv([typed("M1")], [preprints]);
+      const edited = removeSection(before, "preprints");
+      const published = makeCv([item("W22", 0, { csl: csl("W22") })]);
+      expect(allIds(mergeOwnerEdits(before, edited, published))).toEqual(["W22"]);
     });
 
     it("keeps once a work claimed under the new id the sync gives it", () => {
