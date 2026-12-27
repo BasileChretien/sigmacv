@@ -1,0 +1,391 @@
+import { describe, expect, it } from "vitest";
+import {
+  addManualEntry,
+  addSection,
+  moveItemTo,
+  removeItem,
+  removeSection,
+  renameSection,
+  reorderSections,
+  setItemFeatured,
+  setItemIncluded,
+  setItemNotMine,
+  updateOwner,
+} from "@/lib/canonical/curate";
+import { mergeOwnerEdits, withLaterEdits } from "@/lib/canonical/mergeEdits";
+import {
+  CANONICAL_SCHEMA_VERSION,
+  CanonicalCvSchema,
+  type CanonicalCv,
+} from "@/lib/canonical/schema";
+
+const item = (id: string, order: number, over: Record<string, unknown> = {}) => ({
+  id,
+  source: "openalex",
+  sourceId: id,
+  authoredBySelf: true,
+  selfNameVariants: [],
+  included: true,
+  order,
+  csl: { id, type: "article-journal", title: `Title ${id}`, DOI: `10.1/${id.toLowerCase()}` },
+  meta: { citedByCount: 1 },
+  ...over,
+});
+
+type Item = ReturnType<typeof item>;
+
+const section = (id: string, type: string, order: number, items: Item[]) => ({
+  id,
+  type,
+  title: id,
+  visible: true,
+  order,
+  items,
+});
+
+const makeCv = (items: Item[], others: ReturnType<typeof section>[] = []): CanonicalCv =>
+  CanonicalCvSchema.parse({
+    schemaVersion: CANONICAL_SCHEMA_VERSION,
+    id: "cv1",
+    owner: { displayName: "Jane Doe", orcid: "0000-0002-1825-0097", openAlexAuthorIds: ["A1"] },
+    sections: [section("publications", "publications", 0, items), ...others],
+    display: {},
+    provenance: { generatedAt: "2026-01-01T00:00:00.000Z", sources: ["openalex"] },
+  });
+
+const pubs = (cv: CanonicalCv) => cv.sections.find((s) => s.id === "publications")!.items;
+const ids = (cv: CanonicalCv) => pubs(cv).map((it) => it.id);
+const byId = (cv: CanonicalCv, id: string) => pubs(cv).find((it) => it.id === id);
+
+const base = makeCv([item("W1", 0), item("W2", 1), item("W3", 2)]);
+/** What a sync makes of `base`: fresh counts on every work, and a new one last. */
+const built = makeCv(
+  ["W1", "W2", "W3", "W4"].map((id, i) => item(id, i, { meta: { citedByCount: 9 } })),
+);
+
+describe("mergeOwnerEdits", () => {
+  it("returns the built document itself when nothing was edited", () => {
+    expect(mergeOwnerEdits(base, structuredClone(base), built)).toBe(built);
+  });
+
+  it("keeps a hidden entry and a 'not mine', with the sync's fresh data beside them", () => {
+    let edited = setItemIncluded(base, "publications", "W1", false);
+    edited = setItemNotMine(edited, "publications", "W2", true);
+    const merged = mergeOwnerEdits(base, edited, built);
+    expect(byId(merged, "W1")).toMatchObject({ included: false, meta: { citedByCount: 9 } });
+    expect(byId(merged, "W2")).toMatchObject({ notMine: true });
+    expect(byId(merged, "W2")!.meta.citedByCount).toBe(9);
+    expect(byId(merged, "W3")).toEqual(byId(built, "W3"));
+    expect(ids(merged)).toEqual(["W1", "W2", "W3", "W4"]);
+  });
+
+  it("keeps edits to the owner and the display, and what the sync found about the owner", () => {
+    const edited: CanonicalCv = {
+      ...updateOwner(base, { displayName: "J. Doe" }),
+      display: { ...base.display, locale: "fr-FR" },
+    };
+    const wikidataUri = "https://www.wikidata.org/entity/Q1";
+    const found = { ...built, owner: { ...built.owner, wikidataUri } };
+    const merged = mergeOwnerEdits(base, edited, found);
+    expect(merged.owner).toMatchObject({ displayName: "J. Doe", wikidataUri });
+    expect(merged.display.locale).toBe("fr-FR");
+  });
+
+  it("drops a value the owner cleared", () => {
+    const flag = { reviewFlag: "orcid-doi" };
+    const flagged = makeCv([item("W1", 0, { meta: { ...flag, citedByCount: 1 } })]);
+    const fresh = makeCv([item("W1", 0, { meta: { ...flag, citedByCount: 9 } })]);
+    const merged = mergeOwnerEdits(flagged, makeCv([item("W1", 0)]), fresh);
+    expect(byId(merged, "W1")!.meta.reviewFlag).toBeUndefined();
+    expect(byId(merged, "W1")!.meta.citedByCount).toBe(9);
+  });
+
+  it("keeps an entry added meanwhile where it was added, and leaves out a removed one", () => {
+    const edited = makeCv([item("W1", 0), item("mine", 1, { source: "manual" }), item("W3", 2)]);
+    const merged = mergeOwnerEdits(base, edited, built);
+    expect(ids(merged)).toEqual(["W1", "mine", "W3", "W4"]);
+    expect(pubs(merged).map((it) => it.order)).toEqual([0, 1, 2, 3]);
+  });
+
+  it("puts an entry added at the very top first", () => {
+    const edited = makeCv([item("mine", 0), item("W1", 1), item("W2", 2), item("W3", 3)]);
+    expect(ids(mergeOwnerEdits(base, edited, built))).toEqual(["mine", "W1", "W2", "W3", "W4"]);
+  });
+
+  it("keeps the owner's new order, with a new work at the end", () => {
+    const edited = moveItemTo(base, "publications", "W3", 0);
+    const merged = mergeOwnerEdits(base, edited, built);
+    expect(ids(merged)).toEqual(["W3", "W1", "W2", "W4"]);
+    expect(pubs(merged).map((it) => it.order)).toEqual([0, 1, 2, 3]);
+  });
+
+  it("does not bring back an entry its source withdrew", () => {
+    const edited = setItemIncluded(base, "publications", "W2", false);
+    const withdrawn = makeCv([item("W1", 0), item("W3", 1)]);
+    expect(ids(mergeOwnerEdits(base, edited, withdrawn))).toEqual(["W1", "W3"]);
+  });
+
+  it("follows a work whose OpenAlex id changed, by its DOI", () => {
+    const edited = setItemNotMine(base, "publications", "W2", true);
+    const csl = { id: "W22", type: "article-journal", title: "Title W2", DOI: "10.1/W2" };
+    const renamed = makeCv([item("W1", 0), item("W22", 1, { csl }), item("W3", 2)]);
+    const merged = mergeOwnerEdits(base, edited, renamed);
+    expect(ids(merged)).toEqual(["W1", "W22", "W3"]);
+    expect(byId(merged, "W22")).toMatchObject({ notMine: true });
+  });
+
+  it("keeps an edit to an entry the sync moved to another section", () => {
+    const edited = setItemIncluded(base, "publications", "W2", false);
+    const moved = makeCv(
+      [item("W1", 0), item("W3", 1)],
+      [section("preprints", "preprints", 1, [item("W2", 0)])],
+    );
+    const merged = mergeOwnerEdits(base, edited, moved);
+    expect(ids(merged)).toEqual(["W1", "W3"]);
+    expect(merged.sections[1]!.items[0]).toMatchObject({ id: "W2", included: false });
+  });
+
+  describe("sections", () => {
+    const others = [
+      section("talks", "talks", 1, [item("T1", 0)]),
+      section("awards", "awards", 2, [item("P1", 0)]),
+    ];
+    const before = makeCv([item("W1", 0)], others);
+    const after = makeCv([item("W1", 0), item("W4", 1)], others);
+    const inOrder = (cv: CanonicalCv) =>
+      [...cv.sections].sort((a, b) => a.order - b.order).map((s) => s.id);
+
+    it("keeps a new title", () => {
+      const merged = mergeOwnerEdits(before, renameSection(before, "talks", "Lectures"), after);
+      expect(merged.sections[1]).toMatchObject({ title: "Lectures", items: [{ id: "T1" }] });
+      expect(ids(merged)).toEqual(["W1", "W4"]);
+    });
+
+    it("leaves out a removed one", () => {
+      const merged = mergeOwnerEdits(before, removeSection(before, "talks"), after);
+      expect(inOrder(merged)).toEqual(["publications", "awards"]);
+    });
+
+    it("keeps an added one", () => {
+      const edited = addSection(before, "teaching");
+      const merged = mergeOwnerEdits(before, edited, after);
+      expect(inOrder(merged)).toEqual(inOrder(edited));
+      expect(merged.sections).toHaveLength(4);
+      expect(ids(merged)).toEqual(["W1", "W4"]);
+    });
+
+    it("keeps a new order, and adds one the sync created", () => {
+      const order = ["awards", "publications", "talks"];
+      const edited = reorderSections(before, order);
+      expect(inOrder(mergeOwnerEdits(before, edited, after))).toEqual(order);
+      const grants = section("grants", "grants", 3, [item("G1", 0)]);
+      const withGrants = makeCv([item("W1", 0)], [...others, grants]);
+      expect(inOrder(mergeOwnerEdits(before, edited, withGrants))).toEqual([
+        "awards",
+        "publications",
+        "talks",
+        "grants",
+      ]);
+      const renamed = renameSection(before, "talks", "Lectures");
+      expect(inOrder(mergeOwnerEdits(before, renamed, withGrants))).toContain("grants");
+    });
+  });
+
+  it("keeps an entry typed in by hand, and leaves out one deleted by hand", () => {
+    const typed = addManualEntry(base, "publications", "Typed in", "manual:1");
+    expect(pubs(mergeOwnerEdits(base, typed, built))).toHaveLength(5);
+    const deleted = removeItem(base, "publications", "W1");
+    expect(ids(mergeOwnerEdits(base, deleted, built))).toEqual(["W2", "W3", "W4"]);
+  });
+
+  describe("entries that share a DOI", () => {
+    const csl = (id: string) => ({ id, type: "article-journal", title: "Shared", DOI: "10.1/x" });
+    const typed = (id: string, order = 0) =>
+      item(id, order, { source: "manual", csl: csl(id), meta: {} });
+    const allIds = (cv: CanonicalCv) => cv.sections.flatMap((s) => s.items.map((it) => it.id));
+
+    it("leaves out the one the owner deleted, and only that one", () => {
+      const before = makeCv([typed("M1"), typed("M2", 1)]);
+      const edited = removeItem(before, "publications", "M2");
+      expect(allIds(mergeOwnerEdits(before, edited, before))).toEqual(["M1"]);
+    });
+
+    it("keeps one added beside another that was there", () => {
+      const talks = (items: Item[]) => [section("conference", "conference", 1, items)];
+      const before = makeCv([item("W1", 0, { csl: csl("W1") })], talks([]));
+      const edited = makeCv([item("W1", 0, { csl: csl("W1") })], talks([typed("M1")]));
+      expect(allIds(mergeOwnerEdits(before, edited, before))).toEqual(["W1", "M1"]);
+    });
+
+    it("keeps one added while the sync found another, each once", () => {
+      const talks = (items: Item[]) => [section("conference", "conference", 1, items)];
+      const before = makeCv([], talks([]));
+      const edited = makeCv([], talks([typed("M1")]));
+      const found = makeCv([item("W9", 0, { csl: csl("W9") })], talks([]));
+      expect(allIds(mergeOwnerEdits(before, edited, found))).toEqual(["W9", "M1"]);
+    });
+
+    it("takes a work that replaces two of them for the one the owner kept", () => {
+      const before = makeCv([typed("M1"), typed("M2", 1)]);
+      const found = makeCv([item("W9", 0, { csl: csl("W9") })]);
+      const deleted = removeItem(before, "publications", "M1");
+      expect(allIds(mergeOwnerEdits(before, deleted, found))).toEqual(["W9"]);
+      const hidden = setItemIncluded(before, "publications", "M1", false);
+      expect(byId(mergeOwnerEdits(before, hidden, found), "W9")).toMatchObject({ included: true });
+      const edited = setItemFeatured(before, "publications", "M2", true);
+      expect(byId(mergeOwnerEdits(before, edited, found), "W9")).toMatchObject({ featured: true });
+    });
+
+    it("keeps a work found with the DOI of an entry the owner deleted", () => {
+      const before = makeCv([typed("M1")]);
+      const deleted = removeItem(before, "publications", "M1");
+      const found = makeCv([item("W9", 0, { csl: csl("W9") })]);
+      expect(allIds(mergeOwnerEdits(before, deleted, found))).toEqual(["W9"]);
+    });
+
+    describe("when a work replaces an entry deleted during the sync", () => {
+      const found = (over: Record<string, unknown> = {}) =>
+        makeCv([item("W9", 0, { csl: csl("W9"), ...over })]);
+
+      it("shows it as new, without what the owner had set on the deleted entry", () => {
+        const visible = makeCv([typed("M1")]);
+        const hidden = setItemIncluded(visible, "publications", "M1", false);
+        const deleted = removeItem(hidden, "publications", "M1");
+        const merged = withLaterEdits(found(), [visible, hidden, deleted]);
+        expect(byId(merged, "W9")).toMatchObject({ included: true, notMine: false });
+
+        // The build copies the old entry's settings to the work it finds under its DOI.
+        const carried = found({
+          included: false,
+          notMine: true,
+          notMineAssertedAt: "2026-01-01T00:00:00.000Z",
+          featured: true,
+          reviewedAt: "2026-01-01T00:00:00.000Z",
+          meta: { citedByCount: 9, yearOverride: 1999, venueOverride: "Typed venue" },
+        });
+        const fresh = byId(mergeOwnerEdits(hidden, deleted, carried), "W9")!;
+        expect(fresh).toEqual(byId(found({ meta: { citedByCount: 9 } }), "W9"));
+      });
+
+      it("gives it the settings of the other entry with its DOI that the owner kept", () => {
+        const both = makeCv([typed("M1"), typed("M2", 1)]);
+        const before = setItemIncluded(both, "publications", "M1", false);
+        const deleted = removeItem(before, "publications", "M1");
+        const merged = mergeOwnerEdits(before, deleted, found({ included: false }));
+        expect(allIds(merged)).toEqual(["W9"]);
+        expect(byId(merged, "W9")).toMatchObject({ included: true });
+      });
+
+      it.each([
+        ["a candidate of another source", false, { source: "openaire" }],
+        ["a candidate from ORCID", false, { meta: { reviewFlag: "orcid-doi" } }],
+        ["a work with an ORCID conflict", true, { meta: { reviewFlag: "orcid-conflict" } }],
+      ])("shows it only when it does not start hidden: %s", (_name, included, over) => {
+        const before = makeCv([typed("M1")]);
+        const deleted = removeItem(before, "publications", "M1");
+        const merged = mergeOwnerEdits(before, deleted, found({ included: false, ...over }));
+        expect(byId(merged, "W9")).toMatchObject({ included });
+      });
+    });
+
+    it("does not take an entry that only changed place for one the owner edited", () => {
+      const before = makeCv([item("M0", 0, { source: "manual" }), typed("M1", 1), typed("M2", 2)]);
+      const edited = setItemFeatured(
+        removeItem(before, "publications", "M0"),
+        "publications",
+        "M2",
+        true,
+      );
+      const found = makeCv([item("W9", 0, { csl: csl("W9") })]);
+      expect(byId(mergeOwnerEdits(before, edited, found), "W9")).toMatchObject({ featured: true });
+    });
+
+    it("leaves out a work of a removed section that moved, whether or not its id changed", () => {
+      const preprints = section("preprints", "preprints", 1, [item("W2", 0, { csl: csl("W2") })]);
+      const before = makeCv([item("W1", 0)], [preprints]);
+      const edited = removeSection(before, "preprints");
+      for (const id of ["W2", "W22"]) {
+        const published = makeCv([item("W1", 0), item(id, 1, { csl: csl(id) })]);
+        expect(allIds(mergeOwnerEdits(before, edited, published))).toEqual(["W1"]);
+      }
+    });
+
+    it("prefers an entry the owner kept to one that went with its section", () => {
+      const preprints = section("preprints", "preprints", 1, [item("W2", 0, { csl: csl("W2") })]);
+      const before = makeCv([typed("M1")], [preprints]);
+      const edited = removeSection(before, "preprints");
+      const published = makeCv([item("W22", 0, { csl: csl("W22") })]);
+      expect(allIds(mergeOwnerEdits(before, edited, published))).toEqual(["W22"]);
+    });
+
+    it("keeps once a work claimed under the new id the sync gives it", () => {
+      const before = makeCv([item("W2", 0, { csl: csl("W2") })]);
+      const claimed = item("W22", 1, { csl: csl("W22"), included: false });
+      const edited = makeCv([item("W2", 0, { csl: csl("W2") }), claimed]);
+      const renamed = makeCv([item("W22", 0, { csl: csl("W22") })]);
+      const merged = mergeOwnerEdits(before, edited, renamed);
+      expect(allIds(merged)).toEqual(["W22"]);
+      expect(byId(merged, "W22")).toMatchObject({ included: false });
+    });
+  });
+
+  describe("a section only one side still has", () => {
+    const preprints = (items: Item[]) => section("preprints", "preprints", 1, items);
+    const sectionIds = (cv: CanonicalCv) =>
+      cv.sections.map((s) => [s.id, s.items.map((i) => i.id)]);
+
+    it("stays when the sync emptied it but the owner added an entry to it", () => {
+      const before = makeCv([], [preprints([item("W2", 0)])]);
+      const edited = makeCv([], [preprints([item("W2", 0), item("M1", 1, { source: "manual" })])]);
+      const published = makeCv([item("W2", 0)]);
+      expect(sectionIds(mergeOwnerEdits(before, edited, published))).toEqual([
+        ["publications", ["W2"]],
+        ["preprints", ["M1"]],
+      ]);
+    });
+
+    it("goes when the sync emptied it and nothing was added", () => {
+      const before = makeCv([], [preprints([item("W2", 0)])]);
+      const edited = setItemIncluded(before, "preprints", "W2", false);
+      const merged = mergeOwnerEdits(before, edited, makeCv([item("W2", 0)]));
+      expect(sectionIds(merged)).toEqual([["publications", ["W2"]]]);
+      expect(byId(merged, "W2")).toMatchObject({ included: false });
+    });
+
+    it("keeps an entry where it was when the sync moved it to a section the owner removed", () => {
+      const before = makeCv([item("W1", 0), item("W2", 1)], [preprints([item("P1", 0)])]);
+      const edited = removeSection(before, "preprints");
+      const moved = makeCv([item("W1", 0)], [preprints([item("P1", 0), item("W2", 1)])]);
+      expect(sectionIds(mergeOwnerEdits(before, edited, moved))).toEqual([
+        ["publications", ["W1", "W2"]],
+      ]);
+    });
+
+    it("never makes more sections than a document may hold", () => {
+      const statements = (n: number) =>
+        Array.from({ length: n }, (_, i) => section(`statement:${i}`, "statement", i + 1, []));
+      const grants = section("grants", "grants", 59, [item("G1", 0)]);
+      const merged = mergeOwnerEdits(
+        makeCv([], statements(58)),
+        makeCv([], statements(59)),
+        makeCv([], [...statements(58), grants]),
+      );
+      expect(CanonicalCvSchema.safeParse(merged).success).toBe(true);
+      expect(merged.sections.map((s) => s.id)).toContain("statement:58");
+    });
+  });
+
+  it("keeps the stored document and adds what the sync found when it started from none", () => {
+    const stored = setItemIncluded(base, "publications", "W1", false);
+    const merged = mergeOwnerEdits(null, stored, built);
+    expect(ids(merged)).toEqual(["W1", "W2", "W3", "W4"]);
+    expect(byId(merged, "W1")!.included).toBe(false);
+  });
+
+  it("changes none of its inputs", () => {
+    const edited = moveItemTo(base, "publications", "W3", 0);
+    const copies = structuredClone([base, edited, built]);
+    mergeOwnerEdits(base, edited, built);
+    expect([base, edited, built]).toEqual(copies);
+  });
+});

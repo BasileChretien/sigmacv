@@ -19,6 +19,9 @@ import { migrateSoftwareSection } from "./migrateSoftware";
 
 export const CANONICAL_SCHEMA_VERSION = 2 as const;
 
+/** How many sections one document may hold. */
+export const MAX_CV_SECTIONS = 60;
+
 /**
  * Licenses offered for the whole-CV reuse statement (`display.cvLicense`) and
  * the human/URL mapping in `license.ts`. "none" + "all-rights-reserved" are the
@@ -2242,7 +2245,7 @@ export const CanonicalCvSchema = z.object({
   display: DisplayChoicesSchema,
   // Bounded — a CV has at most a few dozen section types; the cap blocks a
   // crafted document with thousands of sections from amplifying render cost.
-  sections: z.array(CvSectionSchema).max(60),
+  sections: z.array(CvSectionSchema).max(MAX_CV_SECTIONS),
   /** Saved named view-presets (optional; back-compat: old docs have none). */
   presets: z.array(CvPresetSchema).max(20).default([]),
   /**
