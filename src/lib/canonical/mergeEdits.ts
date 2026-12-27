@@ -180,8 +180,8 @@ const settingsDoiOf = (it: CvItem): string => (it.csl?.DOI ?? it.meta.doi ?? "")
  * other: it is left out of this sync, like the rest of that section.
  *
  * Neither when another sync was stored meanwhile, as that one may have dropped the entry,
- * not the owner: the work stays as built. A sync drops one they typed in only for a work
- * that takes its place.
+ * not the owner. The work stays as built if it is hidden or they have no other with its
+ * DOI. A sync drops one they typed in with a DOI only for a work that takes its place.
  */
 function withoutGone(
   base: CanonicalCv | null,
@@ -216,8 +216,10 @@ function withoutGone(
   const clean = (it: CvItem): CvItem[] => {
     if (known.has(it.id) || own.has(it.id) || !gone.has(settingsDoiOf(it))) return [it];
     const others = [...own.values()].filter((o) => settingsDoiOf(o) === settingsDoiOf(it));
-    const kept = replacedBy(it) ?? others.find(isHidden) ?? others[0];
-    if (!kept && maybeDropped.has(settingsDoiOf(it))) return [it];
+    const replaced = replacedBy(it);
+    const kept = replaced ?? others.find(isHidden) ?? others[0];
+    const isDropped = !replaced && maybeDropped.has(settingsDoiOf(it));
+    if (isDropped && (!kept || isHidden(it))) return [it];
     if (!kept && goneWithSection.has(settingsDoiOf(it))) return [];
     // Only those works take settings by DOI; a candidate from ORCID starts hidden.
     const inherits = it.source === "openalex" && it.meta.reviewFlag !== "orcid-doi";
