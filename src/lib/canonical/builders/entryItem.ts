@@ -1,6 +1,6 @@
 /** The non-citation item every sourced section is built from, and the small helpers those sections share. */
 
-import type { CvItem } from "../schema";
+import type { CanonicalCv, CvItem, CvSection } from "../schema";
 import type { OrcidPosition } from "@/lib/orcid/client";
 import { pickDefined } from "./carryOver";
 
@@ -11,6 +11,38 @@ export function normInstitution(s: string): string {
 /** Normalize a list to a clean 0..n order, preserving relative order. */
 export function reindexItems(items: CvItem[]): CvItem[] {
   return [...items].sort((a, b) => a.order - b.order).map((it, i) => ({ ...it, order: i }));
+}
+
+/**
+ * {@link reindexItems}, with the items the section already had in the order they had
+ * there. Works and deposits are numbered across sections, and what is carried over from
+ * the previous CV within one, so their numbers alone don't compare. A new item, or one
+ * from another section, keeps the place those numbers give it.
+ */
+export function reindexAsBefore(
+  items: CvItem[],
+  previous: CanonicalCv | null | undefined,
+  sectionType: CvSection["type"],
+): CvItem[] {
+  const before = previous?.sections.find((s) => s.type === sectionType)?.items ?? [];
+  const byId = new Map(before.map((it) => [it.id, it.order]));
+  const byDoi = new Map(before.flatMap((it) => [...itemDois([it])].map((doi) => [doi, it.order])));
+  // By DOI when the source gave the item a new id.
+  const placeOf = (it: CvItem): number | undefined =>
+    byId.get(it.id) ?? [...itemDois([it])].map((doi) => byDoi.get(doi))[0];
+
+  const sorted = reindexItems(items);
+  const known = sorted
+    .flatMap((it) => {
+      const place = placeOf(it);
+      return place === undefined ? [] : [{ it, place }];
+    })
+    .sort((a, b) => a.place - b.place);
+  let next = 0;
+  return sorted.map((it, order) => ({
+    ...(placeOf(it) === undefined ? it : known[next++]!.it),
+    order,
+  }));
 }
 
 /** Bare-lowercased DOIs of built items (csl.DOI or meta.doi). Used to avoid
