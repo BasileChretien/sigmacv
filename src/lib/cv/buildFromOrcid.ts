@@ -208,6 +208,10 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
     ),
   ]);
 
+  // The owner's Wikidata identity for the public page. No pass reads it, so it is only
+  // awaited once they are done.
+  const wikidataPromise = timed("wikidata", fetchWikidataIdentity(orcid));
+
   const firstWave = Promise.all([
     worksPromise,
     timed("oep", fetchEditorialRoles(orcid)),
@@ -219,10 +223,9 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
     timed("orcid.service", fetchOrcidService(orcid, didNotAnswer("orcid.service"))),
     timed("orcid.peerReviews", fetchOrcidPeerReviews(orcid, didNotAnswer("orcid.peerReviews"))),
     // ORCID-matched supplements (auto-included): datasets/software, conference
-    // papers; plus the owner's Wikidata identity for the page.
+    // papers.
     openairePromise,
     dblpPromise,
-    timed("wikidata", fetchWikidataIdentity(orcid)),
     workTypesPromise,
     // The owner's self-asserted patents on their ORCID record — identifier-matched
     // (their own iD), so AUTO-INCLUDED (unlike the EPO name-matched candidates
@@ -329,7 +332,6 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
       peerReviews,
       openaireOutputs,
       dblpConferencePapers,
-      wikidataIdentity,
       orcidWorkTypes,
       orcidPatents,
     ],
@@ -414,22 +416,8 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
   if (unanswered.size > 0) logger.warn("cv.sources_unanswered", { sources: [...unanswered] });
   if (usedRor) cv = withRorProvenance(cv);
 
-  // Wikidata is an OWNER-LEVEL identity enrichment (sameAs links for the public
-  // page's schema.org graph), not a CV item — store it on the owner and record
-  // it as a provenance source (like ROR). Preserve the prior values when a
-  // re-sync's Wikidata fetch fails, so a transient miss never drops the links.
-  const wikidataUri = wikidataIdentity?.wikidataUri ?? previous?.owner.wikidataUri;
-  const wikidataSameAs = wikidataIdentity?.sameAs ?? previous?.owner.wikidataSameAs;
-  if (wikidataUri || (wikidataSameAs && wikidataSameAs.length > 0)) {
-    cv = {
-      ...cv,
-      owner: { ...cv.owner, wikidataUri, wikidataSameAs },
-      provenance: {
-        ...cv.provenance,
-        sources: [...new Set([...cv.provenance.sources, "wikidata" as const])],
-      },
-    };
-  }
+  // What the CV's sources were before the passes below: Wikidata is listed after these.
+  const builtSources = cv.provenance.sources;
 
   // Each Crossref pass below reads its fields from the records loaded here. The
   // passes that ask someone else, and change nothing this load or a later pass
@@ -513,6 +501,24 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
   // relationships (the build already ran the identifier + heuristic tiers). The
   // lookup is targeted at ambiguous pairs only and fails soft.
   cv = await timed("enrich.duplicates", annotateDuplicatesWithRelations(cv, crossref));
+
+  // Wikidata is an OWNER-LEVEL identity enrichment (sameAs links for the public
+  // page's schema.org graph), not a CV item — store it on the owner and record
+  // it as a provenance source (like ROR). Preserve the prior values when a
+  // re-sync's Wikidata fetch fails, so a transient miss never drops the links.
+  const wikidataIdentity = await wikidataPromise;
+  const wikidataUri = wikidataIdentity?.wikidataUri ?? previous?.owner.wikidataUri;
+  const wikidataSameAs = wikidataIdentity?.sameAs ?? previous?.owner.wikidataSameAs;
+  if (wikidataUri || (wikidataSameAs && wikidataSameAs.length > 0)) {
+    cv = {
+      ...cv,
+      owner: { ...cv.owner, wikidataUri, wikidataSameAs },
+      provenance: {
+        ...cv.provenance,
+        sources: [...new Set([...builtSources, "wikidata" as const, ...cv.provenance.sources])],
+      },
+    };
+  }
 
   // "Review new works before they appear" (display.holdNewForReview): hold each
   // newly-found own work back as a review candidate instead of auto-including it.

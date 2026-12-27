@@ -464,6 +464,30 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
     );
   });
 
+  it("reads the works' records without waiting for Wikidata, and still stores its answer", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    // The CV prints its sources in this order, so a late answer must not move Wikidata.
+    mocks.enrichCvWithSciety.mockImplementation(async (cv: CanonicalCv) => ({
+      ...cv,
+      provenance: { ...cv.provenance, sources: [...cv.provenance.sources, "sciety"] },
+    }));
+    const uri = "http://www.wikidata.org/entity/Q1";
+    let release: () => void = () => {};
+    mocks.fetchWikidata.mockReturnValue(
+      new Promise((resolve) => {
+        release = () => resolve({ wikidataUri: uri, sameAs: [uri], awards: [] });
+      }),
+    );
+    mocks.enrichCvWithIcite.mockClear();
+    const building = buildCvFromOrcid({ orcid: RESOLVED.orcid });
+    await vi.waitFor(() => expect(mocks.enrichCvWithIcite).toHaveBeenCalled());
+    release();
+    const { cv } = await building;
+    expect(cv.owner.wikidataUri).toBe(uri);
+    expect(cv.provenance.sources.slice(-2)).toEqual(["wikidata", "sciety"]);
+  });
+
   it("fails as before, and only once, when the works cannot be read", async () => {
     mocks.resolveAuthor.mockResolvedValue(RESOLVED);
     mocks.fetchWorks.mockRejectedValue(new Error("OpenAlex down"));
