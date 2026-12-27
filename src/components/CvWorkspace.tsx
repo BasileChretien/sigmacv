@@ -439,10 +439,13 @@ export default function CvWorkspace({
   }, [dirty, saving]);
 
   const handleSync = useCallback(async () => {
-    syncRunningRef.current = true;
     setSyncing(true);
     showStatus("");
     try {
+      // The sync then starts from what that save holds: applied to the answer again,
+      // an entry just added would come back beside the work the sync replaced it with.
+      if (savingRef.current) await saveInFlightRef.current?.catch(() => undefined);
+      syncRunningRef.current = true;
       const data = (await apiFetch("/api/cv/sync", "POST")) as {
         cv: CanonicalCv;
         report?: unknown;
