@@ -39,7 +39,7 @@ const DIGEST_PROMPT: Record<Locale, DigestPromptStrings> = {
   },
   "fr-FR": {
     title: "Recevoir un e-mail quand de nouvelles publications sont trouvées ?",
-    yes: "M’écrire",
+    yes: "Oui, par e-mail",
     no: "Non merci",
     on: "Les alertes e-mail sont activées. Vous pouvez les désactiver dans le menu du compte.",
     close: "Fermer",
@@ -52,7 +52,7 @@ const DIGEST_PROMPT: Record<Locale, DigestPromptStrings> = {
     close: "Schließen",
   },
   "ja-JP": {
-    title: "新しい業績が見つかったとき、メールで受け取りますか？",
+    title: "新しい業績が見つかったとき、メールでお知らせを受け取りますか？",
     yes: "メールで受け取る",
     no: "受け取らない",
     on: "メール通知はオンです。アカウントメニューでオフにできます。",
