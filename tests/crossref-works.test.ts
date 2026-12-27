@@ -5,6 +5,7 @@ import {
   createCrossrefLookup,
   workFor,
 } from "@/lib/crossref/works";
+import { createListSlots } from "@/lib/crossref/listSlots";
 
 const MAILTO = "ci@example.org";
 
@@ -67,6 +68,50 @@ describe("createCrossrefLookup", () => {
     const again = await lookup.load(["10.1234/down", "10.1234/new"]);
     expect(f).toHaveBeenCalledTimes(2);
     expect([...again.keys()]).toEqual(["10.1234/new"]);
+  });
+
+  it("asks one by one for the few works a first load did not name", async () => {
+    const { urls } = stubFetch((url, dois) =>
+      url.searchParams.has("filter")
+        ? list(dois.map((DOI) => ({ DOI })))
+        : new Response(JSON.stringify({ message: { DOI: "10.1234/late", volume: "7" } })),
+    );
+    const lookup = createCrossrefLookup(MAILTO);
+    await lookup.load(many(20));
+    // A list query takes seconds whatever it holds; a single record, a fraction of one.
+    const works = await lookup.load([...many(20), "10.1234/late"]);
+    expect(urls().map((u) => u.pathname)).toEqual(["/works", "/works/10.1234%2Flate"]);
+    expect(workFor(works, "10.1234/late")).toMatchObject({ volume: "7" });
+    // Many are still asked together.
+    await lookup.load(Array.from({ length: 11 }, (_, i) => `10.1234/more${i}`));
+    expect(urls()[2]!.searchParams.get("rows")).toBe("11");
+  });
+
+  it("shares its slots with the build's other list queries, and its budget starts with its turn", async () => {
+    vi.useFakeTimers();
+    let running = 0;
+    let most = 0;
+    const query = async <T>(answer: T): Promise<T> => {
+      most = Math.max(most, ++running);
+      await new Promise((r) => setTimeout(r, CROSSREF_LOAD_BUDGET_MS - 1));
+      running -= 1;
+      return answer;
+    };
+    stubFetch((_url, dois) => query(list(dois.map((DOI) => ({ DOI })))));
+    vi.spyOn(AbortController.prototype, "abort").mockImplementation(() => {});
+    const slots = createListSlots();
+    const others = [slots(() => query("grants")), slots(() => query("reviews"))];
+    const loading = createCrossrefLookup(MAILTO, slots).load(many(CROSSREF_BATCH_SIZE * 2));
+    await vi.runAllTimersAsync();
+    expect(await Promise.all(others)).toEqual(["grants", "reviews"]);
+    expect((await loading).size).toBe(CROSSREF_BATCH_SIZE * 2);
+    expect(most).toBe(2);
+  });
+
+  it("frees a slot when the query it held fails", async () => {
+    const slots = createListSlots(1);
+    await expect(slots(() => Promise.reject(new Error("down")))).rejects.toThrow("down");
+    expect(await slots(async () => "next")).toBe("next");
   });
 
   it("makes no request without a well-formed DOI, which is never a pending answer", async () => {
