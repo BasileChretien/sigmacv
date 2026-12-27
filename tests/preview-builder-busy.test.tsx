@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const track = vi.hoisted(() => vi.fn());
 vi.mock("@/app/auth-actions", () => ({ signInWithOrcid: vi.fn() }));
@@ -34,7 +34,8 @@ it("says the server is busy, not that a source failed, and tries again on reques
   const s = previewStrings("fr-FR");
   expect(await screen.findByText(s.busyHeading)).toBeTruthy();
   expect(screen.getByText(s.busyBody)).toBeTruthy();
-  expect(track).toHaveBeenCalledWith("Preview", { outcome: "busy" });
+  // Reported from an effect, which can run after the text is on screen.
+  await waitFor(() => expect(track).toHaveBeenCalledWith("Preview", { outcome: "busy" }));
   fireEvent.click(screen.getByText(t("fr-FR", "syncRetry")));
   expect(await screen.findByText("workspace")).toBeTruthy();
 });
