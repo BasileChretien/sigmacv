@@ -101,23 +101,20 @@ function collapseDataciteVersions(
 }
 
 /**
- * The previous OpenAIRE entry whose decision a new DataCite entry takes over, among
- * those listed under one of the deposit's `dois`. The owner may have hidden one as a
- * double of another: the deposit stays shown if any was, and "not mine" goes before a
- * plain hide.
+ * The previous OpenAIRE entries a new DataCite entry replaces: those listed under one of
+ * the deposit's `dois`. First the one whose decision it takes over. The owner may have
+ * hidden one as a double of another: the deposit stays shown if any was, and "not mine"
+ * goes before a plain hide.
  */
-function replacedOpenaireEntry(
+function replacedOpenaireEntries(
   prevItems: ReadonlyMap<string, CvItem>,
   dois: ReadonlySet<string>,
-): CvItem | undefined {
+): CvItem[] {
   const replaced = [...prevItems.values()].filter(
     (it) => it.id.startsWith("dataset:openaire:") && dois.has((it.meta.doi ?? "").toLowerCase()),
   );
-  return (
-    replaced.find((it) => it.included && !it.notMine) ??
-    replaced.find((it) => it.notMine) ??
-    replaced[0]
-  );
+  const rank = (it: CvItem) => (it.notMine ? 1 : it.included ? 0 : 2);
+  return replaced.sort((a, b) => rank(a) - rank(b));
 }
 
 /** The DOIs (bare-lowercased) of the deposits themselves, DataCite's and
@@ -180,13 +177,15 @@ export function buildDepositEntries(
   );
   for (const { record: o, dois } of sorted) {
     const id = `dataset:datacite:${o.doi.replace(/[^a-z0-9]+/gi, "-")}`;
+    const known = prevItems.get(id);
+    // A deposit DataCite did not list yet came in as OpenAIRE's entry.
+    const replaced = known ? [] : replacedOpenaireEntries(prevItems, dois);
     const it = makeEntryItem(
       id,
       "datacite",
       o.doi,
       formatDatasetText(o),
-      // A deposit DataCite did not list yet came in as OpenAIRE's entry.
-      prevItems.get(id) ?? replacedOpenaireEntry(prevItems, dois),
+      known ?? replaced[0],
       rank++,
       o.year,
       { lastVerifiedAt: now },
@@ -203,6 +202,7 @@ export function buildDepositEntries(
       meta: {
         ...it.meta,
         doi: o.doi,
+        ...(replaced.length > 0 ? { replaces: replaced.map((r) => r.id) } : {}),
         // DataCite's resourceTypeGeneral ("Dataset"/"Software"/…) — the section
         // split (Datasets vs Software), the public JSON-LD (SoftwareSourceCode vs
         // Dataset) and the Software Heritage enrichment all key off it.

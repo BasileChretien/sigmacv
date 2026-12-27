@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildCanonicalCv } from "@/lib/canonical/build";
 import { keepItemsOfFailedSources, type KeptSource } from "@/lib/cv/keepOnFailure";
+import { mergeOwnerEdits } from "@/lib/canonical/mergeEdits";
+import { projectCvForPublic, projectCvForPreview } from "@/lib/cv/publicProjection";
 import type { CanonicalCv, CvItem } from "@/lib/canonical/schema";
 import type { OpenAlexWork } from "@/lib/openalex/types";
 import worksFixture from "./fixtures/openalex-works.json";
@@ -285,6 +287,66 @@ describe("keepItemsOfFailedSources", () => {
         { id: "v1", doi: V1, decision: notMine },
       ];
       expect(replacing(listed, [record(CONCEPT, 2024), record(V1, 2024)])).toMatchObject(notMine);
+    });
+
+    it("notes the replaced entries for that sync only, and never in public", () => {
+      const openaireOutputs = [product("c", CONCEPT)];
+      const dataciteOutputs = [record(CONCEPT, 2024)];
+      const previous = build({ openaireOutputs });
+      const replacing = build({ previous, openaireOutputs, dataciteOutputs });
+      const noted = (cv: CanonicalCv) => items(cv, "datasets").map((it) => it.meta.replaces);
+      expect(noted(replacing)).toEqual([["dataset:openaire:c"]]);
+      expect(noted(projectCvForPublic(replacing))).toEqual([undefined]);
+      expect(noted(projectCvForPreview(replacing))).toEqual([undefined]);
+      const next = build({ previous: replacing, openaireOutputs, dataciteOutputs });
+      expect(noted(next)).toEqual([undefined]);
+    });
+
+    describe("and the owner changes one while the sync that replaces it runs", () => {
+      const records = [record(CONCEPT, 2024), record(V1, 2024)];
+      const shown = { included: true, notMine: false };
+      const bothHidden = { c: hidden, v1: hidden };
+
+      /** The entry stored, given what was decided before that sync and during it. */
+      function stored(
+        before: Record<string, Partial<CvItem>>,
+        during: Record<string, Partial<CvItem>>,
+      ) {
+        const decide = (cv: CanonicalCv, decisions: Record<string, Partial<CvItem>>) =>
+          Object.entries(decisions).reduce(
+            (acc, [id, decision]) => edit(acc, `dataset:openaire:${id}`, decision),
+            cv,
+          );
+        const openaireOutputs = Object.keys(before).map((id) =>
+          product(id, id === "c" ? CONCEPT : V1),
+        );
+        const base = decide(build({ openaireOutputs }), before);
+        const built = build({ previous: base, openaireOutputs, dataciteOutputs: records });
+        const all = items(mergeOwnerEdits(base, decide(base, during), built), "datasets");
+        expect(all).toHaveLength(1);
+        expect(all[0]!.id).toMatch(/^dataset:datacite:/);
+        return all[0];
+      }
+
+      it.each([
+        ["show it again", { c: hidden }, { c: shown }, shown],
+        ["hide it", { c: shown }, { c: hidden }, hidden],
+        ["mark it not mine", { c: shown }, { c: notMine }, notMine],
+        ["hide it, listed under a version DOI", { v1: shown }, { v1: hidden }, hidden],
+        ["show it, listed under a version DOI", { v1: hidden }, { v1: shown }, shown],
+        ["hide the one still shown", { c: hidden, v1: shown }, { v1: hidden }, hidden],
+        ["show one of two hidden", bothHidden, { v1: shown }, shown],
+        ["show the hidden one beside a not-mine", { c: hidden, v1: notMine }, { c: shown }, shown],
+        [
+          "hide the one still shown and move the other",
+          { c: hidden, v1: shown },
+          { c: { order: 1 }, v1: { ...hidden, order: 0 } },
+          hidden,
+        ],
+        ["hide a double of one shown", { c: shown, v1: shown }, { v1: hidden }, shown],
+      ])("keeps the last word when they %s", (_case, before, during, expected) => {
+        expect(stored(before, during)).toMatchObject(expected);
+      });
     });
   });
 
