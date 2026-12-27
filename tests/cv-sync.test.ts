@@ -34,6 +34,8 @@ const mocks = vi.hoisted(() => ({
   enrichCvWithRetractions: vi.fn(),
   enrichCvWithCreditRoles: vi.fn(),
   enrichCvWithDataLinks: vi.fn(),
+  askEuropePmc: vi.fn(),
+  askOpenCitations: vi.fn(),
   enrichCvWithForrtReplications: vi.fn(),
   enrichCvWithOpenCitations: vi.fn(),
   enrichCvWithSoftwareHeritage: vi.fn(),
@@ -157,6 +159,9 @@ vi.mock("@/lib/canonical/enrich", () => ({
   enrichCvWithCreditRoles: mocks.enrichCvWithCreditRoles,
   enrichCvWithSupervision: async (cv: unknown) => cv,
   enrichCvWithDataLinks: mocks.enrichCvWithDataLinks,
+  askEuropePmc: mocks.askEuropePmc,
+  openCitationsDois: () => ["10.1/target"],
+  createOpenCitationsCounts: () => ({ ask: mocks.askOpenCitations }),
   enrichCvWithForrtReplications: mocks.enrichCvWithForrtReplications,
   enrichCvWithOpenCitations: mocks.enrichCvWithOpenCitations,
   enrichCvWithSoftwareHeritage: mocks.enrichCvWithSoftwareHeritage,
@@ -299,6 +304,8 @@ beforeEach(() => {
   mocks.enrichCvWithRetractions.mockImplementation(async (cv) => cv);
   mocks.enrichCvWithCreditRoles.mockImplementation(async (cv) => cv);
   mocks.enrichCvWithDataLinks.mockImplementation(async (cv) => cv);
+  mocks.askOpenCitations.mockImplementation(async () => new Map());
+  mocks.askEuropePmc.mockImplementation(async () => ({ examined: [], answers: [] }));
   mocks.enrichCvWithForrtReplications.mockImplementation(async (cv) => cv);
   mocks.enrichCvWithOpenCitations.mockImplementation(async (cv) => cv);
   mocks.enrichCvWithSoftwareHeritage.mockImplementation(async (cv) => cv);
@@ -418,6 +425,49 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
     expect(mocks.enrichCvWithDataLinks.mock.calls[0]![1]).toBe(lookup);
     expect(mocks.enrichCvWithRetractions.mock.calls[0]![1]).toBe(lookup);
     expect(mocks.enrichCvWithCreditRoles.mock.calls[0]![2]).toBe(lookup);
+  });
+
+  it("asks for the works' records while Crossref's own lists are still out", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    let release: (v: never[]) => void = () => {};
+    mocks.fetchCrossrefGrants.mockReturnValue(new Promise((resolve) => (release = resolve)));
+    crossrefLoad.mockClear();
+    const building = buildCvFromOrcid({ orcid: RESOLVED.orcid });
+    await vi.waitFor(() => expect(crossrefLoad).toHaveBeenCalledTimes(1));
+    expect(crossrefLoad.mock.calls[0]![0]).toContain("10.1/target");
+    // The citation counts are asked for as well, through the ones the document then reads.
+    expect(mocks.askOpenCitations).toHaveBeenCalledWith(["10.1/target"]);
+    expect(mocks.enrichCvWithForrtReplications).not.toHaveBeenCalled();
+    release([]);
+    await building;
+    expect(mocks.enrichCvWithOpenCitations.mock.calls[0]![2]).toEqual({
+      ask: mocks.askOpenCitations,
+    });
+  });
+
+  it("asks Europe PMC for data links without waiting for the Crossref records", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    let release: () => void = () => {};
+    crossrefLoad.mockReturnValueOnce(
+      new Promise((resolve) => (release = () => resolve(new Map()))),
+    );
+    mocks.askEuropePmc.mockClear();
+    const building = buildCvFromOrcid({ orcid: RESOLVED.orcid });
+    await vi.waitFor(() => expect(mocks.askEuropePmc).toHaveBeenCalledTimes(1));
+    expect(mocks.enrichCvWithDataLinks).not.toHaveBeenCalled();
+    release();
+    await building;
+    expect(await mocks.enrichCvWithDataLinks.mock.calls[0]![3]).toBe(
+      await mocks.askEuropePmc.mock.results[0]!.value,
+    );
+  });
+
+  it("fails as before, and only once, when the works cannot be read", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockRejectedValue(new Error("OpenAlex down"));
+    await expect(buildCvFromOrcid({ orcid: RESOLVED.orcid })).rejects.toThrow("OpenAlex down");
   });
 
   it("waits long for DataCite until the CV holds an entry from it, then briefly", async () => {
