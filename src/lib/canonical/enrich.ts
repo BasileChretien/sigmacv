@@ -25,6 +25,7 @@ import { fetchDataciteTitleYear } from "@/lib/datacite/client";
 import {
   fetchEuropePmcByDois,
   fetchEuropePmcDataLinks,
+  type EuropePmcRecord,
   type EuropePmcSearch,
 } from "@/lib/europepmc/client";
 import { ICITE_BATCH_SIZE, fetchIciteByPmids, type IciteRecord } from "@/lib/icite/client";
@@ -574,25 +575,66 @@ async function fetchDataLinksUnderBreaker(
   return links;
 }
 
+/** What Europe PMC said about one work; `links` is null when that lookup did not complete. */
+interface EuropePmcAnswer {
+  links: RawDataLink[] | null;
+  record?: EuropePmcRecord;
+  searched: boolean;
+}
+
+/** The works Europe PMC was asked about, in the document's positions, with its answers. */
+export interface EuropePmcAnswers {
+  examined: DataLinkTarget[];
+  answers: EuropePmcAnswer[];
+}
+
 /**
- * What one work's records say, plus its one remaining request: Crossref's
- * relations and the Europe PMC search come from the pass's batched lookups; the
- * Europe PMC data-link list is fetched only when the record
+ * One work's search record plus its one remaining request: the Europe PMC data-link
+ * list is fetched only when the record
  * says the work HAS data (or when Europe PMC didn't answer but the work already
  * carries a PMID — then one direct data-links call is the only way to know).
  */
-async function lookupDataLinks(
+async function askAboutWork(
   t: DataLinkTarget,
-  works: CrossrefWorks,
   search: EuropePmcSearch,
   breaker: DataLinksBreaker,
-): Promise<DataLinkFinds> {
-  const work = workFor(works, t.doi);
+): Promise<EuropePmcAnswer> {
   const doi = normDoi(t.doi) ?? "";
   const record = search.records.get(doi);
   const pmid = record?.pmid ?? t.pmid;
   const tryEuropePmc = Boolean(pmid) && (record ? record.hasData !== false : true);
-  const europepmc = tryEuropePmc ? await fetchDataLinksUnderBreaker(pmid!, breaker) : [];
+  const links = tryEuropePmc ? await fetchDataLinksUnderBreaker(pmid!, breaker) : [];
+  return { links, record, searched: !search.unanswered.has(doi) };
+}
+
+/**
+ * The Europe PMC half of {@link enrichCvWithDataLinks}: every request it makes, under
+ * its budget and its breaker, and nothing from Crossref. A build starts it while the
+ * Crossref records are still loading. Fail-soft: it never rejects.
+ */
+export async function askEuropePmc(cv: CanonicalCv): Promise<EuropePmcAnswers> {
+  const targets = dataLinkTargets(cv);
+  if (targets.length === 0) return { examined: [], answers: [] };
+  const search = await fetchEuropePmcByDois(targets.map((t) => t.doi));
+  const breaker: DataLinksBreaker = { consecutiveFailures: 0, open: false, skipped: 0 };
+  const { examined, results: answers } = await mapWithinBudget("dataLinks", targets, (t) =>
+    askAboutWork(t, search, breaker),
+  );
+  if (breaker.open) {
+    logger.warn("europepmc.datalinks_circuit_open", {
+      consecutiveFailures: DATA_LINKS_BREAKER_THRESHOLD,
+      skipped: breaker.skipped,
+      examined: examined.length,
+    });
+  }
+  return { examined, answers };
+}
+
+/** Both sources' word on one work: Europe PMC's links, then Crossref's relations. */
+function dataLinkFinds(
+  { links: europepmc, record, searched }: EuropePmcAnswer,
+  work: ReturnType<typeof workFor>,
+): DataLinkFinds {
   const links: DataLink[] = [];
   for (const raw of [...(europepmc ?? []), ...(work ? dataLinksOf(work) : [])]) {
     const link = toDataLink(raw);
@@ -602,7 +644,7 @@ async function lookupDataLinks(
     links,
     pmid: record?.pmid,
     hasData: record?.hasData,
-    complete: europepmc !== null && work !== undefined && !search.unanswered.has(doi),
+    complete: europepmc !== null && work !== undefined && searched,
   };
 }
 
@@ -637,30 +679,24 @@ async function lookupDataLinks(
  * (`meta.dataLinksTriedAt`), which is what the rotation orders on: without that,
  * a work failing on every call would hold the head of the queue for ever and the
  * tail would never be reached (the failure that stalled the OA.Works pass).
+ *
+ * `europePmc` is {@link askEuropePmc}'s answer when it was started earlier, for this
+ * document or for one with the same items at the same positions.
  */
 export async function enrichCvWithDataLinks(
   cv: CanonicalCv,
   crossref: CrossrefLookup,
   now: string = new Date().toISOString(),
+  europePmc: Promise<EuropePmcAnswers> = askEuropePmc(cv),
 ): Promise<CanonicalCv> {
-  const targets = dataLinkTargets(cv);
-  if (targets.length === 0) return cv;
+  const { examined, answers } = await europePmc;
+  if (examined.length === 0) return cv;
 
-  const dois = targets.map((t) => t.doi);
-  const [works, search] = await Promise.all([crossref.load(dois), fetchEuropePmcByDois(dois)]);
-  const breaker: DataLinksBreaker = { consecutiveFailures: 0, open: false, skipped: 0 };
-  const { examined, results: finds } = await mapWithinBudget("dataLinks", targets, (t) =>
-    lookupDataLinks(t, works, search, breaker),
-  );
-  if (breaker.open) {
-    logger.warn("europepmc.datalinks_circuit_open", {
-      consecutiveFailures: DATA_LINKS_BREAKER_THRESHOLD,
-      skipped: breaker.skipped,
-      examined: examined.length,
-    });
-  }
+  const works = await crossref.load(examined.map((t) => t.doi));
   const byPos = new Map<string, DataLinkFinds>();
-  examined.forEach((t, idx) => byPos.set(`${t.s}:${t.i}`, finds[idx]!));
+  examined.forEach((t, idx) =>
+    byPos.set(posKey(t), dataLinkFinds(answers[idx]!, workFor(works, t.doi))),
+  );
 
   let changed = false;
   const sections = cv.sections.map((section, s) => ({
@@ -788,6 +824,57 @@ export async function enrichCvWithForrtReplications(cv: CanonicalCv): Promise<Ca
 
 const OPENCITATIONS_MAX_ENRICH = 100;
 
+function openCitationsTargets(cv: CanonicalCv): Array<RotationTarget & { doi: string }> {
+  const candidates: Array<RotationTarget & { doi: string }> = [];
+  cv.sections.forEach((section, s) => {
+    section.items.forEach((item, i) => {
+      const doi = item.csl?.DOI;
+      if (doi && !isHidden(item)) {
+        candidates.push({ s, i, doi, checkedAt: item.meta.openCitationsCheckedAt });
+      }
+    });
+  });
+  return rotationQueue(candidates, OPENCITATIONS_MAX_ENRICH);
+}
+
+/** The DOIs {@link enrichCvWithOpenCitations} would ask about for this document. */
+export const openCitationsDois = (cv: CanonicalCv): string[] =>
+  openCitationsTargets(cv).map((t) => t.doi);
+
+/** The OpenCitations counts of one build. */
+export interface OpenCitationsCounts {
+  /** Each DOI's count, or null for none; a DOI the budget left unasked is absent. */
+  ask: (dois: readonly string[]) => Promise<ReadonlyMap<string, number | null>>;
+}
+
+/**
+ * Counts that can be asked for before the document that needs them is built: each DOI
+ * is requested once, and every `ask` draws on ONE pass budget, so asking twice cannot
+ * wait twice for a dead upstream. Ask again only once the previous `ask` has settled.
+ */
+export function createOpenCitationsCounts(): OpenCitationsCounts {
+  const held = new Map<string, number | null>();
+  let budgetMs = ENRICH_PASS_BUDGET_MS;
+  return {
+    async ask(dois) {
+      const missing = [...new Set(dois)].filter((doi) => !held.has(doi));
+      if (missing.length > 0) {
+        const startedAt = Date.now();
+        const { examined, results } = await mapWithinBudget(
+          "openCitations",
+          missing,
+          fetchOpenCitationsCount,
+          CONCURRENCY,
+          budgetMs,
+        );
+        budgetMs -= Date.now() - startedAt;
+        examined.forEach((doi, i) => held.set(doi, results[i] ?? null));
+      }
+      return held;
+    },
+  };
+}
+
 /**
  * Fold an OpenCitations citation count onto DOI-bearing, non-hidden works
  * (`meta.citedByOpenCitations`) — an independently-computed count alongside
@@ -804,27 +891,18 @@ const OPENCITATIONS_MAX_ENRICH = 100;
 export async function enrichCvWithOpenCitations(
   cv: CanonicalCv,
   now: string = new Date().toISOString(),
+  counts: OpenCitationsCounts = createOpenCitationsCounts(),
 ): Promise<CanonicalCv> {
-  const candidates: Array<RotationTarget & { doi: string }> = [];
-  cv.sections.forEach((section, s) => {
-    section.items.forEach((item, i) => {
-      const doi = item.csl?.DOI;
-      if (doi && !isHidden(item)) {
-        candidates.push({ s, i, doi, checkedAt: item.meta.openCitationsCheckedAt });
-      }
-    });
-  });
-  const targets = rotationQueue(candidates, OPENCITATIONS_MAX_ENRICH);
+  const targets = openCitationsTargets(cv);
   if (targets.length === 0) return cv;
 
-  const { examined, results: fetched } = await mapWithinBudget("openCitations", targets, (t) =>
-    fetchOpenCitationsCount(t.doi),
-  );
+  const held = await counts.ask(targets.map((t) => t.doi));
+  const examined = targets.filter((t) => held.has(t.doi));
   const hits = new Map<string, Partial<CvItem["meta"]>>();
-  examined.forEach((t, idx) => {
-    const count = fetched[idx];
-    if (count !== null && count !== undefined) hits.set(posKey(t), { citedByOpenCitations: count });
-  });
+  for (const t of examined) {
+    const count = held.get(t.doi);
+    if (typeof count === "number") hits.set(posKey(t), { citedByOpenCitations: count });
+  }
   const sections = applyPass(cv, examined, hits, { openCitationsCheckedAt: now });
   return {
     ...cv,
