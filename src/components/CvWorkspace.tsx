@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { withLaterEdits } from "@/lib/canonical/mergeEdits";
 import type { CanonicalCv } from "@/lib/canonical/schema";
 import { safeParseSyncReport, type SyncReport } from "@/lib/cv/syncReport";
 import { NO_INSTITUTION_PAGE, type InstitutionPageState } from "@/lib/cv/institutionConsent";
@@ -269,6 +270,11 @@ export default function CvWorkspace({
   const cvRef = useRef(cv);
   cvRef.current = cv;
   const savingRef = useRef(false);
+  // What the server may hold, oldest first: the last document it is known to have
+  // stored, then every one sent since. They tell an edit from what a sync brings.
+  const sentRef = useRef<CanonicalCv[]>(initialCv ? [initialCv] : []);
+  const syncRunningRef = useRef(false);
+  const saveInFlightRef = useRef<Promise<unknown> | null>(null);
   // The document whose save last failed: the auto-save must not retry it.
   const failedSaveRef = useRef<CanonicalCv | null>(null);
   // Lets the sync banner jump the editor to a "to review" item across components.
@@ -361,6 +367,7 @@ export default function CvWorkspace({
   // and stay clean (no pending save) rather than marking the doc dirty.
   const handleClaimAdded = useCallback(
     (next: CanonicalCv) => {
+      sentRef.current = syncRunningRef.current ? [...sentRef.current, next] : [next];
       setCv(next);
       setDirty(false);
       showStatus(t(uiLocale, "savedStatus"), "ok");
@@ -372,11 +379,15 @@ export default function CvWorkspace({
     if (!cv || savingRef.current) return false;
     const snapshot = cv;
     savingRef.current = true;
+    sentRef.current = [...sentRef.current, snapshot];
     setSaving(true);
     showStatus("");
     try {
-      await apiFetch("/api/cv", "PATCH", { document: snapshot });
+      const request = apiFetch("/api/cv", "PATCH", { document: snapshot });
+      saveInFlightRef.current = request;
+      await request;
       failedSaveRef.current = null;
+      if (!syncRunningRef.current) sentRef.current = [snapshot];
       // Only report the document as saved if nothing was edited while the save
       // was in flight; otherwise the auto-save persists the newer one next.
       if (cvRef.current === snapshot) {
@@ -428,6 +439,7 @@ export default function CvWorkspace({
   }, [dirty, saving]);
 
   const handleSync = useCallback(async () => {
+    syncRunningRef.current = true;
     setSyncing(true);
     showStatus("");
     try {
@@ -435,10 +447,20 @@ export default function CvWorkspace({
         cv: CanonicalCv;
         report?: unknown;
       };
-      setCv(data.cv);
+      // A save still in flight may put its older document over the synced one: wait for it,
+      // so that what is on screen is saved over it.
+      await saveInFlightRef.current?.catch(() => undefined);
+      // A sync takes seconds, and runs by itself when the editor opens: what was
+      // edited meanwhile stays, and the auto-save stores it.
+      const sent = sentRef.current;
+      const next = cvRef.current ? withLaterEdits(data.cv, [...sent, cvRef.current]) : data.cv;
+      sentRef.current = [data.cv];
+      cvRef.current = next;
+      setCv(next);
       // Shape-validated: a report the client can't parse degrades to "none".
       setSyncReport(safeParseSyncReport(data.report));
-      setDirty(false);
+      // A save sent meanwhile may also have replaced what the sync stored.
+      setDirty(next !== data.cv || sent.length > 1);
       setSyncError(false);
       showStatus(t(uiLocale, "syncedStatus"), "ok");
       void refreshPublishState();
@@ -448,6 +470,7 @@ export default function CvWorkspace({
       // like "you have no works" — surface a distinct, retryable error instead.
       if (!cvRef.current) setSyncError(true);
     } finally {
+      syncRunningRef.current = false;
       setSyncing(false);
     }
   }, [uiLocale, showStatus, refreshPublishState]);

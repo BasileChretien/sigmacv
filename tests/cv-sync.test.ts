@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   count: vi.fn(),
   groupBy: vi.fn(),
   upsert: vi.fn(),
+  updateMany: vi.fn(),
   update: vi.fn(),
   institutionUpsert: vi.fn(),
   recordWorkFunders: vi.fn(),
@@ -87,6 +88,7 @@ vi.mock("@/lib/db", () => ({
       groupBy: mocks.groupBy,
       upsert: mocks.upsert,
       update: mocks.update,
+      updateMany: mocks.updateMany,
     },
     institution: {
       upsert: mocks.institutionUpsert,
@@ -278,6 +280,7 @@ beforeEach(() => {
   mocks.readSetFloor.mockResolvedValue(OPEN_FLOOR);
   mocks.update.mockResolvedValue({});
   mocks.upsert.mockResolvedValue({});
+  mocks.updateMany.mockResolvedValue({ count: 1 });
   mocks.logCvSave.mockResolvedValue(undefined);
   mocks.fetchEditorial.mockResolvedValue([]);
   mocks.fetchEditorialCandidates.mockResolvedValue([]);
@@ -1982,20 +1985,92 @@ describe("the OAI datestamp (publicChangedAt) moves only when what is harvested 
         currentRorId: true,
         oaiFingerprint: true,
         oaiExposure: true,
+        id: true,
+        document: true,
+        updatedAt: true,
       },
     });
-    const arg = mocks.upsert.mock.calls[0]![0];
-    expect(arg.update.oaiFingerprint).toBe(NOT_SERVED_FINGERPRINT);
-    expect(arg.update.publicChangedAt).toBeInstanceOf(Date);
+    const { data } = mocks.updateMany.mock.calls[0]![0];
+    expect(data.oaiFingerprint).toBe(NOT_SERVED_FINGERPRINT);
+    expect(data.publicChangedAt).toBeInstanceOf(Date);
   });
 
-  it("a first sync creates a row that serves nothing and reads no flags", async () => {
+  it("a first sync creates a row that serves nothing", async () => {
     mocks.findUnique.mockResolvedValue(null);
     mocks.resolveAuthor.mockResolvedValue(RESOLVED);
     mocks.fetchWorks.mockResolvedValue(works);
     await syncCvForUser({ userId: "u1", orcid: RESOLVED.orcid });
-    expect(mocks.findUnique).toHaveBeenCalledTimes(1);
     expect(mocks.upsert.mock.calls[0]![0].create.oaiFingerprint).toBe(NOT_SERVED_FINGERPRINT);
+  });
+});
+
+describe("syncCvForUser — edits saved while it runs", () => {
+  const WORK_ID = DOC.sections[0]!.items[0]!.id;
+  const hidden = setItemIncluded(DOC, DOC.sections[0]!.id, WORK_ID, false);
+  const at = (second: number) => new Date(Date.UTC(2026, 11, 27, 0, 0, second));
+  const included = (doc: unknown) =>
+    (doc as CanonicalCv).sections[0]!.items.find((it) => it.id === WORK_ID)!.included;
+
+  /** One stored row, written the way PostgreSQL would: only if its version still matches. */
+  let row: { id: string; document: CanonicalCv; updatedAt: Date } | null;
+  /** The owner saves `hidden` while the sources are being asked. */
+  let duringFetch: () => void;
+
+  beforeEach(() => {
+    row = { id: "cv_1", document: DOC, updatedAt: at(0) };
+    duringFetch = () => {
+      row = { id: "cv_1", document: hidden, updatedAt: at(1) };
+    };
+    mocks.findUnique.mockImplementation(async () => row);
+    mocks.updateMany.mockImplementation(async ({ where, data }) => {
+      if (row?.updatedAt.getTime() !== where.updatedAt.getTime()) return { count: 0 };
+      row = { ...row!, document: data.document, updatedAt: at(30) };
+      return { count: 1 };
+    });
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockImplementation(async () => {
+      duringFetch();
+      return works;
+    });
+  });
+  const sync = () => syncCvForUser({ userId: "u1", orcid: RESOLVED.orcid });
+
+  it("keeps an edit saved while the sources were being asked", async () => {
+    const { cv } = await sync();
+    expect(included(row!.document)).toBe(false);
+    expect(included(cv)).toBe(false);
+  });
+
+  it("keeps an edit saved between its last read and its write", async () => {
+    const save = duringFetch;
+    duringFetch = () => {};
+    mocks.readSetFloor.mockImplementationOnce(async () => {
+      save();
+      return OPEN_FLOOR;
+    });
+    const { cv } = await sync();
+    expect(mocks.updateMany).toHaveBeenCalledTimes(2);
+    expect(included(row!.document)).toBe(false);
+    expect(included(cv)).toBe(false);
+    // What the refused write would have changed elsewhere was left alone.
+    expect(mocks.applyOaiDeletions).toHaveBeenCalledTimes(1);
+    expect(mocks.applySetCrossings).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps what is stored when another first sync created the CV meanwhile", async () => {
+    const save = duringFetch;
+    row = null;
+    duringFetch = save;
+    await sync();
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(included(row!.document)).toBe(false);
+  });
+
+  it("writes nothing and fails when the row never stops changing", async () => {
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    await expect(sync()).rejects.toThrow(/kept changing/);
+    expect(mocks.applyOaiDeletions).not.toHaveBeenCalled();
+    expect(mocks.recordWorkFunders).not.toHaveBeenCalled();
   });
 });
 
