@@ -384,6 +384,14 @@ describe("mergeOwnerEdits", () => {
       expect(allIds(mergeOwnerEdits(before, edited, found))).toEqual([]);
     });
 
+    it("leaves it out too when another sync was stored meanwhile: none drops a typed entry", () => {
+      const before = makeCv([], [section("preprints", "preprints", 1, [typed("M1")])]);
+      const edited = removeSection(before, "preprints");
+      const found = makeCv([item("W9", 0, { csl: csl("W9") })]);
+      const merged = mergeOwnerEdits(before, edited, found, { syncedMeanwhile: true });
+      expect(allIds(merged)).toEqual([]);
+    });
+
     describe("an entry that went with its section", () => {
       const hidden = { ...typed("M1"), included: false };
       const work = (id: string, order = 0) => item(id, order, { csl: csl(id), included: false });

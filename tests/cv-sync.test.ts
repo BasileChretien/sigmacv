@@ -2117,6 +2117,17 @@ describe("syncCvForUser — edits saved while it runs", () => {
       await sync();
       expect(found()).toBe(true);
     });
+
+    it("keeps the owner's decision on the work when another sync dropped the entry", async () => {
+      const [old] = row!.document.sections[0]!.items;
+      row!.document = holding([{ ...old!, included: false, notMine: true }]);
+      duringFetch = () => {
+        row = { ...row!, document: holding([]), updatedAt: at(1), lastSyncedAt: at(1) };
+      };
+      await sync();
+      const stored = row!.document.sections[0]!.items.find((it) => it.id === WORK_ID);
+      expect(stored).toMatchObject({ included: false, notMine: true });
+    });
   });
 
   it("writes nothing and fails when the row never stops changing", async () => {
