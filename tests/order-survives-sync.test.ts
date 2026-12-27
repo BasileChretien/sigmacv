@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildCanonicalCv } from "@/lib/canonical/build";
-import { addManualEntry, moveItemTo } from "@/lib/canonical/curate";
+import { addManualEntry, moveItemTo, setItemIncluded } from "@/lib/canonical/curate";
 import type { CanonicalCv, CvSectionType } from "@/lib/canonical/schema";
 import type { DataciteOutput } from "@/lib/datacite/client";
 import type { OpenAlexWork } from "@/lib/openalex/types";
@@ -38,7 +38,10 @@ const deposit = (n: number, type: string): DataciteOutput => ({
   publisher: "Zenodo",
 });
 
-type Sources = Pick<Parameters<typeof buildCanonicalCv>[0], "works" | "dataciteOutputs">;
+type Sources = Pick<
+  Parameters<typeof buildCanonicalCv>[0],
+  "works" | "dataciteOutputs" | "openaireOutputs"
+>;
 const build = (sources: Sources, previous?: CanonicalCv) =>
   buildCanonicalCv({ id: "cv", resolved, now: "2026-12-28T00:00:00.000Z", previous, ...sources });
 const idsOf = (cv: CanonicalCv, type: CvSectionType) =>
@@ -107,5 +110,49 @@ describe("the order the owner gave a section, over later syncs", () => {
     const after = idsOf(again, "software");
     expect(after).toHaveLength(4);
     expect(after.filter((id) => known.includes(id))).toEqual(known);
+  });
+
+  describe("when DataCite's entry replaces OpenAIRE's, under another DOI", () => {
+    const VERSION = "10.5281/zenodo.11";
+    const CONCEPT = "10.5281/zenodo.10";
+    const product = (openaireId: string, doi: string) => ({
+      openaireId,
+      doi,
+      title: "Deposit 10",
+      type: "dataset" as const,
+      year: 2025,
+    });
+    const taken = { ...deposit(10, "Dataset"), relatedDois: [VERSION] };
+    const [v1, concept] = ["dataset:openaire:v1", "dataset:openaire:c"];
+    const place = (cv: CanonicalCv, ids: string[]) =>
+      [...ids].reverse().reduce((doc, id) => moveItemTo(doc, "datasets", id, 0), cv);
+
+    it("keeps it below a typed entry", () => {
+      const first = build({
+        works: [],
+        dataciteOutputs: [],
+        openaireOutputs: [product("v1", VERSION)],
+      });
+      const typed = place(addManualEntry(first, "datasets", "Typed", "m1"), ["m1", v1]);
+      const again = build({ works: [], dataciteOutputs: [taken] }, typed);
+      expect(idsOf(again, "datasets")).toEqual(["m1", expect.stringMatching(/datacite.*10$/)]);
+    });
+
+    it.each([VERSION, CONCEPT])(
+      "gives it the place of the shown entry, not a hidden one: %s",
+      (doi) => {
+        const first = build({
+          works: [],
+          dataciteOutputs: [deposit(2, "Dataset")],
+          openaireOutputs: [product("v1", doi), product("c", CONCEPT)],
+        });
+        const other = idsOf(first, "datasets").find((id) => id.includes("datacite"))!;
+        const moved = place(first, [v1!, other, concept!]);
+        expect(idsOf(moved, "datasets")).toEqual([v1, other, concept]);
+        const before = setItemIncluded(moved, "datasets", concept!, false);
+        const again = build({ works: [], dataciteOutputs: [deposit(2, "Dataset"), taken] }, before);
+        expect(idsOf(again, "datasets")).toEqual([expect.stringMatching(/datacite.*10$/), other]);
+      },
+    );
   });
 });

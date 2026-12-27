@@ -27,9 +27,13 @@ export function reindexAsBefore(
   const before = previous?.sections.find((s) => s.type === sectionType)?.items ?? [];
   const byId = new Map(before.map((it) => [it.id, it.order]));
   const byDoi = new Map(before.flatMap((it) => [...itemDois([it])].map((doi) => [doi, it.order])));
-  // By DOI when the source gave the item a new id.
-  const placeOf = (it: CvItem): number | undefined =>
-    byId.get(it.id) ?? [...itemDois([it])].map((doi) => byDoi.get(doi))[0];
+  const placeOf = (it: CvItem): number | undefined => {
+    // A deposit's new entry takes the place of the one whose decision it took over.
+    const replaced = it.meta.replaces?.[0];
+    if (replaced) return byId.get(replaced);
+    // By DOI when the source gave the item a new id.
+    return byId.get(it.id) ?? [...itemDois([it])].map((doi) => byDoi.get(doi))[0];
+  };
 
   const sorted = reindexItems(items);
   const known = sorted
