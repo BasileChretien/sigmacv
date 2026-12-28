@@ -63,7 +63,15 @@ const nextConfig: NextConfig = {
         value: "max-age=63072000; includeSubDomains",
       });
     }
-    return [{ source: "/:path*", headers: base }];
+    return [
+      { source: "/:path*", headers: base },
+      // The address of a page a mailed link opens holds a token. For a key set
+      // twice the last rule wins, and either replaces what the route itself sets.
+      {
+        source: "/api/email/:path*",
+        headers: [{ key: "Referrer-Policy", value: "no-referrer" }],
+      },
+    ];
   },
 };
 
