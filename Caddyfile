@@ -59,7 +59,9 @@
 # Without its own site block, https://www.<domain> has no certificate and the
 # browser shows a security error. Set WWW_ADDRESS to e.g. www.sigmacv.org (its DNS
 # record must point here) for automatic TLS and a permanent redirect that keeps the
-# path and query. Unset, it listens on an internal-only port, like the blocks below.
+# path and query. The target is built from SITE_ADDRESS, which must then be a plain
+# domain (no scheme, no port, one name). Unset, it listens on an
+# internal-only port, like the blocks below.
 {$WWW_ADDRESS::8084} {
 	header Strict-Transport-Security "max-age=63072000; includeSubDomains"
 	redir https://{$SITE_ADDRESS}{uri} permanent

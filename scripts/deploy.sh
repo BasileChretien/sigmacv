@@ -13,7 +13,9 @@
 # Caddy's health-checked reverse_proxy (`health_uri` + `lb_try_duration`, see
 # Caddyfile) then HOLDS and retries any request that lands during the few-second
 # swap until the new container reports ready on /api/health — so the whole
-# redeploy is invisible to visitors.
+# redeploy is invisible to visitors. The exception is a deploy that replaces the
+# Caddy container itself (a new image or a changed variable): nothing answers for
+# a few seconds then, and the last line says so.
 #
 # Usage:
 #   ./scripts/deploy.sh                              # self-hosted Postgres (docker-compose.yml)
@@ -53,6 +55,9 @@ fi
 
 echo "[deploy] Building the new app image (old container keeps serving)…"
 compose "$@" build app
+
+# Read before and after, to tell whether this deploy replaces the Caddy container.
+caddy_before="$(compose "$@" ps -q caddy 2>/dev/null || true)"
 
 echo "[deploy] Swapping in the new container (Caddy holds requests during the swap)…"
 compose "$@" up -d
@@ -133,4 +138,9 @@ echo "[deploy] Pruning dangling images…"
 docker image prune -f >/dev/null 2>&1 || true
 
 git rev-parse HEAD >"$STATE_DIR/deployed"
-echo "[deploy] Done — the site stayed up throughout. ✅"
+caddy_after="$(compose "$@" ps -q caddy 2>/dev/null || true)"
+if [ "$caddy_before" = "$caddy_after" ]; then
+  echo "[deploy] Done — the site stayed up throughout. ✅"
+else
+  echo "[deploy] Done — Caddy was restarted, so the site was unreachable for a few seconds. ✅"
+fi

@@ -1,8 +1,10 @@
-import { readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { GET, HEAD } from "@/app/api/health/route";
+import { bash, runScript } from "./helpers/bashScript";
 
 /**
  * Guards the zero-downtime-redeploy wiring. The pieces only work together:
@@ -65,5 +67,60 @@ describe("scripts/deploy.sh builds before swapping", () => {
   });
   it("does not run the downtime-causing `up -d --build`", () => {
     expect(commands).not.toContain("up -d --build");
+  });
+});
+
+/**
+ * Caddy is the only way in, so a deploy that replaces its container (an image
+ * bump, a new variable) does take the site down for a few seconds. The last line
+ * of the script is what people read, so it must not claim otherwise. This runs
+ * the real script, with shell functions standing in for docker, git and flock.
+ */
+describe.skipIf(bash === null)("scripts/deploy.sh says whether the site stayed up", () => {
+  const STAND_INS = `
+git() { [ "$1" != rev-parse ] || echo abc123; }
+flock() { :; }
+docker() {
+  case "$*" in
+    "compose ps -q caddy") cat caddy.id ;;
+    "compose ps -q app") echo app-1 ;;
+    inspect*) echo healthy ;;
+    "compose up -d") [ -z "\${SWAP_REPLACES_CADDY:-}" ] || echo caddy-2 >caddy.id ;;
+    *"caddy reload"*) [ -z "\${RELOAD_FAILS:-}" ] ;;
+    "compose up -d --force-recreate caddy") echo caddy-3 >caddy.id ;;
+  esac
+}
+`;
+
+  const deploy = (env: Record<string, string>): { code: number; out: string } => {
+    const root = mkdtempSync(join(tmpdir(), "sigmacv-deploy-"));
+    try {
+      mkdirSync(join(root, "scripts"));
+      copyFileSync(join(repoRoot, "scripts", "deploy.sh"), join(root, "scripts", "deploy.sh"));
+      writeFileSync(join(root, "caddy.id"), "caddy-1\n");
+      writeFileSync(join(root, "stand-ins.sh"), STAND_INS);
+      return runScript(join(root, "scripts", "deploy.sh"), {
+        BASH_ENV: join(root, "stand-ins.sh"),
+        ...env,
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  it("says so when Caddy kept running", () => {
+    const { code, out } = deploy({});
+    expect(code, out).toBe(0);
+    expect(out).toContain("the site stayed up throughout");
+  });
+
+  it.each([
+    ["the swap replaced Caddy", { SWAP_REPLACES_CADDY: "1" }],
+    ["a failed reload replaced Caddy", { RELOAD_FAILS: "1" }],
+  ])("does not when %s", (_, env) => {
+    const { code, out } = deploy(env);
+    expect(code, out).toBe(0);
+    expect(out).not.toContain("stayed up");
+    expect(out).toContain("Caddy was restarted");
   });
 });
