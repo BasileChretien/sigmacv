@@ -159,7 +159,7 @@ vi.mock("@/lib/canonical/enrich", () => ({
   enrichCvWithCreditRoles: mocks.enrichCvWithCreditRoles,
   enrichCvWithSupervision: async (cv: unknown) => cv,
   enrichCvWithDataLinks: mocks.enrichCvWithDataLinks,
-  askEuropePmc: mocks.askEuropePmc,
+  createEuropePmcLookup: () => ({ ask: mocks.askEuropePmc }),
   openCitationsDois: () => ["10.1/target"],
   createOpenCitationsCounts: () => ({ ask: mocks.askOpenCitations }),
   enrichCvWithForrtReplications: mocks.enrichCvWithForrtReplications,
@@ -455,13 +455,37 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
     );
     mocks.askEuropePmc.mockClear();
     const building = buildCvFromOrcid({ orcid: RESOLVED.orcid });
-    await vi.waitFor(() => expect(mocks.askEuropePmc).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(mocks.askEuropePmc).toHaveBeenCalledTimes(2));
     expect(mocks.enrichCvWithDataLinks).not.toHaveBeenCalled();
     release();
     await building;
-    expect(await mocks.enrichCvWithDataLinks.mock.calls[0]![3]).toBe(
-      await mocks.askEuropePmc.mock.results[0]!.value,
+  });
+
+  it("asks Europe PMC as soon as the works are known, then about the document, one after the other", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    let releaseList: (v: never[]) => void = () => {};
+    mocks.fetchCrossrefGrants.mockReturnValue(new Promise((resolve) => (releaseList = resolve)));
+    const none = { examined: [], answers: [] };
+    let finishEarly: () => void = () => {};
+    mocks.askEuropePmc.mockClear();
+    mocks.askEuropePmc.mockReturnValueOnce(
+      new Promise((resolve) => (finishEarly = () => resolve(none))),
     );
+    mocks.enrichCvWithDataLinks.mockClear();
+    mocks.enrichCvWithSciety.mockClear();
+    const building = buildCvFromOrcid({ orcid: RESOLVED.orcid });
+    await vi.waitFor(() => expect(mocks.askEuropePmc).toHaveBeenCalledTimes(1));
+    expect(mocks.enrichCvWithForrtReplications).not.toHaveBeenCalled();
+    releaseList([]);
+    await vi.waitFor(() => expect(mocks.enrichCvWithSciety).toHaveBeenCalled());
+    expect(mocks.askEuropePmc).toHaveBeenCalledTimes(1);
+    finishEarly();
+    await building;
+    // The pass reads the answers given for the document, whose positions they carry.
+    const read = await mocks.enrichCvWithDataLinks.mock.calls[0]![3];
+    expect(mocks.askEuropePmc).toHaveBeenCalledTimes(2);
+    expect(read).toBe(await mocks.askEuropePmc.mock.results[1]!.value);
   });
 
   it("reads the works' records without waiting for Wikidata, and still stores its answer", async () => {
