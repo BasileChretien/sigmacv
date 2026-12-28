@@ -998,7 +998,7 @@ export async function enrichCvWithSoftwareHeritage(
     "softwareHeritage",
     targets,
     async ({ url }) => {
-      if (rateLimited) return "rate-limited";
+      if (rateLimited && !asked.has(url)) return "rate-limited";
       const lookup = asked.get(url) ?? fetchSoftwareHeritageArchival(url, deadline);
       asked.set(url, lookup);
       const result = await lookup;

@@ -495,6 +495,19 @@ describe("per-pass time budget", () => {
     expect(items.slice(1)).toEqual(repos.slice(1));
   });
 
+  it("softwareHeritage: an answer from before the rate limit still reaches every entry that shares it", async () => {
+    const f = mocks.fetchSoftwareHeritageArchival;
+    f.mockImplementation(async (url: string) =>
+      url.endsWith("/r0") ? { swhid: "swh:1:snp:x" } : "rate-limited",
+    );
+    const repos = Array.from({ length: 20 }, (_, n) =>
+      item(`S${n}`, { meta: { repositoryUrl: `https://github.com/u/r${n === 19 ? 0 : n}` } }),
+    );
+    const out = await enrichCvWithSoftwareHeritage(makeCv([section("software", repos)]), NOW);
+    const linked = out.sections[0]!.items.filter((i) => i.meta.swhid).map((i) => i.id);
+    expect(linked).toEqual(["S0", "S19"]);
+  });
+
   it("softwareHeritage: asks once for a repository two entries share", async () => {
     mocks.fetchSoftwareHeritageArchival.mockResolvedValue({ swhid: "swh:1:snp:x" });
     const meta = { repositoryUrl: "https://github.com/u/same" };
