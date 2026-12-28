@@ -1151,7 +1151,7 @@ describe("createEuropePmcLookup — a draft, then the document", () => {
     expect(early).toEqual(await enrichCvWithDataLinks(cv, crossref(), NOW));
   });
 
-  it("asks nothing more once the breaker is open, and says so once", async () => {
+  it("keeps an open breaker open, says so once, and still finds what the other lookups give", async () => {
     europepmc((doi) => ({ pmid: doi.slice(-1), hasData: true }));
     mocks.fetchEuropePmcDataLinks.mockResolvedValue(null);
     const warned = () =>
@@ -1162,13 +1162,16 @@ describe("createEuropePmcLookup — a draft, then the document", () => {
     await lookup.ask(draft);
     expect(mocks.fetchEuropePmcDataLinks).toHaveBeenCalledTimes(3);
     const cv = makeCv([1, 2, 3, 4].map(work));
-    const out = await enrichCvWithDataLinks(cv, crossref(), NOW, lookup.ask(cv));
+    const cr = crossref({ "10.1234/w4": ZENODO_SUPPLEMENT });
+    const out = await enrichCvWithDataLinks(cv, cr, NOW, lookup.ask(cv));
+    // Only the data-links endpoint is down: the new work is still searched for.
     expect(mocks.fetchEuropePmcDataLinks).toHaveBeenCalledTimes(3);
-    expect(europepmcAsked()).toHaveLength(3);
+    expect(europepmcAsked()).toHaveLength(4);
     expect(warned()).toHaveLength(before + 1);
-    // The failed works are tried, not checked; the new one is left for a later sync.
     const metas = out.sections[0]!.items.map((i) => i.meta);
-    expect(metas.map((m) => m.dataLinksTriedAt)).toEqual([NOW, NOW, NOW, undefined]);
+    expect(metas[3]).toMatchObject({ pmid: "4", hasDataStatement: true, dataLinks: [ZENODO] });
+    // Tried, not checked: a later sync asks again.
+    expect(metas.every((m) => m.dataLinksTriedAt === NOW)).toBe(true);
     expect(metas.every((m) => m.dataLinksCheckedAt === undefined)).toBe(true);
   });
 
@@ -1194,7 +1197,7 @@ describe("createEuropePmcLookup — a draft, then the document", () => {
     }
   });
 
-  it("counts the time its searches take", async () => {
+  it("counts the time its searches take, in the same call and in the next", async () => {
     let clock = 1_000_000;
     const spy = vi.spyOn(Date, "now").mockImplementation(() => clock);
     try {
@@ -1203,8 +1206,10 @@ describe("createEuropePmcLookup — a draft, then the document", () => {
         return { records: new Map(), unanswered: new Set(dois) };
       });
       const lookup = createEuropePmcLookup();
-      await lookup.ask(makeCv([work(1)]));
-      await lookup.ask(makeCv([work(1), work(2)]));
+      const known = { ...work(1), meta: { pmid: "1" } };
+      await lookup.ask(makeCv([known]));
+      expect(mocks.fetchEuropePmcDataLinks).not.toHaveBeenCalled();
+      await lookup.ask(makeCv([known, work(2)]));
       expect(europepmcAsked()).toEqual(["10.1234/w1"]);
     } finally {
       spy.mockRestore();

@@ -620,8 +620,9 @@ const europePmcKey = (t: DataLinkTarget): string => `${normDoi(t.doi) ?? t.doi}|
  * The Europe PMC half of {@link enrichCvWithDataLinks}: every request it makes, and
  * nothing from Crossref. No DOI and PMID pair is asked about twice, not even one whose
  * request failed, so a build can ask about a draft as soon as the works are known, then
- * about its document. The calls share one budget, and none asks anything more once it is
- * spent or the breaker is open. {@link DATA_LINKS_MAX_CHECK} holds for each call: works
+ * about its document. The calls share one budget, searches included, and one breaker: once
+ * the budget is spent nothing more is asked, and once the breaker is open only the
+ * searches still run. {@link DATA_LINKS_MAX_CHECK} holds for each call: works
  * asked about for the draft can fall outside the document's. Call it again only once the
  * last call has settled. Fail-soft: it never rejects.
  */
@@ -633,16 +634,17 @@ export function createEuropePmcLookup(): EuropePmcLookup {
   async function askAbout(targets: readonly DataLinkTarget[]): Promise<void> {
     const startedAt = Date.now();
     const search = await fetchEuropePmcByDois(targets.map((t) => t.doi));
+    const wasOpen = breaker.open;
     const { examined, results } = await mapWithinBudget(
       "dataLinks",
       targets,
       (t) => askAboutWork(t, search, breaker),
       CONCURRENCY,
-      budgetMs,
+      Math.max(0, budgetMs - (Date.now() - startedAt)),
     );
     budgetMs -= Date.now() - startedAt;
     examined.forEach((t, i) => held.set(europePmcKey(t), results[i]!));
-    if (breaker.open) {
+    if (breaker.open && !wasOpen) {
       logger.warn("europepmc.datalinks_circuit_open", {
         consecutiveFailures: DATA_LINKS_BREAKER_THRESHOLD,
         skipped: breaker.skipped,
@@ -656,9 +658,7 @@ export function createEuropePmcLookup(): EuropePmcLookup {
       const targets = dataLinkTargets(cv);
       const missing = new Map(targets.map((t) => [europePmcKey(t), t]));
       for (const key of held.keys()) missing.delete(key);
-      if (missing.size > 0 && budgetMs > 0 && !breaker.open) {
-        await askAbout([...missing.values()]);
-      }
+      if (missing.size > 0 && budgetMs > 0) await askAbout([...missing.values()]);
       const examined = targets.filter((t) => held.has(europePmcKey(t)));
       return { examined, answers: examined.map((t) => held.get(europePmcKey(t))!) };
     },
