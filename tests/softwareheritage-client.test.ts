@@ -93,6 +93,11 @@ describe("fetchSoftwareHeritageArchival", () => {
     expect(await fetchSoftwareHeritageArchival("https://github.com/user/repo")).toBeNull();
   });
 
+  it("fails soft on an address that cannot be encoded", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    expect(await fetchSoftwareHeritageArchival("https://github.com/u/\ud800")).toBeNull();
+  });
+
   it("fails soft on a network error", async () => {
     vi.stubGlobal(
       "fetch",

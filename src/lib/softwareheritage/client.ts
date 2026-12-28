@@ -120,9 +120,8 @@ async function lookUpOrigin(
   originUrl: string,
   deadline: number,
 ): Promise<SoftwareHeritageArchival | "rate-limited" | null> {
-  const url = `${SWH_API}/${encodeURIComponent(originUrl)}/visit/latest/?require_snapshot=true`;
-
   try {
+    const url = `${SWH_API}/${encodeURIComponent(originUrl)}/visit/latest/?require_snapshot=true`;
     const left = Math.max(0, deadline - Date.now());
     const res = await resilientFetch(url, {
       headers: { Accept: "application/json", "User-Agent": USER_AGENT },

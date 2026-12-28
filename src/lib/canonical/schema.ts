@@ -1021,7 +1021,7 @@ const CvItemSchema = z.object({
     swhArchivedAt: z.string().max(64).optional(),
     /**
      * ISO timestamp of the last Software Heritage lookup for this item, set on a
-     * hit, a "not archived" miss or a lookup that got no answer (rotation sentinel for
+     * hit, a "not archived" miss, a refusal or no answer (rotation sentinel for
      * `enrichCvWithSoftwareHeritage`, same scheme as {@link iciteCheckedAt}).
      * Carried across re-sync.
      */
