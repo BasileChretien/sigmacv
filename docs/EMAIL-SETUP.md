@@ -109,8 +109,9 @@ temporarily add `EMAIL_LOGIN_ENABLED="true"` to `.env` + `docker compose up -d`
    account is correct, not a failure. The
    `digest-cron` container then handles the daily ping forever.
 
-4. **Unsubscribe round-trip:** when a digest arrives, click its unsubscribe
-   link; confirm the account toggle is off.
+4. **Unsubscribe round-trip:** when a digest arrives, open its unsubscribe
+   link and press the button on the page (opening the link alone changes nothing);
+   confirm the account toggle is off.
 
 ### 6. Paperwork (one-time)
 
