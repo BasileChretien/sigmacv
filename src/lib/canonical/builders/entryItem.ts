@@ -14,6 +14,17 @@ export function reindexItems(items: CvItem[]): CvItem[] {
 }
 
 /**
+ * The entry of `before` (a section's previous items) whose place a deposit's new entry
+ * takes: the one whose decision it took over. That one may be in another section: then
+ * the next one here, but a shown entry never takes the place of a hidden double.
+ */
+export function entryReplacedHere(it: CvItem, before: readonly CvItem[]): CvItem | undefined {
+  return it.meta.replaces
+    ?.flatMap((id) => before.find((old) => old.id === id) ?? [])
+    .find((old) => isHidden(old) === isHidden(it));
+}
+
+/**
  * {@link reindexItems}, with the items the section already had in the order they had
  * there. Works and deposits are numbered across sections, and what is carried over from
  * the previous CV within one, so their numbers alone don't compare. A new item, or one
@@ -28,14 +39,7 @@ export function reindexAsBefore(
   const byId = new Map(before.map((it) => [it.id, it]));
   const byDoi = new Map(before.flatMap((it) => [...itemDois([it])].map((doi) => [doi, it.order])));
   const placeOf = (it: CvItem): number | undefined => {
-    // A deposit's new entry takes the place of the one whose decision it took over. That
-    // one may be in another section: then of the next one here, but a shown entry never
-    // takes the place of a hidden double.
-    const { replaces } = it.meta;
-    if (replaces?.length) {
-      const here = replaces.flatMap((id) => byId.get(id) ?? []);
-      return here.find((old) => isHidden(old) === isHidden(it))?.order;
-    }
+    if (it.meta.replaces?.length) return entryReplacedHere(it, before)?.order;
     // By DOI when the source gave the item a new id.
     return byId.get(it.id)?.order ?? [...itemDois([it])].map((doi) => byDoi.get(doi))[0];
   };

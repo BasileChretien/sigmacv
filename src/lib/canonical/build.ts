@@ -25,6 +25,7 @@ export {
   selfNameVariants,
 } from "./builders/authorship";
 export { extendsDepositDoi } from "./builders/deposits";
+export { entryReplacedHere } from "./builders/entryItem";
 export { computeResearchAreas, deriveFirstPublicationYear } from "./builders/ownerContext";
 export { workOaUrl } from "./builders/workItem";
 export { buildCanonicalCv } from "./builders/assemble";

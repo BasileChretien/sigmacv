@@ -1,11 +1,11 @@
 /** Dataset and software deposits (DataCite, OpenAIRE). */
 
-import type { CvItem } from "../schema";
+import { isHidden, type CvItem } from "../schema";
 import { nameVariants } from "../nameVariants";
 import { toCslName } from "@/lib/openalex/toCsl";
 import type { DataciteOutput } from "@/lib/datacite/client";
 import type { OpenaireOutput } from "@/lib/openaire/client";
-import { reindexItems, makeEntryItem } from "./entryItem";
+import { itemDois, reindexItems, makeEntryItem } from "./entryItem";
 
 /** "https://doi.org/<bare>" for a DOI in any form. */
 function doiUrl(doi: string): string {
@@ -115,6 +115,29 @@ function replacedOpenaireEntries(
   );
   const rank = (it: CvItem) => (it.notMine ? 1 : it.included ? 0 : 2);
   return replaced.sort((a, b) => rank(a) - rank(b));
+}
+
+/**
+ * Whether this sync lists the deposit of a previous entry elsewhere: under the same id
+ * (its type changed), as the entry that replaces it, or, for an entry on show, as another
+ * one that `isOnShow`. One that is not does not count: this may be the one they kept.
+ */
+export function supersededBy(
+  entries: readonly CvItem[],
+  datacite: DataciteOutput[],
+  isOnShow: (it: CvItem) => boolean,
+): (it: CvItem) => boolean {
+  const gone = new Set(entries.flatMap((e) => [e.id, ...(e.meta.replaces ?? [])]));
+  const shown = itemDois(entries.filter(isOnShow));
+  const siblings = collapseDataciteVersions(datacite)
+    .filter(({ record }) => shown.has(record.doi.toLowerCase()))
+    .flatMap(({ dois }) => [...dois]);
+  const shownDois = new Set([...shown, ...siblings]);
+  return (it) =>
+    gone.has(it.id) ||
+    (it.id.startsWith("dataset:openaire:") &&
+      !isHidden(it) &&
+      shownDois.has((it.meta.doi ?? "").toLowerCase()));
 }
 
 /** The DOIs (bare-lowercased) of the deposits themselves, DataCite's and
