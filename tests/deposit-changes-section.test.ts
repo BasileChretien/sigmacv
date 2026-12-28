@@ -131,6 +131,19 @@ describe("a deposit that was the only entry of its section moves to another", ()
       expect(sync({ ...twice, display })).toContain(`datasets ${OLD}`);
     });
 
+    it("keeps the entry on show when the other, left out of the view, changes section", () => {
+      const datasets = build({ dataciteOutputs: [datacite("Dataset")] }).sections.find(
+        (s) => s.type === "datasets",
+      )!;
+      const old = first.sections.find((s) => s.type === "datasets")!.items;
+      const previous: CanonicalCv = {
+        ...first,
+        display: { ...first.display, excludedItems: { [datasets.id]: [NEW] } },
+        sections: [{ ...datasets, items: [...datasets.items, ...old] }],
+      };
+      expect(sync(previous)).toContain(`datasets ${OLD}`);
+    });
+
     it('keeps an entry marked "not mine"', () => {
       const again = build(
         { dataciteOutputs: [datacite("Software")] },

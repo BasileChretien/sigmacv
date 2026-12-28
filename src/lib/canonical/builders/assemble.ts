@@ -14,7 +14,6 @@ import { annotateDuplicates, normDoi } from "../duplicates";
 import { annotateMisattribution } from "../misattribution";
 import { nameVariants } from "../nameVariants";
 import { isSoftwareItem } from "../softwareItem";
-import { isItemShownInView } from "../curate";
 import { moveSectionViewState } from "../moveSectionViewState";
 import { computeDerivedMetrics } from "@/lib/openalex/deriveMetrics";
 import { isDefaultSectionTitle, isLegacyDatasetsTitle, sectionTitle } from "@/lib/i18n";
@@ -633,10 +632,12 @@ export function buildCanonicalCv(args: BuildArgs): CanonicalCv {
   // left out of the current view.
   const isOnShow = (it: CvItem): boolean => {
     const type = isSoftwareItem(it) ? "software" : "datasets";
-    const section = previous?.sections.find((s) => s.type === type);
-    if (isHidden(it)) return false;
-    if (!previous || !section) return true;
-    return section.visible && isItemShownInView(previous.display, section.id, it.id);
+    // The view may still list it under the section it is leaving.
+    return (
+      !isHidden(it) &&
+      previous?.sections.find((s) => s.type === type)?.visible !== false &&
+      !Object.values(previous?.display.excludedItems ?? {}).some((ids) => ids.includes(it.id))
+    );
   };
   const isSupersededDeposit = supersededBy(depositEntries, dataciteOutputs, isOnShow);
   for (const s of previous?.sections ?? []) {
