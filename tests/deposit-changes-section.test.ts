@@ -183,11 +183,12 @@ describe("a deposit that was the only entry of its section moves to another", ()
   });
 
   it.each([
-    ["another section", "Software"],
-    ["the same section", "Dataset"],
+    ["another section, hidden", "Software", false],
+    ["the same section, hidden", "Dataset", false],
+    ["the same section, on show too", "Dataset", true],
   ])(
-    "puts back the one the owner kept when neither source answers, beside the other in %s",
-    (_, type) => {
+    "puts back the one the owner shows when neither source answers, beside the other in %s",
+    (_, type, isShown) => {
       // The entry stored by the sync that replaced the other still names it.
       const replacing = build({ dataciteOutputs: [datacite(type)] }, first);
       const old = first.sections.find((s) => s.type === "datasets")!;
@@ -200,8 +201,8 @@ describe("a deposit that was the only entry of its section moves to another", ()
         ],
       };
       const section = type === "Software" ? "software" : "datasets";
-      const hidden = setItemIncluded(both, section, NEW, false);
-      const previous = addManualEntry(hidden, "datasets", "Typed", "m1");
+      const curated = setItemIncluded(both, section, NEW, isShown);
+      const previous = addManualEntry(curated, "datasets", "Typed", "m1");
       const failed = new Set(["datacite", "openaire"] as const);
       const kept = keepItemsOfFailedSources(build({}, previous), previous, failed);
       expect(listed(kept)).toContain(`datasets ${OLD}`);
