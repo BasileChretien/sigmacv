@@ -1,6 +1,6 @@
-import type { NextResponse } from "next/server";
 import { unsubscribeByToken } from "@/lib/email/digest";
 import { emailLinkPage, linkLocale } from "@/lib/email/linkPage";
+import { verifyUnsubscribeToken } from "@/lib/email/unsubscribeToken";
 import { digestEmail } from "@/lib/i18n/digestEmail";
 import { enforceRateLimit } from "@/lib/rateLimitStore";
 
@@ -13,13 +13,28 @@ const UNSUB_MAX = 10;
 const UNSUB_WINDOW_MS = 60 * 60 * 1000;
 
 /**
- * One-click digest unsubscribe. Deliberately session-LESS: the signed token in
- * the mailed link is the authorization (HMAC over the userId, see
- * `unsubscribeToken.ts`), because the click can come from any device or from a
- * mail client's automated one-click POST (RFC 8058). The only effect is
- * `digestOptIn = false` — idempotent and harmless to repeat.
+ * What the link in the email opens: a question and a button. Opening it changes
+ * nothing, because mail scanners open every link of a message and would turn the
+ * updates off for someone who never clicked. Not throttled for the same reason:
+ * a scanner must not use up the attempts of the person who presses the button.
  */
-async function handle(req: Request): Promise<NextResponse> {
+export function GET(req: Request) {
+  const url = new URL(req.url);
+  const locale = linkLocale(url);
+  const s = digestEmail(locale);
+  return verifyUnsubscribeToken(url.searchParams.get("token"))
+    ? emailLinkPage(s.unAsk, 200, locale, s.unButton)
+    : emailLinkPage(s.unInvalid, 400, locale);
+}
+
+/**
+ * The button of that page, and the mail client's own unsubscribe, which POSTs to
+ * the same URL without asking (RFC 8058). Deliberately session-LESS: the signed
+ * token is the authorization (HMAC over the userId, see `unsubscribeToken.ts`),
+ * because the click can come from any device. The only effect is turning the
+ * opt-in off — idempotent and harmless to repeat.
+ */
+export async function POST(req: Request) {
   const url = new URL(req.url);
   const token = url.searchParams.get("token") ?? "";
   const locale = linkLocale(url);
@@ -30,13 +45,4 @@ async function handle(req: Request): Promise<NextResponse> {
   }
   const ok = await unsubscribeByToken(token);
   return ok ? emailLinkPage(s.unDone, 200, locale) : emailLinkPage(s.unInvalid, 400, locale);
-}
-
-export async function GET(req: Request) {
-  return handle(req);
-}
-
-/** RFC 8058 one-click unsubscribe — mail clients POST to the same URL. */
-export async function POST(req: Request) {
-  return handle(req);
 }
