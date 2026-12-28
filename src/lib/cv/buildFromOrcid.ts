@@ -7,8 +7,8 @@ import { getEnv } from "@/lib/env";
 import { buildCanonicalCv } from "@/lib/canonical/build";
 import { attachDataciteLinks } from "@/lib/canonical/dataLinks";
 import {
-  askEuropePmc,
   canonicalizeInstitutions,
+  createEuropePmcLookup,
   createOpenCitationsCounts,
   crossrefTargetDois,
   enrichCvWithAbstracts,
@@ -298,7 +298,8 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
   // all of them, through this lookup, which requests no DOI twice.
   const crossref = createCrossrefLookup(mailto, crossrefSlots);
   const openCitations = createOpenCitationsCounts();
-  // Both are asked as soon as the works are known, for a draft whose only use is to name
+  const europePmc = createEuropePmcLookup();
+  // All three are asked as soon as the works are known, for a draft whose only use is to name
   // them. The document is built below, from every source, and asks about the rest.
   const early = Promise.all([worksPromise, openairePromise, dblpPromise, workTypesPromise]).then(
     ([works, openaireOutputs, dblpConferencePapers, orcidWorkTypes]) => {
@@ -313,6 +314,7 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
       return {
         crossref: timed("early.crossrefWorks", crossref.load(crossrefDoisOf(draft))),
         openCitations: timed("early.opencitations", openCitations.ask(openCitationsDois(draft))),
+        europePmc: timed("early.dataLinks", europePmc.ask(draft)),
       };
     },
   );
@@ -431,8 +433,12 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
     asked.crossref.then(() => crossref.load(crossrefDois)),
   );
   // Europe PMC's half of the data links needs nothing from Crossref, and no pass before
-  // the one that reads it moves an item.
-  const europePmc = timed("enrich.dataLinks", askEuropePmc(cv));
+  // the one that reads it moves an item. It too is asked after its early call, not beside.
+  const document = cv;
+  const europePmcAnswers = timed(
+    "enrich.dataLinks",
+    asked.europePmc.then(() => europePmc.ask(document)),
+  );
 
   // FORRT / FReD: fold replication evidence onto works (DOI-matched, auto-included).
   // Bounded + fails soft; DORMANT (no-op) until `npm run forrt:import` is run.
@@ -482,7 +488,7 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
   // PMC data links + Crossref supplement relations (network, bounded + fail-soft).
   // Before iCite so a PMID Europe PMC back-fills can feed the RCR lookup.
   cv = attachDataciteLinks(cv, dataciteOutputs);
-  cv = await enrichCvWithDataLinks(cv, crossref, now, europePmc);
+  cv = await enrichCvWithDataLinks(cv, crossref, now, europePmcAnswers);
 
   // NIH iCite: fold the Relative Citation Ratio onto works with a PMID (opt-in
   // biomedical field-normalized metric). Bounded + fails soft.

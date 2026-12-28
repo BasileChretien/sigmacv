@@ -607,27 +607,59 @@ async function askAboutWork(
   return { links, record, searched: !search.unanswered.has(doi) };
 }
 
+/** Europe PMC's word on the works of one build. */
+export interface EuropePmcLookup {
+  /** The answers for `cv`'s works, asking only about those no earlier call asked about. */
+  ask: (cv: CanonicalCv) => Promise<EuropePmcAnswers>;
+}
+
+/** A work's answer depends on its DOI and on the PMID it falls back to. */
+const europePmcKey = (t: DataLinkTarget): string => `${normDoi(t.doi) ?? t.doi}|${t.pmid ?? ""}`;
+
 /**
- * The Europe PMC half of {@link enrichCvWithDataLinks}: every request it makes, under
- * its budget and its breaker, and nothing from Crossref. A build starts it while the
- * Crossref records are still loading. Fail-soft: it never rejects.
+ * The Europe PMC half of {@link enrichCvWithDataLinks}: every request it makes, and
+ * nothing from Crossref. The calls of one lookup share a pass's budget and breaker, and
+ * no work is asked about twice, not even one whose request failed. So a build can ask
+ * about a draft as soon as the works are known, then about its document. Call it again
+ * only once the last call has settled. Fail-soft: it never rejects.
  */
-export async function askEuropePmc(cv: CanonicalCv): Promise<EuropePmcAnswers> {
-  const targets = dataLinkTargets(cv);
-  if (targets.length === 0) return { examined: [], answers: [] };
-  const search = await fetchEuropePmcByDois(targets.map((t) => t.doi));
+export function createEuropePmcLookup(): EuropePmcLookup {
+  const held = new Map<string, EuropePmcAnswer>();
   const breaker: DataLinksBreaker = { consecutiveFailures: 0, open: false, skipped: 0 };
-  const { examined, results: answers } = await mapWithinBudget("dataLinks", targets, (t) =>
-    askAboutWork(t, search, breaker),
-  );
-  if (breaker.open) {
-    logger.warn("europepmc.datalinks_circuit_open", {
-      consecutiveFailures: DATA_LINKS_BREAKER_THRESHOLD,
-      skipped: breaker.skipped,
-      examined: examined.length,
-    });
+  let budgetMs = ENRICH_PASS_BUDGET_MS;
+
+  async function askAbout(targets: readonly DataLinkTarget[]): Promise<void> {
+    const search = await fetchEuropePmcByDois(targets.map((t) => t.doi));
+    const wasOpen = breaker.open;
+    const startedAt = Date.now();
+    const { examined, results } = await mapWithinBudget(
+      "dataLinks",
+      targets,
+      (t) => askAboutWork(t, search, breaker),
+      CONCURRENCY,
+      budgetMs,
+    );
+    budgetMs -= Date.now() - startedAt;
+    examined.forEach((t, i) => held.set(europePmcKey(t), results[i]!));
+    if (breaker.open && !wasOpen) {
+      logger.warn("europepmc.datalinks_circuit_open", {
+        consecutiveFailures: DATA_LINKS_BREAKER_THRESHOLD,
+        skipped: breaker.skipped,
+        examined: examined.length,
+      });
+    }
   }
-  return { examined, answers };
+
+  return {
+    async ask(cv) {
+      const targets = dataLinkTargets(cv);
+      const missing = new Map(targets.map((t) => [europePmcKey(t), t]));
+      for (const key of held.keys()) missing.delete(key);
+      if (missing.size > 0 && budgetMs > 0) await askAbout([...missing.values()]);
+      const examined = targets.filter((t) => held.has(europePmcKey(t)));
+      return { examined, answers: examined.map((t) => held.get(europePmcKey(t))!) };
+    },
+  };
 }
 
 /** Both sources' word on one work: Europe PMC's links, then Crossref's relations. */
@@ -680,14 +712,14 @@ function dataLinkFinds(
  * a work failing on every call would hold the head of the queue for ever and the
  * tail would never be reached (the failure that stalled the OA.Works pass).
  *
- * `europePmc` is {@link askEuropePmc}'s answer when it was started earlier, for this
- * document or for one with the same items at the same positions.
+ * `europePmc` is an {@link EuropePmcLookup}'s answer when it was asked for earlier, for
+ * this document or for one with the same items at the same positions.
  */
 export async function enrichCvWithDataLinks(
   cv: CanonicalCv,
   crossref: CrossrefLookup,
   now: string = new Date().toISOString(),
-  europePmc: Promise<EuropePmcAnswers> = askEuropePmc(cv),
+  europePmc: Promise<EuropePmcAnswers> = createEuropePmcLookup().ask(cv),
 ): Promise<CanonicalCv> {
   const { examined, answers } = await europePmc;
   if (examined.length === 0) return cv;
