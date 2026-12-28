@@ -1,11 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchSoftwareHeritageArchival, isRepositoryUrl } from "@/lib/softwareheritage/client";
+import {
+  fetchSoftwareHeritageArchival,
+  isRepositoryUrl,
+  SOFTWARE_HERITAGE_BUDGET_MS,
+} from "@/lib/softwareheritage/client";
 
-function res(body: unknown, ok = true, status = 200): Response {
-  return { ok, status, text: async () => JSON.stringify(body) } as unknown as Response;
+function res(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status });
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe("isRepositoryUrl", () => {
   it("accepts GitHub/GitLab/Codeberg/Bitbucket https URLs", () => {
@@ -32,8 +39,8 @@ describe("fetchSoftwareHeritageArchival", () => {
       vi.fn(async () => res({ snapshot: "a".repeat(40), date: "2024-01-15T00:00:00Z" })),
     );
     const result = await fetchSoftwareHeritageArchival("https://github.com/user/repo");
-    expect(result?.swhid).toBe(`swh:1:snp:${"a".repeat(40)}`);
-    expect(result?.archivedAt).toBe("2024-01-15T00:00:00.000Z");
+    expect(result).toMatchObject({ swhid: `swh:1:snp:${"a".repeat(40)}` });
+    expect(result).toMatchObject({ archivedAt: "2024-01-15T00:00:00.000Z" });
   });
 
   it("tolerates snapshot_id / target alternate field names", async () => {
@@ -42,8 +49,8 @@ describe("fetchSoftwareHeritageArchival", () => {
       vi.fn(async () => res({ snapshot_id: "b".repeat(40) })),
     );
     const result = await fetchSoftwareHeritageArchival("https://github.com/user/repo");
-    expect(result?.swhid).toBe(`swh:1:snp:${"b".repeat(40)}`);
-    expect(result?.archivedAt).toBeUndefined();
+    expect(result).toMatchObject({ swhid: `swh:1:snp:${"b".repeat(40)}` });
+    expect(result).not.toHaveProperty("archivedAt");
   });
 
   it("tolerates a nested snapshot.id object", async () => {
@@ -52,13 +59,13 @@ describe("fetchSoftwareHeritageArchival", () => {
       vi.fn(async () => res({ snapshot: { id: "c".repeat(40) } })),
     );
     const result = await fetchSoftwareHeritageArchival("https://github.com/user/repo");
-    expect(result?.swhid).toBe(`swh:1:snp:${"c".repeat(40)}`);
+    expect(result).toMatchObject({ swhid: `swh:1:snp:${"c".repeat(40)}` });
   });
 
   it("returns null for a 404 (not archived) without treating it as an error", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => res({}, false, 404)),
+      vi.fn(async () => res({}, 404)),
     );
     expect(await fetchSoftwareHeritageArchival("https://github.com/user/repo")).toBeNull();
   });
@@ -102,16 +109,89 @@ describe("fetchSoftwareHeritageArchival", () => {
       vi.fn(async () => res({ snapshot: "d".repeat(40), date: "not-a-date" })),
     );
     const result = await fetchSoftwareHeritageArchival("https://github.com/user/repo");
-    expect(result?.swhid).toBe(`swh:1:snp:${"d".repeat(40)}`);
-    expect(result?.archivedAt).toBeUndefined();
+    expect(result).toMatchObject({ swhid: `swh:1:snp:${"d".repeat(40)}` });
+    expect(result).not.toHaveProperty("archivedAt");
   });
 
   it("returns null when the body exceeds the byte cap", async () => {
     const huge = "x".repeat(30_000);
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => ({ ok: true, status: 200, text: async () => huge }) as unknown as Response),
+      vi.fn(async () => new Response(huge)),
     );
     expect(await fetchSoftwareHeritageArchival("https://github.com/user/repo")).toBeNull();
+  });
+});
+
+// 2026-12-28: the service was down, and each sync waited 37 s for it (3 tries of 12 s).
+describe("fetchSoftwareHeritageArchival — time limit", () => {
+  const REPO = "https://github.com/user/repo";
+
+  /** A server that never answers: the request ends only when it is aborted. */
+  const hang = () =>
+    vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal!.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+    );
+
+  /** How long a lookup takes to give up, in ms of fake time. */
+  async function timeToGiveUp(deadline?: number): Promise<number> {
+    const startedAt = Date.now();
+    const lookup = fetchSoftwareHeritageArchival(REPO, deadline).then((result) => {
+      expect(result).toBeNull();
+      return Date.now() - startedAt;
+    });
+    await vi.runAllTimersAsync();
+    return lookup;
+  }
+
+  it("gives up on a server that does not answer once the budget is spent", async () => {
+    vi.useFakeTimers();
+    const f = hang();
+    vi.stubGlobal("fetch", f);
+    expect(await timeToGiveUp()).toBe(SOFTWARE_HERITAGE_BUDGET_MS);
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives up at the caller's deadline when that comes first", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", hang());
+    expect(await timeToGiveUp(Date.now() + 1_000)).toBe(1_000);
+  });
+
+  it("gives up on an answer whose body stalls", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(new ReadableStream({ start: () => undefined }))),
+    );
+    expect(await timeToGiveUp()).toBe(SOFTWARE_HERITAGE_BUDGET_MS);
+  });
+
+  it.each([429, 503])(
+    "says so, without asking again, when a %i asks for a longer wait than the budget",
+    async (status) => {
+      vi.useFakeTimers();
+      const f = vi.fn(async () => new Response("", { status, headers: { "retry-after": "60" } }));
+      vi.stubGlobal("fetch", f);
+      const lookup = fetchSoftwareHeritageArchival(REPO);
+      await vi.runAllTimersAsync();
+      expect(await lookup).toBe("rate-limited");
+      expect(f).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("still tries again after a brief server error", async () => {
+    vi.useFakeTimers();
+    const f = vi
+      .fn()
+      .mockResolvedValueOnce(res({}, 503))
+      .mockResolvedValueOnce(res({ snapshot: "e".repeat(40) }));
+    vi.stubGlobal("fetch", f);
+    const lookup = fetchSoftwareHeritageArchival(REPO);
+    await vi.runAllTimersAsync();
+    expect(await lookup).toEqual({ swhid: `swh:1:snp:${"e".repeat(40)}` });
   });
 });

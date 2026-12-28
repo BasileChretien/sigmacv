@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ fetchSoftwareHeritageArchival: vi.fn() }));
-vi.mock("@/lib/softwareheritage/client", () => ({
+vi.mock("@/lib/softwareheritage/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/softwareheritage/client")>()),
   fetchSoftwareHeritageArchival: mocks.fetchSoftwareHeritageArchival,
 }));
 // `canonical/enrich.ts` also imports the FORRT client (unrelated to this file's

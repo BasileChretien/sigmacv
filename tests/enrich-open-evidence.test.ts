@@ -8,7 +8,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/opencitations/client", () => ({
   fetchOpenCitationsCount: mocks.fetchOpenCitationsCount,
 }));
-vi.mock("@/lib/softwareheritage/client", () => ({
+vi.mock("@/lib/softwareheritage/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/softwareheritage/client")>()),
   fetchSoftwareHeritageArchival: mocks.fetchSoftwareHeritageArchival,
 }));
 vi.mock("@/lib/sciety/client", () => ({
@@ -32,6 +33,7 @@ import {
   enrichCvWithSciety,
   enrichCvWithSoftwareHeritage,
 } from "@/lib/canonical/enrich";
+import { SOFTWARE_HERITAGE_BUDGET_MS } from "@/lib/softwareheritage/client";
 import { DisplayChoicesSchema } from "@/lib/canonical/schema";
 import type { CanonicalCv, CvItem, CvSection } from "@/lib/canonical/schema";
 import type { CslItem } from "@/types/csl";
@@ -394,10 +396,15 @@ describe("per-pass time budget", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  const budgetLog = (pass: string, examined: number, deferred: number) =>
+  const budgetLog = (
+    pass: string,
+    examined: number,
+    deferred: number,
+    budgetMs = ENRICH_PASS_BUDGET_MS,
+  ) =>
     expect(logger.info).toHaveBeenCalledWith("enrich.pass_budget_exhausted", {
       pass,
-      budgetMs: ENRICH_PASS_BUDGET_MS,
+      budgetMs,
       examined,
       deferred,
     });
@@ -425,7 +432,7 @@ describe("per-pass time budget", () => {
 
   it("softwareHeritage: items past the budget are neither archived nor stamped", async () => {
     mocks.fetchSoftwareHeritageArchival.mockImplementation(async () => {
-      spendBudget();
+      vi.setSystemTime(START + SOFTWARE_HERITAGE_BUDGET_MS);
       return { swhid: `swh:1:snp:${"a".repeat(40)}` };
     });
     const repo = (n: number) => ({ repositoryUrl: `https://github.com/u/r${n}` });
@@ -438,7 +445,76 @@ describe("per-pass time budget", () => {
     expect(items[0]!.meta.swhid).toBeDefined();
     expect(items[0]!.meta.swhCheckedAt).toBe(NOW);
     expect(items[1]).toBe(cv.sections[0]!.items[1]);
-    budgetLog("softwareHeritage", 1, 1);
+    budgetLog("softwareHeritage", 1, 1, SOFTWARE_HERITAGE_BUDGET_MS);
+  });
+
+  it("softwareHeritage: a service that is down holds every lookup to one deadline, leaves the entries as they were, and is asked again", async () => {
+    const f = mocks.fetchSoftwareHeritageArchival;
+    // Down: no lookup is answered. The clock moves between two of them starting.
+    f.mockImplementation(async () => {
+      vi.setSystemTime(Date.now() + 1_000);
+      return null;
+    });
+    const archived = { swhid: `swh:1:snp:${"b".repeat(40)}`, swhArchivedAt: NOW };
+    const cv = makeCv([
+      section("software", [
+        item("S1", { meta: { repositoryUrl: "https://github.com/u/r1", version: "v1" } }),
+        item("S2", { meta: { repositoryUrl: "https://github.com/u/r2", ...archived } }),
+        item("S3", { meta: { repositoryUrl: "https://github.com/u/r3" } }),
+      ]),
+    ]);
+    const down = await enrichCvWithSoftwareHeritage(cv, NOW);
+    const deadline = START + SOFTWARE_HERITAGE_BUDGET_MS;
+    expect(f.mock.calls.map((c) => c[1])).toEqual([deadline, deadline]);
+    // Only the date of the attempt is added; the link already found stays.
+    const [s1, s2] = down.sections[0]!.items;
+    expect(s1!.meta).toEqual({ ...cv.sections[0]!.items[0]!.meta, swhCheckedAt: NOW });
+    expect(s2).toBe(cv.sections[0]!.items[1]);
+
+    f.mockReset().mockResolvedValue({ swhid: `swh:1:snp:${"a".repeat(40)}` });
+    const back = await enrichCvWithSoftwareHeritage(down, "2026-02-01T00:00:00.000Z");
+    expect(f.mock.calls.map((c) => c[0]).sort()).toEqual([
+      "https://github.com/u/r1",
+      "https://github.com/u/r3",
+    ]);
+    expect(back.sections[0]!.items.every((i) => i.meta.swhid)).toBe(true);
+  });
+
+  it("softwareHeritage: stops at a rate limit, and leaves what it did not learn unstamped", async () => {
+    const f = mocks.fetchSoftwareHeritageArchival;
+    f.mockImplementation(async (url: string) => (url.endsWith("/r0") ? null : "rate-limited"));
+    const repos = Array.from({ length: 50 }, (_, n) =>
+      item(`S${n}`, { meta: { repositoryUrl: `https://github.com/u/r${n}` } }),
+    );
+    const cv = makeCv([section("software", repos)]);
+    const out = await enrichCvWithSoftwareHeritage(cv, NOW);
+    // Those under way when the first limit came back, and no more.
+    expect(f.mock.calls.length).toBeLessThanOrEqual(6);
+    const items = out.sections[0]!.items;
+    expect(items[0]!.meta.swhCheckedAt).toBe(NOW);
+    expect(items.slice(1)).toEqual(repos.slice(1));
+  });
+
+  it("softwareHeritage: an answer from before the rate limit still reaches every entry that shares it", async () => {
+    const f = mocks.fetchSoftwareHeritageArchival;
+    f.mockImplementation(async (url: string) =>
+      url.endsWith("/r0") ? { swhid: "swh:1:snp:x" } : "rate-limited",
+    );
+    const repos = Array.from({ length: 20 }, (_, n) =>
+      item(`S${n}`, { meta: { repositoryUrl: `https://github.com/u/r${n === 19 ? 0 : n}` } }),
+    );
+    const out = await enrichCvWithSoftwareHeritage(makeCv([section("software", repos)]), NOW);
+    const linked = out.sections[0]!.items.filter((i) => i.meta.swhid).map((i) => i.id);
+    expect(linked).toEqual(["S0", "S19"]);
+  });
+
+  it("softwareHeritage: asks once for a repository two entries share", async () => {
+    mocks.fetchSoftwareHeritageArchival.mockResolvedValue({ swhid: "swh:1:snp:x" });
+    const meta = { repositoryUrl: "https://github.com/u/same" };
+    const cv = makeCv([section("software", [item("S1", { meta }), item("S2", { meta })])]);
+    const out = await enrichCvWithSoftwareHeritage(cv, NOW);
+    expect(mocks.fetchSoftwareHeritageArchival).toHaveBeenCalledTimes(1);
+    expect(out.sections[0]!.items.map((i) => i.meta.swhid)).toEqual(["swh:1:snp:x", "swh:1:snp:x"]);
   });
 
   it("sciety: preprints past the budget are neither evaluated nor stamped", async () => {

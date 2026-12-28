@@ -1,4 +1,4 @@
-import { resilientFetch } from "@/lib/http";
+import { readBodyWithin, resilientFetch } from "@/lib/http";
 import { logger } from "@/lib/log";
 
 /**
@@ -26,6 +26,13 @@ import { logger } from "@/lib/log";
 const SWH_API = "https://archive.softwareheritage.org/api/1/origin";
 const USER_AGENT = "SigmaCV (+https://github.com/BasileChretien/sigmacv)";
 const MAX_BYTES = 20_000;
+
+/**
+ * How long a sync waits for Software Heritage in all, retries included. On 2026-12-28
+ * the service was down and three attempts of 12 s held each sync that asked it for 37 s,
+ * for an optional archive link. A repository left out is asked about at a later sync.
+ */
+export const SOFTWARE_HERITAGE_BUDGET_MS = 5_000;
 
 /** A Software Heritage snapshot id is a 40-character lowercase hex SHA-1. */
 const SWHID_HEX_RE = /^[0-9a-f]{40}$/;
@@ -80,26 +87,37 @@ function dateFrom(record: Record<string, unknown>): string | undefined {
 /**
  * Look up the latest archived (full) snapshot for a repository origin URL.
  * Returns null when the origin isn't a recognized repo host, isn't archived
- * (404), or on any failure. Never throws.
+ * (404), or on any failure, `deadline` (epoch ms) included. Never throws.
+ *
+ * `"rate-limited"` when the service asks for a longer wait than is left, or still
+ * refuses after the retries: the caller must then stop asking, since skipping the
+ * wait and moving on to the next repository would send requests faster, not slower.
  */
 export async function fetchSoftwareHeritageArchival(
   originUrl: string,
-): Promise<SoftwareHeritageArchival | null> {
+  deadline: number = Date.now() + SOFTWARE_HERITAGE_BUDGET_MS,
+): Promise<SoftwareHeritageArchival | "rate-limited" | null> {
   if (!isRepositoryUrl(originUrl)) return null;
 
   const url = `${SWH_API}/${encodeURIComponent(originUrl)}/visit/latest/?require_snapshot=true`;
 
   try {
+    const left = Math.max(0, deadline - Date.now());
     const res = await resilientFetch(url, {
       headers: { Accept: "application/json", "User-Agent": USER_AGENT },
       next: { revalidate: 86_400 }, // archival status is effectively static day-to-day
-      timeoutMs: 12_000,
+      timeoutMs: left,
+      totalMs: left,
     });
+    if (res.status === 429 || (res.status >= 500 && res.headers.has("retry-after"))) {
+      logger.warn("softwareheritage.rate_limited");
+      return "rate-limited";
+    }
     // A 404 means "not archived" — not an error.
     if (!res.ok) return null;
 
-    const body = await res.text();
-    if (body.length > MAX_BYTES) return null;
+    const body = await readBodyWithin(res, deadline, MAX_BYTES);
+    if (body === undefined) return null;
     const data = JSON.parse(body) as unknown;
     if (typeof data !== "object" || data === null) return null;
 
