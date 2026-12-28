@@ -11,7 +11,8 @@ import { openEditorPart, saveCv, sectionTitles } from "../fixtures/editor";
  * exactly the exposure left open when motion went 12.x -> 13.x.
  *
  * Two properties are worth pinning, because they are what the implementation
- * deliberately arranges (`SectionsList.tsx`):
+ * deliberately arranges (`sections-list/SectionHeader.tsx` has the handle,
+ * `sections-list/SectionCard.tsx` the `dragListener`):
  *   1. dragging the ⠿ handle reorders, and the new order PERSISTS through save;
  *   2. dragging the card body does NOT — `dragListener={false}` exists so the
  *      title input and the buttons inside each card stay clickable.

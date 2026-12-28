@@ -73,14 +73,14 @@ export interface ItemRowProps {
    * Set/clear the user override of a SOURCE-DERIVED entry's text — the editable
    * title on a Positions/Education line from ORCID/OpenAlex. Passing "" reverts
    * to the live source text. Only acted on for non-citation positions/education
-   * rows (the editor passes it for every row; the gate lives here).
+   * rows (the editor passes it for every row; the gate is in `ItemRow.tsx`).
    */
   onSetTextOverride?: (text: string) => void;
   /**
    * Set/clear the user's structured role on a SOURCE-DERIVED Positions/Education
    * entry — the editor's "Role / title" field. Passing "" reverts to the source
-   * role. The editor passes it for every row; the gate (positions/education) lives
-   * here.
+   * role. The editor passes it for every row; the gate (positions/education) is in
+   * `ItemRow.tsx`.
    */
   onSetRole?: (role: string) => void;
   /** Set/clear the department override on a source-derived positions/education
@@ -108,7 +108,7 @@ export interface ItemRowProps {
    * Set/clear the STRUCTURED supervision fields on a manual SUPERVISION row — the
    * "Supervision details" disclosure (supervisee, degree level, role, years,
    * status, thesis, current position, institution). The editor passes it for
-   * every row; the gate (supervision + manual) lives here.
+   * every row; the gate (supervision + manual) is in `ItemRow.tsx`.
    */
   onSetSupervision?: (patch: SupervisionPatch) => void;
   /** Delete a manual entry (only passed for source === "manual"). */

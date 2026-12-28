@@ -154,5 +154,47 @@ describe("the order the owner gave a section, over later syncs", () => {
         expect(idsOf(again, "datasets")).toEqual([expect.stringMatching(/datacite.*10$/), other]);
       },
     );
+
+    describe("listed by OpenAIRE as a dataset and as software", () => {
+      const software = [deposit(2, "Software"), deposit(3, "Software")];
+      const takenAsSoftware = { ...taken, type: "Software" };
+      const listedTwice = build({
+        works: [],
+        dataciteOutputs: software,
+        openaireOutputs: [
+          product("v1", VERSION),
+          { ...product("s", CONCEPT), type: "software" as const },
+        ],
+      });
+      const twin = "dataset:openaire:s";
+      const takenOver = expect.stringMatching(/datacite.*10$/);
+      const others = idsOf(listedTwice, "software").filter((id) => id !== twin);
+      const sync = (previous: CanonicalCv) =>
+        idsOf(
+          build({ works: [], dataciteOutputs: [...software, takenAsSoftware] }, previous),
+          "software",
+        );
+
+      it("keeps the place it had in the section it stays in", () => {
+        expect(idsOf(listedTwice, "software")).toEqual([...others, twin]);
+        expect(sync(listedTwice)).toEqual([...others, takenOver]);
+      });
+
+      it("does not take the place of a hidden double there", () => {
+        // Placed as a new entry would be, which is not last here.
+        const hidden = setItemIncluded(listedTwice, "software", twin, false);
+        expect(sync(hidden)).toEqual([others[0], takenOver, others[1]]);
+      });
+
+      it("keeps that place when the owner hid both", () => {
+        const hidden = setItemIncluded(
+          setItemIncluded(listedTwice, "software", twin, false),
+          "datasets",
+          v1!,
+          false,
+        );
+        expect(sync(hidden)).toEqual([...others, takenOver]);
+      });
+    });
   });
 });
