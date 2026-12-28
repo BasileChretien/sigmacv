@@ -29,8 +29,8 @@ const MAX_BYTES = 20_000;
 
 /**
  * How long a sync waits for Software Heritage in all, retries included. On 2026-12-28
- * the service was down and three attempts of 12 s held each sync for 37 s, for one
- * optional archive link. A repository left out is asked about again at the next sync.
+ * the service was down and three attempts of 12 s held each sync that asked it for 37 s,
+ * for an optional archive link. A repository left out is asked about at a later sync.
  */
 export const SOFTWARE_HERITAGE_BUDGET_MS = 5_000;
 
@@ -88,11 +88,15 @@ function dateFrom(record: Record<string, unknown>): string | undefined {
  * Look up the latest archived (full) snapshot for a repository origin URL.
  * Returns null when the origin isn't a recognized repo host, isn't archived
  * (404), or on any failure, `deadline` (epoch ms) included. Never throws.
+ *
+ * `"rate-limited"` when the service asks for a longer wait than is left, or still
+ * refuses after the retries: the caller must then stop asking, since skipping the
+ * wait and moving on to the next repository would send requests faster, not slower.
  */
 export async function fetchSoftwareHeritageArchival(
   originUrl: string,
   deadline: number = Date.now() + SOFTWARE_HERITAGE_BUDGET_MS,
-): Promise<SoftwareHeritageArchival | null> {
+): Promise<SoftwareHeritageArchival | "rate-limited" | null> {
   if (!isRepositoryUrl(originUrl)) return null;
 
   const url = `${SWH_API}/${encodeURIComponent(originUrl)}/visit/latest/?require_snapshot=true`;
@@ -105,6 +109,10 @@ export async function fetchSoftwareHeritageArchival(
       timeoutMs: left,
       totalMs: left,
     });
+    if (res.status === 429 || (res.status >= 500 && res.headers.has("retry-after"))) {
+      logger.warn("softwareheritage.rate_limited");
+      return "rate-limited";
+    }
     // A 404 means "not archived" — not an error.
     if (!res.ok) return null;
 

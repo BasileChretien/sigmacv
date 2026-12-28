@@ -39,8 +39,8 @@ describe("fetchSoftwareHeritageArchival", () => {
       vi.fn(async () => res({ snapshot: "a".repeat(40), date: "2024-01-15T00:00:00Z" })),
     );
     const result = await fetchSoftwareHeritageArchival("https://github.com/user/repo");
-    expect(result?.swhid).toBe(`swh:1:snp:${"a".repeat(40)}`);
-    expect(result?.archivedAt).toBe("2024-01-15T00:00:00.000Z");
+    expect(result).toMatchObject({ swhid: `swh:1:snp:${"a".repeat(40)}` });
+    expect(result).toMatchObject({ archivedAt: "2024-01-15T00:00:00.000Z" });
   });
 
   it("tolerates snapshot_id / target alternate field names", async () => {
@@ -49,8 +49,8 @@ describe("fetchSoftwareHeritageArchival", () => {
       vi.fn(async () => res({ snapshot_id: "b".repeat(40) })),
     );
     const result = await fetchSoftwareHeritageArchival("https://github.com/user/repo");
-    expect(result?.swhid).toBe(`swh:1:snp:${"b".repeat(40)}`);
-    expect(result?.archivedAt).toBeUndefined();
+    expect(result).toMatchObject({ swhid: `swh:1:snp:${"b".repeat(40)}` });
+    expect(result).not.toHaveProperty("archivedAt");
   });
 
   it("tolerates a nested snapshot.id object", async () => {
@@ -59,7 +59,7 @@ describe("fetchSoftwareHeritageArchival", () => {
       vi.fn(async () => res({ snapshot: { id: "c".repeat(40) } })),
     );
     const result = await fetchSoftwareHeritageArchival("https://github.com/user/repo");
-    expect(result?.swhid).toBe(`swh:1:snp:${"c".repeat(40)}`);
+    expect(result).toMatchObject({ swhid: `swh:1:snp:${"c".repeat(40)}` });
   });
 
   it("returns null for a 404 (not archived) without treating it as an error", async () => {
@@ -109,8 +109,8 @@ describe("fetchSoftwareHeritageArchival", () => {
       vi.fn(async () => res({ snapshot: "d".repeat(40), date: "not-a-date" })),
     );
     const result = await fetchSoftwareHeritageArchival("https://github.com/user/repo");
-    expect(result?.swhid).toBe(`swh:1:snp:${"d".repeat(40)}`);
-    expect(result?.archivedAt).toBeUndefined();
+    expect(result).toMatchObject({ swhid: `swh:1:snp:${"d".repeat(40)}` });
+    expect(result).not.toHaveProperty("archivedAt");
   });
 
   it("returns null when the body exceeds the byte cap", async () => {
@@ -170,6 +170,19 @@ describe("fetchSoftwareHeritageArchival — time limit", () => {
     expect(await timeToGiveUp()).toBe(SOFTWARE_HERITAGE_BUDGET_MS);
   });
 
+  it.each([429, 503])(
+    "says so, without asking again, when a %i asks for a longer wait than the budget",
+    async (status) => {
+      vi.useFakeTimers();
+      const f = vi.fn(async () => new Response("", { status, headers: { "retry-after": "60" } }));
+      vi.stubGlobal("fetch", f);
+      const lookup = fetchSoftwareHeritageArchival(REPO);
+      await vi.runAllTimersAsync();
+      expect(await lookup).toBe("rate-limited");
+      expect(f).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("still tries again after a brief server error", async () => {
     vi.useFakeTimers();
     const f = vi
@@ -179,6 +192,6 @@ describe("fetchSoftwareHeritageArchival — time limit", () => {
     vi.stubGlobal("fetch", f);
     const lookup = fetchSoftwareHeritageArchival(REPO);
     await vi.runAllTimersAsync();
-    expect((await lookup)?.swhid).toBe(`swh:1:snp:${"e".repeat(40)}`);
+    expect(await lookup).toEqual({ swhid: `swh:1:snp:${"e".repeat(40)}` });
   });
 });
