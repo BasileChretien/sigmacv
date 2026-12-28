@@ -698,7 +698,8 @@ Rebuild recipe (assumes the offsite backup and this repo are reachable):
    fail2ban, ufw (22/80/443), unattended-upgrades.
 3. **Install Docker + compose plugin**, `git clone` the repo into `~/sigmacv`.
 4. **Recreate `.env`** from the password manager (it is never in git):
-   `POSTGRES_PASSWORD`, `AUTH_SECRET`, `AUTH_URL`, ORCID prod credentials,
+   `POSTGRES_PASSWORD`, `AUTH_SECRET`, `AUTH_URL`, `SITE_ADDRESS`,
+   `WWW_ADDRESS`, ORCID prod credentials,
    `OPENALEX_MAILTO`, `RATE_LIMIT_PERSIST=true`, analytics secrets.
 5. `docker compose up -d --build`, then `npm run db:migrate` path (fresh DB →
    migration history applies, including `Cv.lastSyncReport`).
@@ -707,7 +708,8 @@ Rebuild recipe (assumes the offsite backup and this repo are reachable):
 7. **Re-import reference data**: `npm run oep:import` (§3); ICTRP only if the
    WHO agreement is active.
 8. **Verify**: sign in with ORCID, load `/cv`, export a PDF, check `/p/<slug>`
-   of a published CV, confirm Plausible ingests, re-enable the backup cron +
+   of a published CV, check that `https://www.sigmacv.org` redirects,
+   confirm Plausible ingests, re-enable the backup cron +
    offsite `rclone` job and the auto-deploy cron (§10), and confirm UptimeRobot
    goes green.
 
