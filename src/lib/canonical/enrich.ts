@@ -966,8 +966,9 @@ const SOFTWARE_HERITAGE_SECTIONS = new Set<CvSection["type"]>(["software", "data
  * {@link SOFTWARE_HERITAGE_BUDGET_MS} per sync, lookups under way included,
  * concurrency-limited, fail-soft (a 404 "not archived" is not an error) and
  * immutable. A repository several items share is asked about once, and a rate limit
- * ends the pass, leaving what it did not learn unstamped. Every other examined item
- * is stamped `meta.swhCheckedAt` (hit, miss or no answer in time)
+ * ends the pass, leaving what was not asked about unstamped. Every item asked about
+ * is stamped `meta.swhCheckedAt` (hit, miss, refusal or no answer in time: one refused
+ * at every sync must not hold the head of the queue)
  * and the build carries it, so the budget rotates never-checked-first, then
  * oldest-checked ({@link rotationQueue}) and a newly-archived repo still picks
  * up its SWHID on a later turn. Returns the original CV untouched only when
@@ -998,7 +999,7 @@ export async function enrichCvWithSoftwareHeritage(
     "softwareHeritage",
     targets,
     async ({ url }) => {
-      if (rateLimited && !asked.has(url)) return "rate-limited";
+      if (rateLimited && !asked.has(url)) return "not-asked";
       const lookup = asked.get(url) ?? fetchSoftwareHeritageArchival(url, deadline);
       asked.set(url, lookup);
       const result = await lookup;
@@ -1008,11 +1009,11 @@ export async function enrichCvWithSoftwareHeritage(
     CONCURRENCY,
     SOFTWARE_HERITAGE_BUDGET_MS,
   );
-  const examined = reached.filter((_, idx) => fetched[idx] !== "rate-limited");
+  const examined = reached.filter((_, idx) => fetched[idx] !== "not-asked");
   const hits = new Map<string, Partial<CvItem["meta"]>>();
   reached.forEach((t, idx) => {
     const result = fetched[idx];
-    if (result && result !== "rate-limited") {
+    if (result && typeof result === "object") {
       hits.set(posKey(t), {
         swhid: result.swhid,
         ...(result.archivedAt ? { swhArchivedAt: result.archivedAt } : {}),

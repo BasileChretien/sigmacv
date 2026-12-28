@@ -161,6 +161,30 @@ describe("fetchSoftwareHeritageArchival — time limit", () => {
     expect(await timeToGiveUp(Date.now() + 1_000)).toBe(1_000);
   });
 
+  // Next's data cache makes a second request for a URL wait for the first one, whatever
+  // the second one's signal says: another CV of the same scheduled run can be the first.
+  it("gives up on time while another request for the same repository is stuck, and lets that one finish", async () => {
+    vi.useFakeTimers();
+    const signals: AbortSignal[] = [];
+    let answer: (r: Response) => void = () => undefined;
+    const f = vi.fn((_url: string, init: RequestInit) => {
+      signals.push(init.signal!);
+      return new Promise<Response>((resolve) => {
+        if (signals.length === 1) answer = resolve;
+      });
+    });
+    vi.stubGlobal("fetch", f);
+    const first = fetchSoftwareHeritageArchival(REPO, Date.now() + 60_000);
+    const startedAt = Date.now();
+    const second = fetchSoftwareHeritageArchival(REPO, Date.now() + 1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await second).toBeNull();
+    expect(Date.now() - startedAt).toBe(1_000);
+    expect(signals[0]!.aborted).toBe(false);
+    answer(res({ snapshot: "f".repeat(40) }));
+    expect(await first).toEqual({ swhid: `swh:1:snp:${"f".repeat(40)}` });
+  });
+
   it("gives up on an answer whose body stalls", async () => {
     vi.useFakeTimers();
     vi.stubGlobal(

@@ -85,6 +85,20 @@ function dateFrom(record: Record<string, unknown>): string | undefined {
 }
 
 /**
+ * `lookup`'s answer, or null at `deadline` (epoch ms). It only stops waiting: the lookup
+ * goes on. An aborted request is not always enough to end the wait, because Next's data
+ * cache makes a request wait for an earlier one to the same URL whatever its signal says,
+ * and that one can belong to another CV of the same scheduled run.
+ */
+async function answerBy<T>(lookup: Promise<T>, deadline: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), Math.max(0, deadline - Date.now()));
+  });
+  return Promise.race([lookup, timedOut]).finally(() => clearTimeout(timer));
+}
+
+/**
  * Look up the latest archived (full) snapshot for a repository origin URL.
  * Returns null when the origin isn't a recognized repo host, isn't archived
  * (404), or on any failure, `deadline` (epoch ms) included. Never throws.
@@ -98,7 +112,14 @@ export async function fetchSoftwareHeritageArchival(
   deadline: number = Date.now() + SOFTWARE_HERITAGE_BUDGET_MS,
 ): Promise<SoftwareHeritageArchival | "rate-limited" | null> {
   if (!isRepositoryUrl(originUrl)) return null;
+  return answerBy(lookUpOrigin(originUrl, deadline), deadline);
+}
 
+/** The lookup itself: never rejects, so it can be left running. */
+async function lookUpOrigin(
+  originUrl: string,
+  deadline: number,
+): Promise<SoftwareHeritageArchival | "rate-limited" | null> {
   const url = `${SWH_API}/${encodeURIComponent(originUrl)}/visit/latest/?require_snapshot=true`;
 
   try {
