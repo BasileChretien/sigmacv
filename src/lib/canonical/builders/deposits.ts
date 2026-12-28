@@ -5,7 +5,7 @@ import { nameVariants } from "../nameVariants";
 import { toCslName } from "@/lib/openalex/toCsl";
 import type { DataciteOutput } from "@/lib/datacite/client";
 import type { OpenaireOutput } from "@/lib/openaire/client";
-import { reindexItems, makeEntryItem } from "./entryItem";
+import { itemDois, reindexItems, makeEntryItem } from "./entryItem";
 
 /** "https://doi.org/<bare>" for a DOI in any form. */
 function doiUrl(doi: string): string {
@@ -119,24 +119,25 @@ function replacedOpenaireEntries(
 
 /**
  * Whether this sync lists the deposit of a previous entry elsewhere: under the same id
- * (its type changed), as the entry that replaces it, or, on a CV that already had both,
- * as an entry the owner shows. One they hid does not count: this may be the one they kept.
+ * (its type changed), as the entry that replaces it, or, for an entry on show, as another
+ * one that `isOnShow`. One that is not does not count: this may be the one they kept.
  */
 export function supersededBy(
   entries: readonly CvItem[],
-  datacite: readonly DataciteOutput[],
+  datacite: DataciteOutput[],
+  isOnShow: (it: CvItem) => boolean,
 ): (it: CvItem) => boolean {
   const gone = new Set(entries.flatMap((e) => [e.id, ...(e.meta.replaces ?? [])]));
-  const shown = new Set(entries.filter((e) => !isHidden(e)).map((e) => e.meta.doi?.toLowerCase()));
-  const shownDois = new Set(
-    datacite
-      .map((o) => [o.doi, ...(o.relatedDois ?? [])].map((doi) => doi.toLowerCase()))
-      .filter((dois) => dois.some((doi) => shown.has(doi)))
-      .flat(),
-  );
+  const shown = itemDois(entries.filter(isOnShow));
+  const siblings = collapseDataciteVersions(datacite)
+    .filter(({ record }) => shown.has(record.doi.toLowerCase()))
+    .flatMap(({ dois }) => [...dois]);
+  const shownDois = new Set([...shown, ...siblings]);
   return (it) =>
     gone.has(it.id) ||
-    (it.id.startsWith("dataset:openaire:") && shownDois.has((it.meta.doi ?? "").toLowerCase()));
+    (it.id.startsWith("dataset:openaire:") &&
+      !isHidden(it) &&
+      shownDois.has((it.meta.doi ?? "").toLowerCase()));
 }
 
 /** The DOIs (bare-lowercased) of the deposits themselves, DataCite's and

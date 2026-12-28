@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildCanonicalCv } from "@/lib/canonical/build";
-import { addManualEntry, setItemIncluded } from "@/lib/canonical/curate";
+import { addManualEntry, setItemIncluded, setItemNotMine } from "@/lib/canonical/curate";
 import type { CanonicalCv, CvItem } from "@/lib/canonical/schema";
 import { keepItemsOfFailedSources } from "@/lib/cv/keepOnFailure";
 import type { DataciteOutput } from "@/lib/datacite/client";
@@ -102,11 +102,70 @@ describe("a deposit that was the only entry of its section moves to another", ()
       expect(sync(twice)).toEqual([`software ${NEW}`]);
     });
 
+    it("lists it once again when the entry carries another version's DOI", () => {
+      const version = (doi: string, year: number) => ({
+        ...datacite("Software"),
+        doi,
+        year,
+        relatedDois: [CONCEPT],
+      });
+      const versions = [version(VERSION, 2024), version("10.5281/zenodo.12", 2025)];
+      const newest = build({ dataciteOutputs: versions });
+      const both = { ...newest, sections: [...newest.sections, ...twice.sections.slice(-1)] };
+      expect(listed(both)).toHaveLength(2);
+      expect(listed(build({ dataciteOutputs: versions }, both))).toEqual([
+        "software dataset:datacite:10-5281-zenodo-12",
+      ]);
+    });
+
+    it("keeps the entry on show when the other's section is hidden", () => {
+      const sections = twice.sections.map((s) =>
+        s.type === "software" ? { ...s, visible: false } : s,
+      );
+      expect(sync({ ...twice, sections })).toContain(`datasets ${OLD}`);
+    });
+
+    it("keeps the entry on show when the other is left out of the view", () => {
+      const software = twice.sections.find((s) => s.type === "software")!;
+      const display = { ...twice.display, excludedItems: { [software.id]: [NEW] } };
+      expect(sync({ ...twice, display })).toContain(`datasets ${OLD}`);
+    });
+
+    it('keeps an entry marked "not mine"', () => {
+      const again = build(
+        { dataciteOutputs: [datacite("Software")] },
+        setItemNotMine(twice, "datasets", OLD, true),
+      );
+      const old = again.sections.flatMap((s) => s.items).find((it) => it.id === OLD);
+      expect(old).toMatchObject({ notMine: true });
+    });
+
     it("keeps the one the owner shows when they hid the other", () => {
       expect(sync(setItemIncluded(twice, "software", NEW, false))).toEqual([
         `software ${NEW} (hidden)`,
         `datasets ${OLD}`,
       ]);
+    });
+  });
+
+  it("is listed once when OpenAIRE gives it a new id along with the new type", () => {
+    const moved: OpenaireOutput = { ...openaire, openaireId: "v2", type: "software" };
+    expect(listed(build({ openaireOutputs: [moved] }, first))).toEqual([
+      "software dataset:openaire:v2",
+    ]);
+  });
+
+  describe("beside another deposit, while OpenAIRE does not answer", () => {
+    const OTHER = "dataset:openaire:b";
+    const replace = (title: string) => {
+      const other = { ...openaire, openaireId: "b", doi: "10.5281/zenodo.50", title, year: 2020 };
+      const previous = build({ openaireOutputs: [openaire, other] });
+      const rebuilt = build({ dataciteOutputs: [datacite("Dataset")] }, previous);
+      return listed(keepItemsOfFailedSources(rebuilt, previous, new Set(["openaire" as const])));
+    };
+
+    it("keeps its place", () => {
+      expect(replace("Another one")).toEqual([`datasets ${NEW}`, `datasets ${OTHER}`]);
     });
   });
 

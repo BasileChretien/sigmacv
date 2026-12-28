@@ -1,4 +1,4 @@
-import { extendsDepositDoi } from "@/lib/canonical/build";
+import { entryReplacedHere, extendsDepositDoi } from "@/lib/canonical/build";
 import type { CanonicalCv, CvItem, CvSection } from "@/lib/canonical/schema";
 
 /**
@@ -145,7 +145,9 @@ function putBack(
   let items = [...own];
   let previousIndex = -1;
   for (const it of [...before].sort((a, b) => a.order - b.order)) {
-    const index = items.findIndex((x) => x.id === it.id);
+    const index = items.findIndex(
+      (x) => x.id === it.id || entryReplacedHere(x, before)?.id === it.id,
+    );
     if (index >= 0) {
       previousIndex = index;
     } else if (isMissing(it)) {
@@ -194,9 +196,10 @@ export function keepItemsOfFailedSources(
         it.source === "manual" || wasThere(it) || isKept(it) || !isCopyOfKept(it, section, keys),
     );
     const before = previous.sections.find((s) => s.id === section.id)?.items ?? [];
+    const hasPlace = (it: CvItem) => wasThere(it) || !!entryReplacedHere(it, before);
     if (!before.some(isMissing) && own.length === section.items.length) return section;
     // Fewer entries reached the build than usual, so it ranked the new ones too high.
-    const arranged = [...own.filter(wasThere), ...own.filter((it) => !wasThere(it))];
+    const arranged = [...own.filter(hasPlace), ...own.filter((it) => !hasPlace(it))];
     return { ...section, items: putBack(arranged, before, isMissing) };
   });
   // A section the build left out whole is carried over by the build itself.

@@ -14,6 +14,7 @@ import { annotateDuplicates, normDoi } from "../duplicates";
 import { annotateMisattribution } from "../misattribution";
 import { nameVariants } from "../nameVariants";
 import { isSoftwareItem } from "../softwareItem";
+import { isItemShownInView } from "../curate";
 import { moveSectionViewState } from "../moveSectionViewState";
 import { computeDerivedMetrics } from "@/lib/openalex/deriveMetrics";
 import { isDefaultSectionTitle, isLegacyDatasetsTitle, sectionTitle } from "@/lib/i18n";
@@ -628,7 +629,16 @@ export function buildCanonicalCv(args: BuildArgs): CanonicalCv {
   // duplicates its carried-over twin; appended after the built sections.
   const builtIds = new Set(builtSections.map((s) => s.id));
   const carriedSections: CvSection[] = [];
-  const isSupersededDeposit = supersededBy(depositEntries, dataciteOutputs);
+  // On show in the section the owner has for it: neither may be hidden, nor the entry
+  // left out of the current view.
+  const isOnShow = (it: CvItem): boolean => {
+    const type = isSoftwareItem(it) ? "software" : "datasets";
+    const section = previous?.sections.find((s) => s.type === type);
+    if (isHidden(it)) return false;
+    if (!previous || !section) return true;
+    return section.visible && isItemShownInView(previous.display, section.id, it.id);
+  };
+  const isSupersededDeposit = supersededBy(depositEntries, dataciteOutputs, isOnShow);
   for (const s of previous?.sections ?? []) {
     if (builtIds.has(s.id)) continue;
     // Drop any carried item this sync already produced elsewhere (by id or DOI):
