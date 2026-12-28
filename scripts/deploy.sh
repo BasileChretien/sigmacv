@@ -15,7 +15,8 @@
 # swap until the new container reports ready on /api/health — so the whole
 # redeploy is invisible to visitors. The exception is a deploy that replaces the
 # Caddy container itself (a new image or a changed variable): nothing answers for
-# a few seconds then, and the last line says so.
+# a few seconds then. The last line says which it was, or warns when the app or
+# Caddy is not up at the end.
 #
 # Usage:
 #   ./scripts/deploy.sh                              # self-hosted Postgres (docker-compose.yml)
@@ -139,7 +140,13 @@ docker image prune -f >/dev/null 2>&1 || true
 
 git rev-parse HEAD >"$STATE_DIR/deployed"
 caddy_after="$(compose "$@" ps -q caddy 2>/dev/null || true)"
-if [ "$caddy_before" = "$caddy_after" ]; then
+if [ "${status:-unknown}" != healthy ]; then
+  echo "[deploy] ⚠️  Deployed, but the app reports \"${status:-unknown}\", not \"healthy\" — check the site now." >&2
+elif [ -z "$caddy_after" ]; then
+  echo "[deploy] ⚠️  Deployed, but Caddy is not running, so nobody can reach the site." >&2
+elif [ -z "$caddy_before" ]; then
+  echo "[deploy] Done — Caddy was not running before this deploy; it is now. ✅"
+elif [ "$caddy_before" = "$caddy_after" ]; then
   echo "[deploy] Done — the site stayed up throughout. ✅"
 else
   echo "[deploy] Done — Caddy was restarted, so the site was unreachable for a few seconds. ✅"
