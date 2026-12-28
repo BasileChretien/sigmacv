@@ -480,7 +480,7 @@ describe("per-pass time budget", () => {
     expect(back.sections[0]!.items.every((i) => i.meta.swhid)).toBe(true);
   });
 
-  it("softwareHeritage: stops at a rate limit, and leaves what it did not learn unstamped", async () => {
+  it("softwareHeritage: stops at a rate limit, and leaves what it did not ask about unstamped", async () => {
     const f = mocks.fetchSoftwareHeritageArchival;
     f.mockImplementation(async (url: string) => (url.endsWith("/r0") ? null : "rate-limited"));
     const repos = Array.from({ length: 50 }, (_, n) =>
@@ -489,10 +489,26 @@ describe("per-pass time budget", () => {
     const cv = makeCv([section("software", repos)]);
     const out = await enrichCvWithSoftwareHeritage(cv, NOW);
     // Those under way when the first limit came back, and no more.
-    expect(f.mock.calls.length).toBeLessThanOrEqual(6);
+    const asked = f.mock.calls.length;
+    expect(asked).toBeLessThanOrEqual(6);
     const items = out.sections[0]!.items;
-    expect(items[0]!.meta.swhCheckedAt).toBe(NOW);
-    expect(items.slice(1)).toEqual(repos.slice(1));
+    expect(items.slice(0, asked).every((i) => i.meta.swhCheckedAt === NOW)).toBe(true);
+    expect(items.slice(asked)).toEqual(repos.slice(asked));
+  });
+
+  it("softwareHeritage: repositories refused at every sync do not keep the others from their turn", async () => {
+    const f = mocks.fetchSoftwareHeritageArchival;
+    f.mockImplementation(async (url: string) =>
+      Number(url.split("/r")[1]) < 5 ? "rate-limited" : { swhid: "swh:1:snp:x" },
+    );
+    const repos = Array.from({ length: 8 }, (_, n) =>
+      item(`S${n}`, { meta: { repositoryUrl: `https://github.com/u/r${n}` } }),
+    );
+    const first = await enrichCvWithSoftwareHeritage(makeCv([section("software", repos)]), NOW);
+    expect(f).toHaveBeenCalledTimes(5);
+    const second = await enrichCvWithSoftwareHeritage(first, "2026-02-01T00:00:00.000Z");
+    const linked = second.sections[0]!.items.filter((i) => i.meta.swhid).map((i) => i.id);
+    expect(linked).toEqual(["S5", "S6", "S7"]);
   });
 
   it("softwareHeritage: an answer from before the rate limit still reaches every entry that shares it", async () => {
