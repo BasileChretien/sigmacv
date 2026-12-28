@@ -1151,7 +1151,7 @@ describe("createEuropePmcLookup — a draft, then the document", () => {
     expect(early).toEqual(await enrichCvWithDataLinks(cv, crossref(), NOW));
   });
 
-  it("keeps an open breaker open, says so once, and does not ask again about a failed work", async () => {
+  it("asks nothing more once the breaker is open, and says so once", async () => {
     europepmc((doi) => ({ pmid: doi.slice(-1), hasData: true }));
     mocks.fetchEuropePmcDataLinks.mockResolvedValue(null);
     const warned = () =>
@@ -1164,13 +1164,12 @@ describe("createEuropePmcLookup — a draft, then the document", () => {
     const cv = makeCv([1, 2, 3, 4].map(work));
     const out = await enrichCvWithDataLinks(cv, crossref(), NOW, lookup.ask(cv));
     expect(mocks.fetchEuropePmcDataLinks).toHaveBeenCalledTimes(3);
-    expect(europepmcAsked()).toHaveLength(4);
+    expect(europepmcAsked()).toHaveLength(3);
     expect(warned()).toHaveLength(before + 1);
-    // Tried, not checked: a later sync asks again.
-    for (const item of out.sections[0]!.items) {
-      expect(item.meta.dataLinksTriedAt).toBe(NOW);
-      expect(item.meta.dataLinksCheckedAt).toBeUndefined();
-    }
+    // The failed works are tried, not checked; the new one is left for a later sync.
+    const metas = out.sections[0]!.items.map((i) => i.meta);
+    expect(metas.map((m) => m.dataLinksTriedAt)).toEqual([NOW, NOW, NOW, undefined]);
+    expect(metas.every((m) => m.dataLinksCheckedAt === undefined)).toBe(true);
   });
 
   it("spends one time budget over both calls, and leaves what it did not reach unstamped", async () => {
@@ -1190,6 +1189,23 @@ describe("createEuropePmcLookup — a draft, then the document", () => {
       expect(europepmcAsked()).toEqual(["10.1234/w1"]);
       const tried = out.sections[0]!.items.map((i) => i.meta.dataLinksTriedAt);
       expect(tried).toEqual([NOW, undefined]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("counts the time its searches take", async () => {
+    let clock = 1_000_000;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    try {
+      mocks.fetchEuropePmcByDois.mockImplementation(async (dois: readonly string[]) => {
+        clock += ENRICH_PASS_BUDGET_MS;
+        return { records: new Map(), unanswered: new Set(dois) };
+      });
+      const lookup = createEuropePmcLookup();
+      await lookup.ask(makeCv([work(1)]));
+      await lookup.ask(makeCv([work(1), work(2)]));
+      expect(europepmcAsked()).toEqual(["10.1234/w1"]);
     } finally {
       spy.mockRestore();
     }

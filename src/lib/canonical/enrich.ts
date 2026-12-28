@@ -618,10 +618,12 @@ const europePmcKey = (t: DataLinkTarget): string => `${normDoi(t.doi) ?? t.doi}|
 
 /**
  * The Europe PMC half of {@link enrichCvWithDataLinks}: every request it makes, and
- * nothing from Crossref. The calls of one lookup share a pass's budget and breaker, and
- * no work is asked about twice, not even one whose request failed. So a build can ask
- * about a draft as soon as the works are known, then about its document. Call it again
- * only once the last call has settled. Fail-soft: it never rejects.
+ * nothing from Crossref. No DOI and PMID pair is asked about twice, not even one whose
+ * request failed, so a build can ask about a draft as soon as the works are known, then
+ * about its document. The calls share one budget, and none asks anything more once it is
+ * spent or the breaker is open. {@link DATA_LINKS_MAX_CHECK} holds for each call: works
+ * asked about for the draft can fall outside the document's. Call it again only once the
+ * last call has settled. Fail-soft: it never rejects.
  */
 export function createEuropePmcLookup(): EuropePmcLookup {
   const held = new Map<string, EuropePmcAnswer>();
@@ -629,9 +631,8 @@ export function createEuropePmcLookup(): EuropePmcLookup {
   let budgetMs = ENRICH_PASS_BUDGET_MS;
 
   async function askAbout(targets: readonly DataLinkTarget[]): Promise<void> {
-    const search = await fetchEuropePmcByDois(targets.map((t) => t.doi));
-    const wasOpen = breaker.open;
     const startedAt = Date.now();
+    const search = await fetchEuropePmcByDois(targets.map((t) => t.doi));
     const { examined, results } = await mapWithinBudget(
       "dataLinks",
       targets,
@@ -641,7 +642,7 @@ export function createEuropePmcLookup(): EuropePmcLookup {
     );
     budgetMs -= Date.now() - startedAt;
     examined.forEach((t, i) => held.set(europePmcKey(t), results[i]!));
-    if (breaker.open && !wasOpen) {
+    if (breaker.open) {
       logger.warn("europepmc.datalinks_circuit_open", {
         consecutiveFailures: DATA_LINKS_BREAKER_THRESHOLD,
         skipped: breaker.skipped,
@@ -655,7 +656,9 @@ export function createEuropePmcLookup(): EuropePmcLookup {
       const targets = dataLinkTargets(cv);
       const missing = new Map(targets.map((t) => [europePmcKey(t), t]));
       for (const key of held.keys()) missing.delete(key);
-      if (missing.size > 0 && budgetMs > 0) await askAbout([...missing.values()]);
+      if (missing.size > 0 && budgetMs > 0 && !breaker.open) {
+        await askAbout([...missing.values()]);
+      }
       const examined = targets.filter((t) => held.has(europePmcKey(t)));
       return { examined, answers: examined.map((t) => held.get(europePmcKey(t))!) };
     },
@@ -686,7 +689,7 @@ function dataLinkFinds(
  * accessions, gated on its `hasData` flag) and Crossref's supplement/part
  * relations. Also records Europe PMC's `hasData` as `meta.hasDataStatement` and
  * back-fills a missing `meta.pmid` from the DOI match (which the iCite RCR pass
- * then benefits from). Bounded to {@link DATA_LINKS_MAX_CHECK} works per sync,
+ * then benefits from). Bounded to {@link DATA_LINKS_MAX_CHECK} works per document,
  * concurrency-limited, fail-soft and immutable — new finds merge with the
  * carried links; a miss never removes one.
  *
