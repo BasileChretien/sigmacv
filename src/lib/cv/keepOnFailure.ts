@@ -133,21 +133,20 @@ function isCopyOfKept(it: CvItem, section: CvSection, keys: KeptKeys): boolean {
 
 /**
  * `own` with the missing items of `before` (the section's previous items) put back,
- * each right after the item it followed there. The built items keep the order the
- * build gave them: their `order` was renumbered without the missing ones, so the two
- * cannot be sorted together.
+ * each right after the item it followed there, or the one that replaced that. The built
+ * items keep the order the build gave them: their `order` was renumbered without the
+ * missing ones, so the two cannot be sorted together.
  */
 function putBack(
   own: readonly CvItem[],
   before: readonly CvItem[],
   isMissing: (it: CvItem) => boolean,
+  replacedBy: (it: CvItem) => CvItem | undefined,
 ): CvItem[] {
   let items = [...own];
   let previousIndex = -1;
   for (const it of [...before].sort((a, b) => a.order - b.order)) {
-    const index = items.findIndex(
-      (x) => x.id === it.id || entryReplacedHere(x, before)?.id === it.id,
-    );
+    const index = items.findIndex((x) => x.id === it.id || replacedBy(x)?.id === it.id);
     if (index >= 0) {
       previousIndex = index;
     } else if (isMissing(it)) {
@@ -183,8 +182,10 @@ export function keepItemsOfFailedSources(
     previousIds.has(it.id) || (!!it.csl && previousWorkDois.has(doiOf(it)));
   const builtIds = new Set(cv.sections.flatMap((s) => s.items.map((it) => it.id)));
   // Not missing either: a deposit another source now lists, with what the owner decided.
+  // An entry that was there names what it replaced at an EARLIER sync: that no longer counts.
+  const replacesNow = (it: CvItem) => !!it.meta.replaces?.length && !previousIds.has(it.id);
   const replacedIds = new Set(
-    cv.sections.flatMap((s) => s.items.flatMap((it) => it.meta.replaces ?? [])),
+    cv.sections.flatMap((s) => s.items.filter(replacesNow).flatMap((it) => it.meta.replaces ?? [])),
   );
   const isMissing = (it: CvItem) => isKept(it) && !builtIds.has(it.id) && !replacedIds.has(it.id);
   // An entry the source did bring was compared with its copies by the build.
@@ -196,11 +197,13 @@ export function keepItemsOfFailedSources(
         it.source === "manual" || wasThere(it) || isKept(it) || !isCopyOfKept(it, section, keys),
     );
     const before = previous.sections.find((s) => s.id === section.id)?.items ?? [];
-    const hasPlace = (it: CvItem) => wasThere(it) || !!entryReplacedHere(it, before);
+    const replacedBy = (it: CvItem) =>
+      replacesNow(it) ? entryReplacedHere(it, before) : undefined;
+    const hasPlace = (it: CvItem) => wasThere(it) || !!replacedBy(it);
     if (!before.some(isMissing) && own.length === section.items.length) return section;
     // Fewer entries reached the build than usual, so it ranked the new ones too high.
     const arranged = [...own.filter(hasPlace), ...own.filter((it) => !hasPlace(it))];
-    return { ...section, items: putBack(arranged, before, isMissing) };
+    return { ...section, items: putBack(arranged, before, isMissing, replacedBy) };
   });
   // A section the build left out whole is carried over by the build itself.
   return {

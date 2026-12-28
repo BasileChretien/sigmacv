@@ -182,6 +182,32 @@ describe("a deposit that was the only entry of its section moves to another", ()
     });
   });
 
+  it.each([
+    ["another section", "Software"],
+    ["the same section", "Dataset"],
+  ])(
+    "puts back the one the owner kept when neither source answers, beside the other in %s",
+    (_, type) => {
+      // The entry stored by the sync that replaced the other still names it.
+      const replacing = build({ dataciteOutputs: [datacite(type)] }, first);
+      const old = first.sections.find((s) => s.type === "datasets")!;
+      const inPlace = replacing.sections.find((s) => s.type === "datasets");
+      const both: CanonicalCv = {
+        ...replacing,
+        sections: [
+          ...replacing.sections.filter((s) => s !== inPlace),
+          { ...old, items: [...(inPlace?.items ?? []), ...old.items] },
+        ],
+      };
+      const section = type === "Software" ? "software" : "datasets";
+      const hidden = setItemIncluded(both, section, NEW, false);
+      const previous = addManualEntry(hidden, "datasets", "Typed", "m1");
+      const failed = new Set(["datacite", "openaire"] as const);
+      const kept = keepItemsOfFailedSources(build({}, previous), previous, failed);
+      expect(listed(kept)).toContain(`datasets ${OLD}`);
+    },
+  );
+
   it("keeps the last dataset when no other deposit took its place", () => {
     const other = { ...datacite("Software"), doi: "10.5281/zenodo.99", relatedDois: [] };
     const ids = build({ dataciteOutputs: [other] }, first).sections.flatMap((s) =>
