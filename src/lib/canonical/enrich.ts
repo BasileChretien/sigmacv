@@ -32,7 +32,10 @@ import { ICITE_BATCH_SIZE, fetchIciteByPmids, type IciteRecord } from "@/lib/ici
 import { fetchReplicationsForDois } from "@/lib/forrt/client";
 import { bareDoiInput } from "@/lib/openalex/client";
 import { fetchOpenCitationsCount } from "@/lib/opencitations/client";
-import { fetchSoftwareHeritageArchival } from "@/lib/softwareheritage/client";
+import {
+  fetchSoftwareHeritageArchival,
+  SOFTWARE_HERITAGE_BUDGET_MS,
+} from "@/lib/softwareheritage/client";
 import { fetchScietyEvaluations, type PublicEvaluation } from "@/lib/sciety/client";
 import { resolveInstitution, type RorOrg } from "@/lib/ror/client";
 import type { ResolvedAffiliation } from "@/lib/openalex/resolveAuthor";
@@ -959,7 +962,8 @@ const SOFTWARE_HERITAGE_SECTIONS = new Set<CvSection["type"]>(["software", "data
  * section, or a software-typed item still filed under Datasets) that carry a
  * source-repository URL (`meta.repositoryUrl`) and aren't already flagged
  * archived (an archived repository stays archived, so it leaves the queue).
- * Bounded to {@link SOFTWARE_HERITAGE_MAX_ENRICH} lookups per sync,
+ * Bounded to {@link SOFTWARE_HERITAGE_MAX_ENRICH} lookups and
+ * {@link SOFTWARE_HERITAGE_BUDGET_MS} per sync, lookups under way included,
  * concurrency-limited, fail-soft (a 404 "not archived" is not an error) and
  * immutable. Every examined item is stamped `meta.swhCheckedAt` (hit or miss)
  * and the build carries it, so the budget rotates never-checked-first, then
@@ -985,8 +989,13 @@ export async function enrichCvWithSoftwareHeritage(
   const targets = rotationQueue(candidates, SOFTWARE_HERITAGE_MAX_ENRICH);
   if (targets.length === 0) return cv;
 
-  const { examined, results: fetched } = await mapWithinBudget("softwareHeritage", targets, (t) =>
-    fetchSoftwareHeritageArchival(t.url),
+  const deadline = Date.now() + SOFTWARE_HERITAGE_BUDGET_MS;
+  const { examined, results: fetched } = await mapWithinBudget(
+    "softwareHeritage",
+    targets,
+    (t) => fetchSoftwareHeritageArchival(t.url, deadline),
+    CONCURRENCY,
+    SOFTWARE_HERITAGE_BUDGET_MS,
   );
   const hits = new Map<string, Partial<CvItem["meta"]>>();
   examined.forEach((t, idx) => {
