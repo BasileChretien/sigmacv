@@ -77,14 +77,17 @@ describe("scripts/deploy.sh builds before swapping", () => {
  * the real script, with shell functions standing in for docker, git and flock.
  */
 describe.skipIf(bash === null)("scripts/deploy.sh says whether the site stayed up", () => {
+  // Warnings go to stderr, which runScript drops from a run that succeeds.
   const STAND_INS = `
+exec 2>&1
 git() { [ "$1" != rev-parse ] || echo abc123; }
 flock() { :; }
+sleep() { :; }
 docker() {
   case "$*" in
     "compose ps -q caddy") cat caddy.id ;;
     "compose ps -q app") echo app-1 ;;
-    inspect*) echo healthy ;;
+    inspect*) echo "\${APP_HEALTH:-healthy}" ;;
     "compose up -d") [ -z "\${SWAP_REPLACES_CADDY:-}" ] || echo caddy-2 >caddy.id ;;
     *"caddy reload"*) [ -z "\${RELOAD_FAILS:-}" ] ;;
     "compose up -d --force-recreate caddy") echo caddy-3 >caddy.id ;;
@@ -92,12 +95,15 @@ docker() {
 }
 `;
 
-  const deploy = (env: Record<string, string>): { code: number; out: string } => {
+  const deploy = (
+    env: Record<string, string>,
+    caddyId = "caddy-1\n",
+  ): { code: number; out: string } => {
     const root = mkdtempSync(join(tmpdir(), "sigmacv-deploy-"));
     try {
       mkdirSync(join(root, "scripts"));
       copyFileSync(join(repoRoot, "scripts", "deploy.sh"), join(root, "scripts", "deploy.sh"));
-      writeFileSync(join(root, "caddy.id"), "caddy-1\n");
+      writeFileSync(join(root, "caddy.id"), caddyId);
       writeFileSync(join(root, "stand-ins.sh"), STAND_INS);
       return runScript(join(root, "scripts", "deploy.sh"), {
         BASH_ENV: join(root, "stand-ins.sh"),
@@ -122,5 +128,26 @@ docker() {
     expect(code, out).toBe(0);
     expect(out).not.toContain("stayed up");
     expect(out).toContain("Caddy was restarted");
+  });
+
+  it("says Caddy was down before, not restarted, when the deploy started it", () => {
+    const { code, out } = deploy({ SWAP_REPLACES_CADDY: "1" }, "");
+    expect(code, out).toBe(0);
+    expect(out).not.toMatch(/stayed up|was restarted/);
+    expect(out).toContain("Caddy was not running before this deploy");
+  });
+
+  it("warns when Caddy is not running at the end", () => {
+    const { code, out } = deploy({}, "");
+    expect(code, out).toBe(0);
+    expect(out).not.toMatch(/stayed up|was restarted|✅/);
+    expect(out).toContain("Caddy is not running");
+  });
+
+  it.each(["unhealthy", "starting"])("warns when the app is still %s after the wait", (health) => {
+    const { code, out } = deploy({ APP_HEALTH: health });
+    expect(code, out).toBe(0);
+    expect(out).not.toMatch(/stayed up|✅/);
+    expect(out).toContain(`the app reports "${health}"`);
   });
 });
