@@ -32,7 +32,10 @@ import { ICITE_BATCH_SIZE, fetchIciteByPmids, type IciteRecord } from "@/lib/ici
 import { fetchReplicationsForDois } from "@/lib/forrt/client";
 import { bareDoiInput } from "@/lib/openalex/client";
 import { fetchOpenCitationsCount } from "@/lib/opencitations/client";
-import { fetchSoftwareHeritageArchival } from "@/lib/softwareheritage/client";
+import {
+  fetchSoftwareHeritageArchival,
+  SOFTWARE_HERITAGE_BUDGET_MS,
+} from "@/lib/softwareheritage/client";
 import { fetchScietyEvaluations, type PublicEvaluation } from "@/lib/sciety/client";
 import { resolveInstitution, type RorOrg } from "@/lib/ror/client";
 import type { ResolvedAffiliation } from "@/lib/openalex/resolveAuthor";
@@ -58,9 +61,9 @@ const CONCURRENCY = 5;
 
 /**
  * Wall-clock budget for ONE per-work lookup pass (data links, OpenCitations,
- * Software Heritage, Sciety, iCite, retractions). A pass stops LAUNCHING lookups
- * once it has run this long — in-flight ones finish — and every target it did
- * not reach is left unstamped, so the rotation picks it up next sync. Without
+ * Sciety, iCite, retractions; Software Heritage has its own, shorter one). A pass stops
+ * LAUNCHING lookups once it has run this long — in-flight ones finish — and every target
+ * it did not reach is left unstamped, so the rotation picks it up next sync. Without
  * this, a single dead upstream (Europe PMC's `datalinks` endpoint hanging, 2026-09-07)
  * turned a ~10 s re-sync into a ~250 s one: the per-work timeouts bound each
  * call, not the pass.
@@ -959,9 +962,12 @@ const SOFTWARE_HERITAGE_SECTIONS = new Set<CvSection["type"]>(["software", "data
  * section, or a software-typed item still filed under Datasets) that carry a
  * source-repository URL (`meta.repositoryUrl`) and aren't already flagged
  * archived (an archived repository stays archived, so it leaves the queue).
- * Bounded to {@link SOFTWARE_HERITAGE_MAX_ENRICH} lookups per sync,
+ * Bounded to {@link SOFTWARE_HERITAGE_MAX_ENRICH} lookups and
+ * {@link SOFTWARE_HERITAGE_BUDGET_MS} per sync, lookups under way included,
  * concurrency-limited, fail-soft (a 404 "not archived" is not an error) and
- * immutable. Every examined item is stamped `meta.swhCheckedAt` (hit or miss)
+ * immutable. A repository several items share is asked about once, and a rate limit
+ * ends the pass, leaving what it did not learn unstamped. Every other examined item
+ * is stamped `meta.swhCheckedAt` (hit, miss or no answer in time)
  * and the build carries it, so the budget rotates never-checked-first, then
  * oldest-checked ({@link rotationQueue}) and a newly-archived repo still picks
  * up its SWHID on a later turn. Returns the original CV untouched only when
@@ -985,13 +991,28 @@ export async function enrichCvWithSoftwareHeritage(
   const targets = rotationQueue(candidates, SOFTWARE_HERITAGE_MAX_ENRICH);
   if (targets.length === 0) return cv;
 
-  const { examined, results: fetched } = await mapWithinBudget("softwareHeritage", targets, (t) =>
-    fetchSoftwareHeritageArchival(t.url),
+  const deadline = Date.now() + SOFTWARE_HERITAGE_BUDGET_MS;
+  const asked = new Map<string, ReturnType<typeof fetchSoftwareHeritageArchival>>();
+  let rateLimited = false;
+  const { examined: reached, results: fetched } = await mapWithinBudget(
+    "softwareHeritage",
+    targets,
+    async ({ url }) => {
+      if (rateLimited && !asked.has(url)) return "rate-limited";
+      const lookup = asked.get(url) ?? fetchSoftwareHeritageArchival(url, deadline);
+      asked.set(url, lookup);
+      const result = await lookup;
+      if (result === "rate-limited") rateLimited = true;
+      return result;
+    },
+    CONCURRENCY,
+    SOFTWARE_HERITAGE_BUDGET_MS,
   );
+  const examined = reached.filter((_, idx) => fetched[idx] !== "rate-limited");
   const hits = new Map<string, Partial<CvItem["meta"]>>();
-  examined.forEach((t, idx) => {
+  reached.forEach((t, idx) => {
     const result = fetched[idx];
-    if (result) {
+    if (result && result !== "rate-limited") {
       hits.set(posKey(t), {
         swhid: result.swhid,
         ...(result.archivedAt ? { swhArchivedAt: result.archivedAt } : {}),
