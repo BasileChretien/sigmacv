@@ -180,7 +180,11 @@ export function keepItemsOfFailedSources(
   const wasThere = (it: CvItem) =>
     previousIds.has(it.id) || (!!it.csl && previousWorkDois.has(doiOf(it)));
   const builtIds = new Set(cv.sections.flatMap((s) => s.items.map((it) => it.id)));
-  const isMissing = (it: CvItem) => isKept(it) && !builtIds.has(it.id);
+  // Not missing either: a deposit another source now lists, with what the owner decided.
+  const replacedIds = new Set(
+    cv.sections.flatMap((s) => s.items.flatMap((it) => it.meta.replaces ?? [])),
+  );
+  const isMissing = (it: CvItem) => isKept(it) && !builtIds.has(it.id) && !replacedIds.has(it.id);
   // An entry the source did bring was compared with its copies by the build.
   const keys = keysOf(kept.filter(isMissing));
 

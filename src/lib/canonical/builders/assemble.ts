@@ -33,6 +33,7 @@ import {
   extendsDepositDoi,
   buildDepositEntries,
   collectDatasetDepositDois,
+  supersededBy,
 } from "./deposits";
 import { buildConferenceSection } from "./conference";
 import { buildPositionsSection, buildOrcidEntrySection } from "./positions";
@@ -627,14 +628,19 @@ export function buildCanonicalCv(args: BuildArgs): CanonicalCv {
   // duplicates its carried-over twin; appended after the built sections.
   const builtIds = new Set(builtSections.map((s) => s.id));
   const carriedSections: CvSection[] = [];
+  const isSupersededDeposit = supersededBy(depositEntries, dataciteOutputs);
   for (const s of previous?.sections ?? []) {
     if (builtIds.has(s.id)) continue;
     // Drop any carried item this sync already produced elsewhere (by id or DOI):
     // a claimed/manual entry OpenAlex now attributes moves into a built section,
     // so the stale copy here (e.g. a claimed preprint that became published,
-    // leaving the built Preprints section empty) must not be resurrected.
+    // leaving the built Preprints section empty) must not be resurrected. Nor must a
+    // deposit, the last of its section, that is now listed in the other one.
     const keptItems = s.items.filter(
-      (it) => !fetchedIds.has(it.id) && !(it.csl?.DOI && fetchedDois.has(it.csl.DOI.toLowerCase())),
+      (it) =>
+        !fetchedIds.has(it.id) &&
+        !(it.csl?.DOI && fetchedDois.has(it.csl.DOI.toLowerCase())) &&
+        !isSupersededDeposit(it),
     );
     // Only drop the section when FILTERING emptied a once-populated source
     // section; originally-empty prose/user sections (a statement's body) stay.
