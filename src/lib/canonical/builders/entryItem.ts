@@ -1,6 +1,6 @@
 /** The non-citation item every sourced section is built from, and the small helpers those sections share. */
 
-import type { CanonicalCv, CvItem, CvSection } from "../schema";
+import { isHidden, type CanonicalCv, type CvItem, type CvSection } from "../schema";
 import type { OrcidPosition } from "@/lib/orcid/client";
 import { pickDefined } from "./carryOver";
 
@@ -25,14 +25,19 @@ export function reindexAsBefore(
   sectionType: CvSection["type"],
 ): CvItem[] {
   const before = previous?.sections.find((s) => s.type === sectionType)?.items ?? [];
-  const byId = new Map(before.map((it) => [it.id, it.order]));
+  const byId = new Map(before.map((it) => [it.id, it]));
   const byDoi = new Map(before.flatMap((it) => [...itemDois([it])].map((doi) => [doi, it.order])));
   const placeOf = (it: CvItem): number | undefined => {
-    // A deposit's new entry takes the place of the one whose decision it took over.
-    const replaced = it.meta.replaces?.[0];
-    if (replaced) return byId.get(replaced);
+    // A deposit's new entry takes the place of the one whose decision it took over. That
+    // one may be in another section: then of the next one here, but a shown entry never
+    // takes the place of a hidden double.
+    const { replaces } = it.meta;
+    if (replaces?.length) {
+      const here = replaces.flatMap((id) => byId.get(id) ?? []);
+      return here.find((old) => isHidden(old) === isHidden(it))?.order;
+    }
     // By DOI when the source gave the item a new id.
-    return byId.get(it.id) ?? [...itemDois([it])].map((doi) => byDoi.get(doi))[0];
+    return byId.get(it.id)?.order ?? [...itemDois([it])].map((doi) => byDoi.get(doi))[0];
   };
 
   const sorted = reindexItems(items);

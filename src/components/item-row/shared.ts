@@ -4,7 +4,8 @@ export function parseYear(v: string): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-/** Proper-noun data-source names (not translated); "manual" is localized below. */
+/** Proper-noun data-source names (not translated); "manual" is localized where they are
+ *  shown (`ItemMeta.tsx`, `DuplicateComparison.tsx`). */
 export const SOURCE_NAMES: Record<string, string> = {
   openalex: "OpenAlex",
   orcid: "ORCID",
