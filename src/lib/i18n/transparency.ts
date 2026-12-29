@@ -111,7 +111,7 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "By default, nothing about how you use the app. Research logging is optional: it serves a study on author disambiguation and CV composition approved by an ethics board (IRB), and it only records anything after you explicitly opt in. Site analytics are cookieless, first-party and aggregate-only — they never profile individuals.",
     controlHeading: "Your control",
     controlBody:
-      "You choose what is published, field by field. You can export all your data at any time, and deleting your account removes it. Display choices (what to show, what to hide as “not mine”) are yours and stay local to your CV.",
+      "You choose what is published, field by field. You can export all your data at any time, and deleting your account removes it. Display choices (what to show, what to hide as “not mine”) are yours and stay local to your CV, unless you take part in the research study: they are then also recorded for it.",
     more: "Read the full privacy policy and the standards we follow, or inspect the source on GitHub:",
     navLabel: "Transparency",
     backLink: "← Back to SigmaCV",
@@ -162,7 +162,7 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "默认情况下，关于你如何使用应用的内容一概不记录。研究记录是可选的：它用于一项已获伦理委员会（IRB）批准的作者消歧和简历构成研究，并且只有在你明确选择加入之后才会记录任何内容。站点分析是无 Cookie 的、第一方的，且仅为聚合数据——它们绝不会对个人进行画像。",
     controlHeading: "你的掌控",
     controlBody:
-      "你逐字段地选择发布哪些内容。你可以随时导出你的全部数据，删除账户即可移除它。显示选择（显示什么、将什么隐藏为“非我所有”）由你决定，并仅保留在你的简历本地。",
+      "你逐字段地选择发布哪些内容。你可以随时导出你的全部数据，删除账户即可移除它。显示选择（显示什么、将什么隐藏为“非我所有”）由你决定，并仅保留在你的简历本地；如果你参与研究，它们也会为该研究被记录。",
     more: "阅读完整的隐私政策和我们所遵循的标准，或在 GitHub 上查看源代码：",
     navLabel: "透明度",
     backLink: "← 返回 SigmaCV",
@@ -220,7 +220,7 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "Por defecto, nada sobre cómo usas la aplicación. El registro de investigación es opcional: sirve a un estudio sobre desambiguación de autores y composición de CV aprobado por un comité de ética (IRB), y solo registra algo después de que lo aceptes explícitamente. La analítica del sitio es sin cookies, de origen propio y solo agregada: nunca perfila a personas.",
     controlHeading: "Tu control",
     controlBody:
-      "Tú eliges qué se publica, campo por campo. Puedes exportar todos tus datos en cualquier momento, y eliminar tu cuenta los borra. Las opciones de visualización (qué mostrar, qué ocultar como «no es mío») son tuyas y permanecen locales en tu CV.",
+      "Tú eliges qué se publica, campo por campo. Puedes exportar todos tus datos en cualquier momento, y eliminar tu cuenta los borra. Las opciones de visualización (qué mostrar, qué ocultar como «no es mío») son tuyas y permanecen locales en tu CV, salvo que participes en el estudio de investigación: en ese caso también se registran para él.",
     more: "Lee la política de privacidad completa y las normas que seguimos, o inspecciona el código fuente en GitHub:",
     navLabel: "Transparencia",
     backLink: "← Volver a SigmaCV",
@@ -277,7 +277,7 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "Par défaut, rien sur la façon dont vous utilisez l'application. La journalisation de recherche est facultative : elle sert à une étude sur la désambiguïsation des auteurs et la composition des CV, approuvée par un comité d'éthique (IRB), et n'enregistre quoi que ce soit qu'après votre accord explicite. Les statistiques du site sont sans cookies, propriétaires et uniquement agrégées — elles ne profilent jamais les individus.",
     controlHeading: "Votre contrôle",
     controlBody:
-      "Vous choisissez ce qui est publié, champ par champ. Vous pouvez exporter toutes vos données à tout moment, et supprimer votre compte les efface. Les choix d'affichage (ce qu'il faut montrer, ce qu'il faut masquer comme « pas à moi ») vous appartiennent et restent locaux à votre CV.",
+      "Vous choisissez ce qui est publié, champ par champ. Vous pouvez exporter toutes vos données à tout moment, et supprimer votre compte les efface. Les choix d'affichage (ce qu'il faut montrer, ce qu'il faut masquer comme « pas à moi ») vous appartiennent et restent locaux à votre CV, sauf si vous participez à l'étude de recherche : ils sont alors aussi enregistrés pour elle.",
     more: "Lisez la politique de confidentialité complète et les normes que nous suivons, ou inspectez le code source sur GitHub :",
     navLabel: "Transparence",
     backLink: "← Retour à SigmaCV",
@@ -334,7 +334,7 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "Standardmäßig nichts darüber, wie du die App nutzt. Die Forschungsprotokollierung ist optional: Sie dient einer von einer Ethikkommission (IRB) genehmigten Studie zur Autoren-Disambiguierung und zur Zusammenstellung von Lebensläufen und zeichnet erst nach deiner ausdrücklichen Zustimmung etwas auf. Die Website-Analyse ist cookielos, eigenbetrieben und ausschließlich aggregiert – sie erstellt nie Profile von Einzelpersonen.",
     controlHeading: "Deine Kontrolle",
     controlBody:
-      "Du entscheidest Feld für Feld, was veröffentlicht wird. Du kannst all deine Daten jederzeit exportieren, und das Löschen deines Kontos entfernt sie. Anzeige-Entscheidungen (was angezeigt wird, was als „nicht von mir“ verborgen wird) gehören dir und bleiben lokal in deinem Lebenslauf.",
+      "Du entscheidest Feld für Feld, was veröffentlicht wird. Du kannst all deine Daten jederzeit exportieren, und das Löschen deines Kontos entfernt sie. Anzeige-Entscheidungen (was angezeigt wird, was als „nicht von mir“ verborgen wird) gehören dir und bleiben lokal in deinem Lebenslauf, es sei denn, du nimmst an der Forschungsstudie teil: Dann werden sie auch dafür aufgezeichnet.",
     more: "Lies die vollständige Datenschutzerklärung und die Standards, die wir befolgen, oder sieh dir den Quellcode auf GitHub an:",
     navLabel: "Transparenz",
     backLink: "← Zurück zu SigmaCV",
@@ -388,7 +388,7 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "既定では、あなたのアプリの使い方については何も記録しません。研究ログは任意です。倫理審査委員会（IRB）の承認を受けた、著者の名寄せと CV 構成に関する研究のためのもので、あなたが明示的に同意した後にのみ記録します。サイトの分析は Cookie を使わず、ファーストパーティで集計のみ——個人をプロファイリングすることは決してありません。",
     controlHeading: "あなたの管理",
     controlBody:
-      "何を公開するかをフィールドごとに選べます。いつでも全データをエクスポートでき、アカウントを削除すればデータも削除されます。表示の選択（何を表示し、何を「自分のものではない」として非表示にするか）はあなたのもので、あなたの CV 内にローカルに保持されます。",
+      "何を公開するかをフィールドごとに選べます。いつでも全データをエクスポートでき、アカウントを削除すればデータも削除されます。表示の選択（何を表示し、何を「自分のものではない」として非表示にするか）はあなたのもので、あなたの CV 内にローカルに保持されます。ただし、研究に参加した場合は、研究のためにも記録されます。",
     more: "完全なプライバシーポリシーと私たちが従う基準をお読みいただくか、GitHub でソースコードをご確認ください：",
     navLabel: "透明性",
     backLink: "← SigmaCV に戻る",
@@ -446,7 +446,7 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "Por padrão, nada sobre como você usa o aplicativo. O registro de pesquisa é opcional: serve a um estudo sobre desambiguação de autores e composição de currículos aprovado por um comitê de ética (IRB) e só registra algo depois que você optar explicitamente por participar. A análise do site é sem cookies, de origem própria e apenas agregada — nunca cria perfis de indivíduos.",
     controlHeading: "Seu controle",
     controlBody:
-      "Você escolhe o que é publicado, campo por campo. Pode exportar todos os seus dados a qualquer momento, e excluir sua conta os remove. As escolhas de exibição (o que mostrar, o que ocultar como «não é meu») são suas e permanecem locais ao seu currículo.",
+      "Você escolhe o que é publicado, campo por campo. Pode exportar todos os seus dados a qualquer momento, e excluir sua conta os remove. As escolhas de exibição (o que mostrar, o que ocultar como «não é meu») são suas e permanecem locais ao seu currículo, a menos que você participe do estudo de pesquisa: nesse caso, também são registradas para ele.",
     more: "Leia a política de privacidade completa e os padrões que seguimos, ou inspecione o código-fonte no GitHub:",
     navLabel: "Transparência",
     backLink: "← Voltar ao SigmaCV",
@@ -502,7 +502,7 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "Per impostazione predefinita, nulla su come usi l'applicazione. La registrazione a fini di ricerca è facoltativa: serve a uno studio sulla disambiguazione degli autori e sulla composizione dei CV approvato da un comitato etico (IRB) e registra qualcosa solo dopo che hai aderito esplicitamente. Le statistiche del sito sono senza cookie, di prima parte e solo aggregate — non profilano mai le persone.",
     controlHeading: "Il tuo controllo",
     controlBody:
-      "Scegli cosa viene pubblicato, campo per campo. Puoi esportare tutti i tuoi dati in qualsiasi momento, e l'eliminazione del tuo account li rimuove. Le scelte di visualizzazione (cosa mostrare, cosa nascondere come «non è mio») sono tue e restano locali al tuo CV.",
+      "Scegli cosa viene pubblicato, campo per campo. Puoi esportare tutti i tuoi dati in qualsiasi momento, e l'eliminazione del tuo account li rimuove. Le scelte di visualizzazione (cosa mostrare, cosa nascondere come «non è mio») sono tue e restano locali al tuo CV, a meno che tu non partecipi allo studio di ricerca: in tal caso sono registrate anche per lo studio.",
     more: "Leggi l'informativa sulla privacy completa e gli standard che seguiamo, oppure ispeziona il codice sorgente su GitHub:",
     navLabel: "Trasparenza",
     backLink: "← Torna a SigmaCV",
@@ -556,7 +556,7 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "기본적으로, 당신이 앱을 어떻게 사용하는지에 대해서는 아무것도 기록하지 않습니다. 연구 기록은 선택 사항입니다. 윤리위원회(IRB)의 승인을 받은 저자 식별 모호성 해소 및 CV 구성에 관한 연구를 위한 것이며, 당신이 명시적으로 동의한 후에만 무언가를 기록합니다. 사이트 분석은 쿠키를 사용하지 않고, 자체적이며, 집계 전용입니다 — 결코 개인을 프로파일링하지 않습니다.",
     controlHeading: "당신의 통제권",
     controlBody:
-      "무엇을 게시할지 항목별로 선택합니다. 언제든지 모든 데이터를 내보낼 수 있으며, 계정을 삭제하면 데이터도 제거됩니다. 표시 선택(무엇을 보이고, 무엇을 '내 것이 아님'으로 숨길지)은 당신의 것이며 당신의 CV에 로컬로 유지됩니다.",
+      "무엇을 게시할지 항목별로 선택합니다. 언제든지 모든 데이터를 내보낼 수 있으며, 계정을 삭제하면 데이터도 제거됩니다. 표시 선택(무엇을 보이고, 무엇을 '내 것이 아님'으로 숨길지)은 당신의 것이며 당신의 CV에 로컬로 유지됩니다. 다만 연구에 참여하면 연구를 위해서도 기록됩니다.",
     more: "전체 개인정보 처리방침과 우리가 따르는 표준을 읽어 보거나, GitHub에서 소스 코드를 확인하세요:",
     navLabel: "투명성",
     backLink: "← SigmaCV로 돌아가기",
@@ -614,7 +614,7 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "По умолчанию — ничего о том, как вы пользуетесь приложением. Регистрация для исследований необязательна: она служит исследованию по разрешению неоднозначности авторов и составу резюме, одобренному этическим комитетом (IRB), и записывает что-либо только после вашего явного согласия. Аналитика сайта не использует cookie, является собственной и только агрегированной — она никогда не профилирует отдельных людей.",
     controlHeading: "Ваш контроль",
     controlBody:
-      "Вы выбираете, что публикуется, поле за полем. Вы можете в любой момент экспортировать все свои данные, а удаление учётной записи их стирает. Выбор отображения (что показывать, что скрыть как «не моё») принадлежит вам и остаётся локальным для вашего резюме.",
+      "Вы выбираете, что публикуется, поле за полем. Вы можете в любой момент экспортировать все свои данные, а удаление учётной записи их стирает. Выбор отображения (что показывать, что скрыть как «не моё») принадлежит вам и остаётся локальным для вашего резюме; если вы участвуете в исследовании, он также записывается для него.",
     more: "Прочитайте полную политику конфиденциальности и стандарты, которым мы следуем, или изучите исходный код на GitHub:",
     navLabel: "Прозрачность",
     backLink: "← Назад к SigmaCV",

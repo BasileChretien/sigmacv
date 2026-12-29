@@ -39,6 +39,29 @@ async function hasConsent(userId: string): Promise<boolean> {
 }
 
 /**
+ * Write the events only if the consent still stands, holding the User row until
+ * they are in: the update that changes nothing takes its lock. A withdrawal
+ * clears the consent under the same lock and deletes afterwards, so it either
+ * comes first (no row matches, nothing is written) or erases these events too.
+ */
+async function writeUnderConsent(
+  userId: string,
+  data: Prisma.ResearchEventCreateManyInput[],
+): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.user.updateMany({
+      where: {
+        id: userId,
+        researchConsent: true,
+        researchConsentVersion: RESEARCH_CONSENT_VERSION,
+      },
+      data: { researchConsentVersion: RESEARCH_CONSENT_VERSION },
+    });
+    if (count > 0) await tx.researchEvent.createMany({ data });
+  });
+}
+
+/**
  * Log curation corrections (mine/not-mine flips) + a composition snapshot on
  * each save. Best-effort and consent-gated; never throws into the save path.
  */
@@ -87,7 +110,7 @@ export async function logCvSave(
       payload: compositionSnapshot(next) as unknown as Prisma.InputJsonValue,
     });
 
-    await prisma.researchEvent.createMany({ data: events });
+    await writeUnderConsent(userId, events);
   } catch (err) {
     logger.error("research.log_cv_save_failed", { err });
   }

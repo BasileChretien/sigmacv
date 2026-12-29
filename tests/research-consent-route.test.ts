@@ -187,7 +187,9 @@ describe("POST /api/account/consent — withdrawal", () => {
     expect(await res.json()).toEqual({ ok: true, consent: false, withdrawn: true });
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
     expect(typeof mocks.transaction.mock.calls[0]![0]).toBe("function");
-    expect(order).toEqual(["events.deleteMany", "user.update", "record.create"]);
+    // The user row first: a save writing events holds it, and the delete must
+    // come after that save to erase them.
+    expect(order).toEqual(["user.update", "events.deleteMany", "record.create"]);
     expect(mocks.eventDeleteMany).toHaveBeenCalledWith({ where: { userId: "u1" } });
     expect(mocks.userUpdate).toHaveBeenCalledWith({
       where: { id: "u1" },
