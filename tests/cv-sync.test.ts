@@ -518,7 +518,7 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
     await expect(buildCvFromOrcid({ orcid: RESOLVED.orcid })).rejects.toThrow("OpenAlex down");
   });
 
-  it("waits long for DataCite until the CV holds an entry from it, then briefly", async () => {
+  it("waits long for DataCite until the CV holds an entry from it, then for what comes late", async () => {
     mocks.resolveAuthor.mockResolvedValue(RESOLVED);
     mocks.fetchWorks.mockResolvedValue(works);
     const deposit = { doi: "10.5281/zenodo.7", title: "Kiln log", type: "Dataset", year: 2024 };
@@ -527,12 +527,13 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
       waits.push(options);
       return waits.length > 1 ? [deposit] : [];
     });
-    const input = { orcid: RESOLVED.orcid, id: "cv_1" };
+    const late = { take: vi.fn(async () => null), keep: vi.fn(async () => undefined) };
+    const input = { orcid: RESOLVED.orcid, id: "cv_1", lateDatacite: late };
     const first = (await buildCvFromOrcid(input)).cv;
     const second = (await buildCvFromOrcid({ ...input, previous: first })).cv;
     await buildCvFromOrcid({ ...input, previous: second });
     // The second build still waits long: the first may have found nothing for want of an answer.
-    expect(waits).toEqual([{ briefly: false }, { briefly: false }, { briefly: true }]);
+    expect(waits).toEqual([{ late: undefined }, { late: undefined }, { late }]);
   });
 
   it("keeps what a source had brought when it does not answer", async () => {

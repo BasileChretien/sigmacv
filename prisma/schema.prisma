@@ -62,6 +62,7 @@ model User {
   cv                     Cv?
   researchEvents         ResearchEvent[]
   researchConsentRecords ResearchConsentRecord[]
+  lateDataciteAnswer     LateDataciteAnswer?
 }
 
 // Consent-gated research log (author-disambiguation + self-presentation studies).
@@ -377,6 +378,20 @@ model OaiDeletion {
 
   @@unique([identifier, setSpec])
   @@index([setSpec, deletedAt])
+}
+
+// DataCite's answer to an owner's sync when it came after the sync had stopped
+// waiting for it: public records of the owner's own deposits. The next sync uses
+// it and deletes it; a prompt answer deletes it too. At most one row per account,
+// deleted with the account. Never written for the anonymous preview.
+model LateDataciteAnswer {
+  userId     String   @id
+  orcid      String
+  // DataciteOutput[] (src/lib/datacite/client.ts), checked when read back.
+  outputs    Json
+  answeredAt DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model DoiWithdrawal {

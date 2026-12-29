@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchDataciteOutputs } from "@/lib/datacite/client";
+import { fetchDataciteOutputs, type DataciteOutput, type LateAnswers } from "@/lib/datacite/client";
 
 function res(body: unknown, ok = true, status = 200): Response {
   return { ok, status, json: async () => body } as unknown as Response;
@@ -499,13 +499,13 @@ describe("fetchDataciteOutputs when DataCite is slow", () => {
         }),
     );
 
-  async function timedFetch(ms: number, thenMs = ms, briefly = false) {
+  async function timedFetch(ms: number, thenMs = ms, late?: LateAnswers) {
     vi.useFakeTimers();
     const later = answersAfter(thenMs);
     const f = vi.fn(later).mockImplementationOnce(answersAfter(ms));
     vi.stubGlobal("fetch", f);
     const t0 = Date.now();
-    const pending = fetchDataciteOutputs("0000-0002-1825-0097", undefined, { briefly }).then(
+    const pending = fetchDataciteOutputs("0000-0002-1825-0097", undefined, { late }).then(
       (out) => ({
         found: out.length,
         waited: Date.now() - t0,
@@ -531,9 +531,55 @@ describe("fetchDataciteOutputs when DataCite is slow", () => {
     expect(await timedFetch(120_000)).toEqual({ found: 0, waited: 33_000, asked: 2 });
   });
 
-  it("asked briefly, takes an answer within 12 s and gives up there, asking once", async () => {
-    expect(await timedFetch(11_900, 0, true)).toEqual({ found: 2, waited: 11_900, asked: 1 });
-    vi.useRealTimers();
-    expect(await timedFetch(15_000, 0, true)).toEqual({ found: 0, waited: 12_000, asked: 1 });
+  describe("for a CV that keeps its entries", () => {
+    const KEPT: DataciteOutput[] = [{ doi: "10.1/kept", title: "Kept", type: "Dataset" }];
+    const store = (kept: DataciteOutput[] | null = null) => ({
+      take: vi.fn(async () => kept),
+      keep: vi.fn(async (_outputs: DataciteOutput[]) => undefined),
+    });
+
+    it("takes an answer within 5 s, and lets go of the one kept before", async () => {
+      const late = store(KEPT);
+      expect(await timedFetch(4_900, 0, late)).toEqual({ found: 2, waited: 4_900, asked: 1 });
+      expect(late.take).toHaveBeenCalledTimes(1);
+      expect(late.keep).not.toHaveBeenCalled();
+    });
+
+    it("stops waiting at 5 s, and keeps the answer that comes later, asking once", async () => {
+      const late = store();
+      expect(await timedFetch(32_000, 0, late)).toEqual({ found: 0, waited: 5_000, asked: 1 });
+      expect(late.keep.mock.calls.map(([outputs]) => outputs.length)).toEqual([2]);
+    });
+
+    it("uses the answer an earlier sync was too early for", async () => {
+      const late = store(KEPT);
+      expect(await timedFetch(32_000, 0, late)).toEqual({ found: 1, waited: 5_000, asked: 1 });
+      expect(late.keep).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps nothing when the search never ends, and says so when there is no answer", async () => {
+      vi.useFakeTimers();
+      vi.stubGlobal("fetch", vi.fn(answersAfter(3_600_000)));
+      const late = store();
+      const onFailure = vi.fn();
+      const pending = fetchDataciteOutputs("0000-0002-1825-0097", onFailure, { late });
+      await vi.runAllTimersAsync();
+      expect(await pending).toEqual([]);
+      expect(onFailure).toHaveBeenCalledTimes(1);
+      expect(late.keep).not.toHaveBeenCalled();
+    });
+
+    it("uses the kept answer at once when DataCite refuses, and reports no failure", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response("no", { status: 403 })),
+      );
+      const onFailure = vi.fn();
+      const late = store(KEPT);
+      const out = await fetchDataciteOutputs("0000-0002-1825-0097", onFailure, { late });
+      expect(out).toEqual(KEPT);
+      expect(onFailure).not.toHaveBeenCalled();
+      expect(late.keep).not.toHaveBeenCalled();
+    });
   });
 });
