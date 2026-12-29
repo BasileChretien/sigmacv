@@ -55,23 +55,26 @@ function withoutIds(excluded: Excluded, ids: ReadonlySet<string>): Excluded {
 
 /**
  * `excluded` (what one view leaves out), following the replacements. Itself if none apply.
- * An entry is left out by the list of the section it is in. The ids of the entries that are
+ * An entry is left out by the list of the section it is in: one that is gone by the list in
+ * `before` (the view in the previous CV), as the build may have moved it first. The ids of the entries that are
  * gone go too: one that comes back would be left out again, whatever the owner did since.
  */
 function follow(
   excluded: Excluded,
+  before: Excluded,
   replacements: readonly Replacement[],
   isSectionShown: (sectionId: string) => boolean,
 ): Excluded {
-  const isOut = (id: string, sectionId: string) => !!excluded?.[sectionId]?.includes(id);
+  const wasOut = (old: { id: string; sectionId: string }) =>
+    !!before?.[old.sectionId]?.includes(old.id);
   const listed = new Set(Object.values(excluded ?? {}).flat());
   return replacements.reduce<Excluded>((map, { id, sectionId, isNew, replaced }) => {
     const wasShown = replaced.some(
-      (old) => old.isShown && !isOut(old.id, old.sectionId) && isSectionShown(old.sectionId),
+      (old) => old.isShown && !wasOut(old) && isSectionShown(old.sectionId),
     );
     const isLeftOut = isNew
-      ? !wasShown && replaced.some((old) => isOut(old.id, old.sectionId))
-      : !wasShown && isOut(id, sectionId);
+      ? !wasShown && replaced.some(wasOut)
+      : !wasShown && !!excluded?.[sectionId]?.includes(id);
     const settled = [id, ...replaced.map((old) => old.id)];
     if (!isLeftOut && !settled.some((one) => listed.has(one))) return map;
     const rest = withoutIds(map, new Set(settled));
@@ -96,16 +99,28 @@ export function followDepositsInViews(
   if (!previous || replacements.length === 0) return cv;
   const followed = <T extends { display: CanonicalCv["display"] }>(
     view: T,
+    before: { display: CanonicalCv["display"] },
     isSectionShown: (sectionId: string) => boolean,
   ): T => {
-    const excludedItems = follow(view.display.excludedItems, replacements, isSectionShown);
+    const excludedItems = follow(
+      view.display.excludedItems,
+      before.display.excludedItems,
+      replacements,
+      isSectionShown,
+    );
     return excludedItems === view.display.excludedItems
       ? view
       : { ...view, display: { ...view.display, excludedItems } };
   };
   const hidden = new Set(previous.sections.filter((s) => !s.visible).map((s) => s.id));
   return {
-    ...followed(cv, (id) => !hidden.has(id)),
-    presets: cv.presets.map((p) => followed(p, (id) => p.sectionVisibility[id] ?? !hidden.has(id))),
+    ...followed(cv, previous, (id) => !hidden.has(id)),
+    presets: cv.presets.map((p) =>
+      followed(
+        p,
+        previous.presets.find((old) => old.id === p.id) ?? p,
+        (id) => p.sectionVisibility[id] ?? !hidden.has(id),
+      ),
+    ),
   };
 }

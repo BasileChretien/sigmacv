@@ -35,7 +35,7 @@ import {
   collectDatasetDepositDois,
   supersededBy,
 } from "./deposits";
-import { isDepositOnShow, keepOnShow, stillOnShow } from "./depositPlace";
+import { isDepositOnShow, keepOnShow, stillOnShow, withoutLeftovers } from "./depositPlace";
 import { buildConferenceSection } from "./conference";
 import { buildPositionsSection, buildOrcidEntrySection } from "./positions";
 import { buildPeerReviewSection } from "./peerReview";
@@ -58,7 +58,8 @@ import { dedupeWorks, byRecency, buildWorkCvItem } from "./workItem";
 const PUBLICATIONS_SECTION_ID = "publications";
 
 export function buildCanonicalCv(args: BuildArgs): CanonicalCv {
-  const { id, resolved, now, previous } = args;
+  const { id, resolved, now } = args;
+  const previous = args.previous && withoutLeftovers(args.previous);
   const { matches, basisFor } = makeSelfMatcher(resolved);
   const ownerOrcid = normalizeOrcid(resolved.orcid);
   // Drop every figshare-hosted work + non-figshare publisher supplement up front — they

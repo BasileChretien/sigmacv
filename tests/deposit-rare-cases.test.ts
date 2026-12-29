@@ -6,6 +6,7 @@ import { followDepositsInViews } from "@/lib/cv/depositViews";
 import { keepItemsOfFailedSources, type KeptSource } from "@/lib/cv/keepOnFailure";
 import type { DataciteOutput } from "@/lib/datacite/client";
 import type { OpenaireOutput } from "@/lib/openaire/client";
+import type { OpenAlexWork } from "@/lib/openalex/types";
 
 const CONCEPT = "10.5281/zenodo.10";
 const VERSION = "10.5281/zenodo.11";
@@ -30,6 +31,7 @@ const datacite = (type: string, doi = CONCEPT, relatedDois = [VERSION]): Datacit
 });
 
 interface Answers {
+  works?: OpenAlexWork[];
   dataciteOutputs?: DataciteOutput[];
   openaireOutputs?: OpenaireOutput[];
 }
@@ -341,6 +343,28 @@ describe("the views of a CV follow a deposit whose entry is replaced", () => {
     expect(excluded(again)?.software).toEqual([DC]);
   });
 
+  it.each([
+    ["Software", "dataset", { software: [DC], datasets: [OA] }],
+    ["Datasets", "software", { datasets: [DC], software: [OA] }],
+  ] as const)("keeps it out where the double changes section too, from %s", (_, type, out) => {
+    // DataCite is silent, and OpenAIRE's entry joins DataCite's section, then gives way to it.
+    const other = type === "dataset" ? "software" : "dataset";
+    const main = sync({
+      dataciteOutputs: [datacite(other === "software" ? "Software" : "Dataset")],
+    });
+    const copy = sync({ openaireOutputs: [openaire(type, CONCEPT)] });
+    const both = {
+      ...main,
+      sections: [...main.sections, section(copy, type === "dataset" ? "datasets" : "software")],
+    };
+    const answer = { openaireOutputs: [openaire(other, CONCEPT)] };
+    const lists = Object.fromEntries(Object.entries(out).map(([key, ids]) => [key, [...ids]]));
+    const again = sync(answer, withPreset(both, lists), ["datacite"]);
+    const place = other === "software" ? "software" : "datasets";
+    expect(listed(again)).toEqual([`${place} ${DC}`]);
+    expect(excluded(again)).toEqual({ [place]: [DC] });
+  });
+
   it("changes nothing where no entry was replaced", () => {
     const previous = withPreset(shown, { software: [DC] });
     expect(followDepositsInViews(previous, previous, [])).toBe(previous);
@@ -447,5 +471,92 @@ describe("the points of the third review", () => {
     const again = sync({ dataciteOutputs: [newer, older, link] }, hidden);
     expect(listed(again)).toContain(`datasets ${id} (hidden)`);
     expect(listed(again).filter((e) => !e.endsWith("(hidden)"))).toHaveLength(1);
+  });
+});
+
+describe("what the reviews of the corrections left", () => {
+  const other = { ...OTHER, type: "Dataset" };
+
+  it("an exclusion left over in Software does not apply once the entry goes back there", () => {
+    const first = sync({ dataciteOutputs: [datacite("Dataset"), OTHER] });
+    const display = { ...first.display, excludedItems: { software: [DC, OTHER_ID] } };
+    const preset = { id: "p", name: "P", display, sectionVisibility: {}, sectionOrder: [] };
+    const again = sync(
+      { dataciteOutputs: [datacite("Software"), OTHER] },
+      { ...first, display, presets: [preset] },
+    );
+    expect(listed(again).sort()).toEqual([`software ${DC}`, `software ${OTHER_ID}`]);
+    expect(again.display.excludedItems).toEqual({ software: [OTHER_ID] });
+    expect(again.presets[0]!.display.excludedItems).toEqual({ software: [OTHER_ID] });
+  });
+
+  describe("when OpenAIRE is silent as DataCite first leaves a deposit out", () => {
+    const first = sync({ dataciteOutputs: [datacite("Dataset"), other] });
+    const only = { dataciteOutputs: [other] };
+    const both = { ...only, openaireOutputs: [openaire("dataset", CONCEPT)] };
+
+    it.each([
+      ["hidden", setItemIncluded(first, "datasets", DC, false), { included: false }],
+      ["not theirs", setItemNotMine(first, "datasets", DC, true), { notMine: true }],
+    ])("one the owner marked %s stays so", (_, previous, decision) => {
+      const waiting = sync(only, previous, ["openaire"]);
+      expect(section(waiting, "datasets").items.find((it) => it.id === DC)).toMatchObject(decision);
+      const again = section(sync(both, waiting), "datasets").items;
+      expect(again).toHaveLength(2);
+      expect(again.find((it) => it.id === OA)).toMatchObject(decision);
+      // Listed by neither, it goes.
+      expect(listed(sync(only, waiting))).toEqual([`datasets ${OTHER_ID}`]);
+    });
+
+    it("one left out of the view stays out", () => {
+      const display = { ...first.display, excludedItems: { datasets: [DC] } };
+      const again = sync(both, sync(only, { ...first, display }, ["openaire"]));
+      expect(again.display.excludedItems).toEqual({ datasets: [OA] });
+    });
+
+    it("one DataCite now lists under another version does not wait", () => {
+      const version = "dataset:datacite:10-5281-zenodo-11";
+      const cv = sync({
+        dataciteOutputs: [datacite("Dataset", CONCEPT, []), datacite("Dataset", VERSION, [])],
+      });
+      const previous = setItemIncluded(cv, "datasets", version, false);
+      expect(listed(previous)).toHaveLength(2);
+      const again = sync({ dataciteOutputs: [datacite("Dataset")] }, previous, ["openaire"]);
+      expect(listed(again)).toEqual([`datasets ${DC}`]);
+    });
+
+    it("one on show goes, as when both answer", () => {
+      expect(listed(sync(only, first, ["openaire"]))).toEqual([`datasets ${OTHER_ID}`]);
+    });
+
+    it("a work with its title is still listed, and not one with its DOI", () => {
+      const title = "Kiln temperatures of the northern workshops";
+      const deposit = { ...datacite("Dataset"), title: `Data from: ${title}` };
+      const cv = sync({ dataciteOutputs: [deposit, other] });
+      const work = (id: string, doi: string, type: string) => ({
+        id: `https://openalex.org/${id}`,
+        display_name: title,
+        title,
+        type,
+        doi: `https://doi.org/${doi}`,
+        publication_year: 2025,
+        authorships: [{ author: { id: "https://openalex.org/A1", display_name: "B" } }],
+      });
+      const works = [work("W1", "10.1/preprint", "preprint"), work("W2", CONCEPT, "dataset")];
+      const again = sync(
+        { ...only, works: works as unknown as OpenAlexWork[] },
+        setItemIncluded(cv, "datasets", DC, false),
+        ["openaire"],
+      );
+      const dois = again.sections.flatMap((s) => s.items).flatMap((it) => it.csl?.DOI ?? []);
+      expect(dois).toEqual(["10.1/preprint"]);
+    });
+
+    it("a new DataCite deposit with a like title is still listed", () => {
+      const hidden = setItemIncluded(first, "datasets", DC, false);
+      const like = datacite("Dataset", "10.5281/zenodo.50", []);
+      const again = sync({ dataciteOutputs: [other, like] }, hidden, ["openaire"]);
+      expect(listed(again)).toContain("datasets dataset:datacite:10-5281-zenodo-50");
+    });
   });
 });
