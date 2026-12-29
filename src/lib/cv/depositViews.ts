@@ -45,25 +45,37 @@ function replacementsOf(
   });
 }
 
-/** `excluded` (what one view leaves out), following the replacements. Itself if none apply. */
+/** `excluded` without `ids`; `undefined` once it leaves out nothing. */
+function withoutIds(excluded: Excluded, ids: ReadonlySet<string>): Excluded {
+  const rest = Object.entries(excluded ?? {})
+    .map(([key, list]) => [key, list.filter((id) => !ids.has(id))] as const)
+    .filter(([, list]) => list.length > 0);
+  return rest.length > 0 ? Object.fromEntries(rest) : undefined;
+}
+
+/**
+ * `excluded` (what one view leaves out), following the replacements. Itself if none apply.
+ * An entry is left out by the list of the section it is in. The ids of the entries that are
+ * gone go too: one that comes back would be left out again, whatever the owner did since.
+ */
 function follow(
   excluded: Excluded,
   replacements: readonly Replacement[],
   isSectionShown: (sectionId: string) => boolean,
 ): Excluded {
+  const isOut = (id: string, sectionId: string) => !!excluded?.[sectionId]?.includes(id);
+  const listed = new Set(Object.values(excluded ?? {}).flat());
   return replacements.reduce<Excluded>((map, { id, sectionId, isNew, replaced }) => {
-    const out = new Set(Object.values(map ?? {}).flat());
     const wasShown = replaced.some(
-      (old) => old.isShown && !out.has(old.id) && isSectionShown(old.sectionId),
+      (old) => old.isShown && !isOut(old.id, old.sectionId) && isSectionShown(old.sectionId),
     );
-    if (isNew && !wasShown && replaced.some((old) => out.has(old.id))) {
-      return { ...map, [sectionId]: [...(map?.[sectionId] ?? []), id] };
-    }
-    if (isNew || !wasShown || !out.has(id)) return map;
-    const rest = Object.entries(map ?? {})
-      .map(([key, ids]) => [key, ids.filter((other) => other !== id)] as const)
-      .filter(([, ids]) => ids.length > 0);
-    return rest.length > 0 ? Object.fromEntries(rest) : undefined;
+    const isLeftOut = isNew
+      ? !wasShown && replaced.some((old) => isOut(old.id, old.sectionId))
+      : !wasShown && isOut(id, sectionId);
+    const settled = [id, ...replaced.map((old) => old.id)];
+    if (!isLeftOut && !settled.some((one) => listed.has(one))) return map;
+    const rest = withoutIds(map, new Set(settled));
+    return isLeftOut ? { ...rest, [sectionId]: [...(rest?.[sectionId] ?? []), id] } : rest;
   }, excluded);
 }
 

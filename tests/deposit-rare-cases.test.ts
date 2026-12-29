@@ -412,6 +412,30 @@ describe("the points of the third review", () => {
     expect(listed(again)).toEqual([`datasets ${DC}`, `software ${OTHER_ID}`]);
   });
 
+  describe("when OpenAIRE's entry replaces DataCite's under the other type", () => {
+    const first = sync({ dataciteOutputs: [datacite("Dataset")] });
+    const without = (cv: CanonicalCv, excludedItems: Record<string, string[]>): CanonicalCv => ({
+      ...cv,
+      display: { ...cv.display, excludedItems },
+    });
+    const answer = { openaireOutputs: [openaire("software", CONCEPT)] };
+
+    it("an exclusion left over in the other section does not hide it", () => {
+      const again = sync(answer, without(first, { software: [DC, "x"] }));
+      expect(listed(again)).toEqual([`software ${OA}`]);
+      expect(again.display.excludedItems).toEqual({ software: ["x"] });
+    });
+
+    it("the exclusion of the entry replaced goes with it, so showing the deposit lasts", () => {
+      const out = sync(answer, without(first, { datasets: [DC] }));
+      expect(out.display.excludedItems).toEqual({ software: [OA] });
+      const shownAgain = { ...out, display: { ...out.display, excludedItems: undefined } };
+      const back = sync({ dataciteOutputs: [datacite("Dataset")] }, shownAgain);
+      expect(listed(back)).toEqual([`datasets ${DC}`]);
+      expect(back.display.excludedItems).toBeUndefined();
+    });
+  });
+
   it("a new version does not take over the hide of an older one still listed", () => {
     const older = { ...datacite("Dataset", VERSION, []), year: 2024 };
     const first = sync({ dataciteOutputs: [older] });
