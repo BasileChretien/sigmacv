@@ -158,7 +158,7 @@ export function buildJsonResume(cv: CanonicalCv): Record<string, unknown> {
   return resume;
 }
 
-export function renderCvJsonResume(cv: CanonicalCv): string {
+function renderCvJsonResume(cv: CanonicalCv): string {
   return `${JSON.stringify(buildJsonResume(cv), null, 2)}\n`;
 }
 

@@ -389,6 +389,7 @@ model LateDataciteAnswer {
   orcid      String
   // DataciteOutput[] (src/lib/datacite/client.ts), checked when read back.
   outputs    Json
+  // When the sync that asked began: the list is as DataCite had it from then on.
   answeredAt DateTime
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)

@@ -10,6 +10,7 @@ import { toDataLink, withDataLinks, type RawDataLink } from "@/lib/canonical/dat
 import { logger } from "@/lib/log";
 import { isSoftwareItem } from "@/lib/canonical/softwareItem";
 import { fetchCrossrefTitleYear, type DoiTitleYear } from "@/lib/crossref/client";
+import { createPace } from "@/lib/crossref/pace";
 import {
   abstractOf,
   creditRolesOf,
@@ -1193,12 +1194,18 @@ export function withRorProvenance(cv: CanonicalCv): CanonicalCv {
 // ─── Supervision records: thesis DOI gap-fill + institution ROR ───────────────
 
 const SUPERVISION_MAX_ENRICH = 20;
+/** Crossref allows its polite pool 3 single records at a time. */
+const SUPERVISION_CONCURRENCY = 3;
 
 type ThesisLookup = DoiTitleYear & { source: "crossref" | "datacite" };
 
 /** A thesis DOI lookup: Crossref first, then DataCite (repository-minted DOIs). */
-async function fetchThesisTitleYear(doi: string, mailto: string): Promise<ThesisLookup | null> {
-  const cr = await fetchCrossrefTitleYear(doi, mailto);
+async function fetchThesisTitleYear(
+  doi: string,
+  mailto: string,
+  pace: () => Promise<void>,
+): Promise<ThesisLookup | null> {
+  const cr = await fetchCrossrefTitleYear(doi, mailto, pace);
   if (cr) return { ...cr, source: "crossref" };
   const dc = await fetchDataciteTitleYear(doi);
   return dc ? { ...dc, source: "datacite" } : null;
@@ -1234,8 +1241,9 @@ export async function enrichCvWithSupervision(
     .slice(0, SUPERVISION_MAX_ENRICH);
   if (targets.length === 0) return cv;
 
-  const results = await mapBounded(targets, CONCURRENCY, async ({ it }) => ({
-    thesis: needsThesis(it) ? await fetchThesisTitleYear(it.meta.thesisDoi!, mailto) : null,
+  const pace = createPace();
+  const results = await mapBounded(targets, SUPERVISION_CONCURRENCY, async ({ it }) => ({
+    thesis: needsThesis(it) ? await fetchThesisTitleYear(it.meta.thesisDoi!, mailto, pace) : null,
     ror: needsRor(it) ? await resolveInstitution(it.meta.institution!.trim()) : null,
   }));
 

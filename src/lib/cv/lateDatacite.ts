@@ -4,7 +4,8 @@ import type { DataciteOutput, LateAnswers } from "@/lib/datacite/client";
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/log";
 
-/** Older than this, a kept answer says too little about today: the CV keeps what it has. */
+/** Older than this, a kept answer says too little about today: the CV keeps what it has,
+ *  and the answer is deleted. */
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Read back from the database, possibly written by an earlier version of the code. */
@@ -25,21 +26,47 @@ const OutputsSchema: z.ZodType<DataciteOutput[]> = z.array(
   }),
 );
 
+/** One sync's {@link LateAnswers}, with what to do once that sync is stored. */
+export interface SyncLateAnswers extends LateAnswers {
+  /** To call as soon as the CV is stored. Deletes the kept answer this sync read, or, when
+   *  DataCite answered in time, any older one. A sync that fails leaves it for the next. */
+  settle(): Promise<void>;
+}
+
 /**
  * The owner's {@link LateAnswers}: one row per account, deleted with it. In the database
- * and not in Next's data cache, which every deploy empties. Fails soft.
+ * and not in Next's data cache, which every deploy empties. Made when a sync begins: its
+ * answer counts as from then, however late it comes. Fails soft.
  */
-export function lateDataciteAnswers(userId: string, orcid: string): LateAnswers {
+export function lateDataciteAnswers(userId: string, orcid: string): SyncLateAnswers {
+  const askedAt = new Date();
+  let settledAt: Date | undefined;
+  /** Date of the row `read` found, null when it found none, undefined when not called. */
+  let readRow: Date | null | undefined;
+
+  /** Whether a later search kept its answer, or another sync was stored since this one was
+   *  (since it began, if it is still running). Of two that overlap, the stored date can name
+   *  the wrong one: they asked seconds apart, and the next sync asks again anyway. */
+  const isOvertaken = async (): Promise<boolean> => {
+    const [kept, cv] = await Promise.all([
+      prisma.lateDataciteAnswer.findUnique({ where: { userId }, select: { answeredAt: true } }),
+      prisma.cv.findUnique({ where: { userId }, select: { lastSyncedAt: true } }),
+    ]);
+    const storedByThis = settledAt ?? askedAt;
+    return (
+      (!!kept && kept.answeredAt > askedAt) ||
+      (!!cv?.lastSyncedAt && cv.lastSyncedAt > storedByThis)
+    );
+  };
+
   return {
-    async take() {
+    async read() {
+      readRow = null;
       try {
         const row = await prisma.lateDataciteAnswer.findUnique({ where: { userId } });
-        if (!row) return null;
-        // This row only: another sync's search may just have replaced it.
-        await prisma.lateDataciteAnswer.deleteMany({
-          where: { userId, answeredAt: row.answeredAt },
-        });
-        if (row.orcid !== orcid || Date.now() - row.answeredAt.getTime() > MAX_AGE_MS) return null;
+        readRow = row?.answeredAt ?? null;
+        if (!row || row.orcid !== orcid) return null;
+        if (askedAt.getTime() - row.answeredAt.getTime() > MAX_AGE_MS) return null;
         const parsed = OutputsSchema.safeParse(row.outputs);
         return parsed.success ? parsed.data : null;
       } catch (err) {
@@ -51,9 +78,10 @@ export function lateDataciteAnswers(userId: string, orcid: string): LateAnswers 
       const answer = {
         orcid,
         outputs: outputs as unknown as Prisma.InputJsonValue,
-        answeredAt: new Date(),
+        answeredAt: askedAt,
       };
       try {
+        if (await isOvertaken()) return;
         await prisma.lateDataciteAnswer.upsert({
           where: { userId },
           create: { userId, ...answer },
@@ -64,5 +92,30 @@ export function lateDataciteAnswers(userId: string, orcid: string): LateAnswers 
         logger.warn("datacite.late_answer_not_kept", { err });
       }
     },
+    async settle() {
+      settledAt = new Date();
+      if (readRow === null) return;
+      try {
+        await prisma.lateDataciteAnswer.deleteMany({
+          where: { userId, answeredAt: readRow ?? { lt: askedAt } },
+        });
+      } catch (err) {
+        logger.warn("datacite.late_answer_not_deleted", { err });
+      }
+    },
   };
+}
+
+/** Delete the answers past their week, for owners who did not sync again (the resync cron
+ *  tick). Fail-soft; returns how many went, or 0. */
+export async function purgeExpiredLateAnswers(now: Date): Promise<number> {
+  try {
+    const { count } = await prisma.lateDataciteAnswer.deleteMany({
+      where: { answeredAt: { lt: new Date(now.getTime() - MAX_AGE_MS) } },
+    });
+    return count;
+  } catch (err) {
+    logger.warn("datacite.late_answers_purge_failed", { err });
+    return 0;
+  }
 }

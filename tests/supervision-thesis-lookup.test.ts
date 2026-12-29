@@ -26,6 +26,13 @@ afterEach(() => vi.unstubAllGlobals());
 const work = (message: unknown) => res(JSON.stringify({ status: "ok", message }));
 
 describe("fetchCrossrefTitleYear", () => {
+  it("does not ask Crossref for a DOI another agency registered", async () => {
+    const f = vi.fn();
+    vi.stubGlobal("fetch", f);
+    expect(await fetchCrossrefTitleYear("10.5281/Zenodo.1", MAILTO)).toBeNull();
+    expect(f).not.toHaveBeenCalled();
+  });
+
   it("reads the title (string or array) and the issued year, via the polite pool", async () => {
     const fetchMock = vi.fn(async (_url: URL | string, _init?: RequestInit) =>
       work({ title: ["A thesis"], issued: { "date-parts": [[2022, 6]] } }),

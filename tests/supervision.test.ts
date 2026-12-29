@@ -687,7 +687,11 @@ describe("enrichCvWithSupervision", () => {
     expect(m.institutionNames).toEqual({ ja: "名古屋大学" });
     expect(m.institutionUrl).toBe("https://en.nagoya-u.ac.jp/");
     expect(out.provenance.sources).toContain("crossref");
-    expect(mocks.fetchCrossrefTitleYear).toHaveBeenCalledWith("10.5555/x", MAILTO);
+    expect(mocks.fetchCrossrefTitleYear).toHaveBeenCalledWith(
+      "10.5555/x",
+      MAILTO,
+      expect.any(Function),
+    );
     expect(mocks.fetchDataciteTitleYear).not.toHaveBeenCalled();
     // Immutable: the input is untouched.
     expect(doc.sections[0]!.items[0]!.meta.thesisTitle).toBeUndefined();

@@ -50,7 +50,7 @@ import { fetchDblpConferencePapers } from "@/lib/dblp/client";
 import { relationCandidateDois } from "@/lib/canonical/duplicates";
 import { createCrossrefLookup } from "@/lib/crossref/works";
 import { createListSlots } from "@/lib/crossref/listSlots";
-import { fetchCrossrefGrantsByOrcid, fetchCrossrefPeerReviewsByOrcid } from "@/lib/crossref/client";
+import { fetchCrossrefByOrcid } from "@/lib/crossref/client";
 import { fetchWikidataIdentity } from "@/lib/wikidata/client";
 import { fetchUkriGrants } from "@/lib/ukri/client";
 import { fetchNihGrants } from "@/lib/nih/client";
@@ -201,22 +201,23 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
     }),
   ).then((outputs) => (dataciteSoFar = outputs));
 
-  // Crossref's two list queries take seconds and name none of the works, so what is
-  // asked about the works does not wait for them either.
+  // What Crossref holds against the iD takes seconds and names none of the works, so what
+  // is asked about the works does not wait for it. One query brings both kinds.
   const crossrefSlots = createListSlots();
+  const crossrefByOrcid = crossrefSlots(() =>
+    fetchCrossrefByOrcid(orcid, mailto, () => {
+      didNotAnswer("crossref.grants")();
+      didNotAnswer("crossref.reviews")();
+    }),
+  );
   const crossrefLists = Promise.all([
     timed(
       "crossref.grants",
-      crossrefSlots(() =>
-        fetchCrossrefGrantsByOrcid(orcid, mailto, didNotAnswer("crossref.grants")),
-      ),
+      crossrefByOrcid.then((found) => found.grants),
     ),
-    // DOI-bearing open peer reviews the publisher registered against the iD.
     timed(
       "crossref.reviews",
-      crossrefSlots(() =>
-        fetchCrossrefPeerReviewsByOrcid(orcid, mailto, didNotAnswer("crossref.reviews")),
-      ),
+      crossrefByOrcid.then((found) => found.reviews),
     ),
   ]);
 

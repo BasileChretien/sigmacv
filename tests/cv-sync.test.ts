@@ -41,12 +41,11 @@ const mocks = vi.hoisted(() => ({
   enrichCvWithSoftwareHeritage: vi.fn(),
   enrichCvWithSciety: vi.fn(),
   fetchPeerReviews: vi.fn(),
-  fetchCrossrefPeerReviews: vi.fn(),
+  fetchCrossrefByOrcid: vi.fn(),
   fetchJournalNames: vi.fn(),
   fetchDatacite: vi.fn(),
   fetchOpenaire: vi.fn(),
   fetchDblp: vi.fn(),
-  fetchCrossrefGrants: vi.fn(),
   fetchWikidata: vi.fn(),
   fetchUkri: vi.fn(),
   fetchNih: vi.fn(),
@@ -62,8 +61,13 @@ const mocks = vi.hoisted(() => ({
   applyOaiDeletions: vi.fn(),
   readSetFloor: vi.fn(),
   applySetCrossings: vi.fn(),
+  settleLateAnswer: vi.fn(),
 }));
 
+// The kept DataCite answer's reads and writes are lateDatacite.ts's (its own tests).
+vi.mock("@/lib/cv/lateDatacite", () => ({
+  lateDataciteAnswers: () => ({ read: vi.fn(), keep: vi.fn(), settle: mocks.settleLateAnswer }),
+}));
 // What a write stops serving is recorded by oaiDeletions.ts (its own tests);
 // here, only what each write hands it.
 vi.mock("@/lib/cv/oaiDeletions", () => ({ applyOaiDeletions: mocks.applyOaiDeletions }));
@@ -129,8 +133,7 @@ vi.mock("@/lib/datacite/client", () => ({ fetchDataciteOutputs: mocks.fetchDatac
 vi.mock("@/lib/openaire/client", () => ({ fetchOpenaireOutputs: mocks.fetchOpenaire }));
 vi.mock("@/lib/dblp/client", () => ({ fetchDblpConferencePapers: mocks.fetchDblp }));
 vi.mock("@/lib/crossref/client", () => ({
-  fetchCrossrefGrantsByOrcid: mocks.fetchCrossrefGrants,
-  fetchCrossrefPeerReviewsByOrcid: mocks.fetchCrossrefPeerReviews,
+  fetchCrossrefByOrcid: mocks.fetchCrossrefByOrcid,
 }));
 const crossrefLoad = vi.hoisted(() => vi.fn(async (_dois: readonly string[]) => new Map()));
 vi.mock("@/lib/crossref/works", async (original) => ({
@@ -233,10 +236,13 @@ import {
   setCachedInstitutionPage,
 } from "@/lib/cv/publicPageCache";
 import { fetchOrcidPositions } from "@/lib/orcid/client";
+import type { CrossrefByOrcid } from "@/lib/crossref/client";
 import type { CanonicalCv, CvItem } from "@/lib/canonical/schema";
 import type { OpenAlexWork } from "@/lib/openalex/types";
 import worksFixture from "./fixtures/openalex-works.json";
 
+/** Crossref answered, and holds nothing against the iD. */
+const NO_CROSSREF_LISTS: CrossrefByOrcid = { grants: [], reviews: [] };
 const works = worksFixture as unknown as OpenAlexWork[];
 const RESOLVED = {
   orcid: "0000-0002-7483-2489",
@@ -311,12 +317,11 @@ beforeEach(() => {
   mocks.enrichCvWithSoftwareHeritage.mockImplementation(async (cv) => cv);
   mocks.enrichCvWithSciety.mockImplementation(async (cv) => cv);
   mocks.fetchPeerReviews.mockResolvedValue([]);
-  mocks.fetchCrossrefPeerReviews.mockResolvedValue([]);
+  mocks.fetchCrossrefByOrcid.mockResolvedValue(NO_CROSSREF_LISTS);
   mocks.fetchJournalNames.mockResolvedValue(new Map<string, string>());
   mocks.fetchDatacite.mockResolvedValue([]);
   mocks.fetchOpenaire.mockResolvedValue([]);
   mocks.fetchDblp.mockResolvedValue([]);
-  mocks.fetchCrossrefGrants.mockResolvedValue([]);
   mocks.fetchWikidata.mockResolvedValue(null);
   mocks.fetchUkri.mockResolvedValue([]);
   mocks.fetchNih.mockResolvedValue([]);
@@ -375,6 +380,7 @@ describe("isStaleSince / getLastSyncedAt", () => {
 });
 
 describe("buildCvFromOrcid onProgress", () => {
+  beforeEach(() => mocks.fetchCrossrefByOrcid.mockClear());
   it("emits a live tick per source as it settles (array sources only)", async () => {
     mocks.resolveAuthor.mockResolvedValue(RESOLVED);
     mocks.fetchWorks.mockResolvedValue(works);
@@ -386,6 +392,8 @@ describe("buildCvFromOrcid onProgress", () => {
     expect(events.some((e) => e.source === "datacite")).toBe(true);
     expect(events.some((e) => e.source === "nih")).toBe(true);
     expect(events.find((e) => e.source === "crossref.reviews")?.count).toBe(0);
+    expect(events.find((e) => e.source === "crossref.grants")?.count).toBe(0);
+    expect(mocks.fetchCrossrefByOrcid).toHaveBeenCalledTimes(1);
     // Non-array prerequisites / owner identity never surface as sources.
     expect(events.some((e) => e.source === "openalex.resolveAuthor")).toBe(false);
     expect(events.some((e) => e.source === "wikidata")).toBe(false);
@@ -430,8 +438,8 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
   it("asks for the works' records while Crossref's own lists are still out", async () => {
     mocks.resolveAuthor.mockResolvedValue(RESOLVED);
     mocks.fetchWorks.mockResolvedValue(works);
-    let release: (v: never[]) => void = () => {};
-    mocks.fetchCrossrefGrants.mockReturnValue(new Promise((resolve) => (release = resolve)));
+    let release: (v: CrossrefByOrcid) => void = () => {};
+    mocks.fetchCrossrefByOrcid.mockReturnValue(new Promise((resolve) => (release = resolve)));
     crossrefLoad.mockClear();
     const building = buildCvFromOrcid({ orcid: RESOLVED.orcid });
     await vi.waitFor(() => expect(crossrefLoad).toHaveBeenCalledTimes(1));
@@ -439,7 +447,7 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
     // The citation counts are asked for as well, through the ones the document then reads.
     expect(mocks.askOpenCitations).toHaveBeenCalledWith(["10.1/target"]);
     expect(mocks.enrichCvWithForrtReplications).not.toHaveBeenCalled();
-    release([]);
+    release(NO_CROSSREF_LISTS);
     await building;
     expect(mocks.enrichCvWithOpenCitations.mock.calls[0]![2]).toEqual({
       ask: mocks.askOpenCitations,
@@ -464,8 +472,8 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
   it("asks Europe PMC as soon as the works are known, then about the document, one after the other", async () => {
     mocks.resolveAuthor.mockResolvedValue(RESOLVED);
     mocks.fetchWorks.mockResolvedValue(works);
-    let releaseList: (v: never[]) => void = () => {};
-    mocks.fetchCrossrefGrants.mockReturnValue(new Promise((resolve) => (releaseList = resolve)));
+    let releaseList: (v: CrossrefByOrcid) => void = () => {};
+    mocks.fetchCrossrefByOrcid.mockReturnValue(new Promise((resolve) => (releaseList = resolve)));
     const none = { examined: [], answers: [] };
     let finishEarly: () => void = () => {};
     mocks.askEuropePmc.mockClear();
@@ -477,7 +485,7 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
     const building = buildCvFromOrcid({ orcid: RESOLVED.orcid });
     await vi.waitFor(() => expect(mocks.askEuropePmc).toHaveBeenCalledTimes(1));
     expect(mocks.enrichCvWithForrtReplications).not.toHaveBeenCalled();
-    releaseList([]);
+    releaseList(NO_CROSSREF_LISTS);
     await vi.waitFor(() => expect(mocks.enrichCvWithSciety).toHaveBeenCalled());
     expect(mocks.askEuropePmc).toHaveBeenCalledTimes(1);
     finishEarly();
@@ -527,7 +535,7 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
       waits.push(options);
       return waits.length > 1 ? [deposit] : [];
     });
-    const late = { take: vi.fn(async () => null), keep: vi.fn(async () => undefined) };
+    const late = { read: vi.fn(async () => null), keep: vi.fn(async () => undefined) };
     const input = { orcid: RESOLVED.orcid, id: "cv_1", lateDatacite: late };
     const first = (await buildCvFromOrcid(input)).cv;
     const second = (await buildCvFromOrcid({ ...input, previous: first })).cv;
@@ -647,6 +655,22 @@ describe("syncCvForUser", () => {
     expect(cv.sections[0]!.type).toBe("publications");
     expect(mocks.upsert).toHaveBeenCalledTimes(1);
     expect(mocks.fetchEditorial).toHaveBeenCalled();
+  });
+
+  it("lets go of the kept DataCite answer once the CV is stored, and not before", async () => {
+    mocks.findUnique.mockResolvedValue(null);
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    mocks.upsert.mockRejectedValueOnce(new Error("db down"));
+    const sync = () => syncCvForUser({ userId: "u1", orcid: RESOLVED.orcid });
+    await expect(sync()).rejects.toThrow("db down");
+    expect(mocks.settleLateAnswer).not.toHaveBeenCalled();
+    await sync();
+    expect(mocks.settleLateAnswer).toHaveBeenCalledTimes(1);
+    // Right after the write: what follows it can take a while.
+    expect(mocks.settleLateAnswer.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.applyOaiDeletions.mock.invocationCallOrder[0]!,
+    );
   });
 
   it("stores the per-work funder ids (meta.funders) in the persisted document — create and update", async () => {
