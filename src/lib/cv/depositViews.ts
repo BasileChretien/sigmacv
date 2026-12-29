@@ -1,5 +1,5 @@
-import { depositDoisOf } from "./builders/deposits";
-import { isHidden, type CanonicalCv, type CvItem } from "./schema";
+import { depositDoisOf } from "@/lib/canonical/build";
+import { isHidden, type CanonicalCv, type CvItem } from "@/lib/canonical/schema";
 import type { DataciteOutput } from "@/lib/datacite/client";
 
 type Excluded = CanonicalCv["display"]["excludedItems"];

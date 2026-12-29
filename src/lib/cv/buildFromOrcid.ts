@@ -62,7 +62,7 @@ import { fetchEpoPatents } from "@/lib/epo/client";
 import { computeSyncReport, type SyncReport } from "./syncReport";
 import { applyHoldForReview } from "./holdForReview";
 import { MAX_TOTAL_CV_ITEMS, capCvItems } from "@/lib/cv/cvSize";
-import { followDepositsInViews } from "@/lib/canonical/depositViews";
+import { followDepositsInViews } from "@/lib/cv/depositViews";
 import { holdsItemsFrom, keepItemsOfFailedSources, type KeptSource } from "@/lib/cv/keepOnFailure";
 
 /** What a sync returns: the rebuilt document plus its "what changed" report. */

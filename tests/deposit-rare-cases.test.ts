@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildCanonicalCv } from "@/lib/canonical/build";
 import { addManualEntry, setItemIncluded, setItemNotMine } from "@/lib/canonical/curate";
 import { parseCanonicalCv, type CanonicalCv } from "@/lib/canonical/schema";
-import { followDepositsInViews } from "@/lib/canonical/depositViews";
+import { followDepositsInViews } from "@/lib/cv/depositViews";
 import { keepItemsOfFailedSources, type KeptSource } from "@/lib/cv/keepOnFailure";
 import type { DataciteOutput } from "@/lib/datacite/client";
 import type { OpenaireOutput } from "@/lib/openaire/client";

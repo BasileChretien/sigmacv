@@ -1,6 +1,5 @@
 import { sortByOrder } from "./curation/shared";
 import { isHidden, MAX_CV_SECTIONS, type CanonicalCv, type CvItem, type CvSection } from "./schema";
-import { viewsAfterEdits } from "./viewsAfterEdits";
 
 /**
  * A sync starts from the document as it was, asks the sources for seconds, and
@@ -306,11 +305,10 @@ export function mergeOwnerEdits(
     .map((s) => ({ key: s.id, value: { ...s, items: mergeItems(s.id, []) } }))
     .filter((r) => !baseSections.has(r.key) || r.value.items.length > 0);
 
-  const merged = {
+  return {
     ...(mergeValue(base, edited, built) as CanonicalCv),
     sections: arrange(rows, added, keysOf(base?.sections ?? []), keysOf(edited.sections)),
   };
-  return viewsAfterEdits(merged, base, edited, built, same);
 }
 
 /**
