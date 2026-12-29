@@ -638,7 +638,7 @@ describe("what a view leaves out, changed during a sync that moves entries", () 
       { ...base, sections: base.sections.filter((s) => s.id !== "datasets") },
       make({ datasets: [X, Y] }, { datasets: ["X"] }),
     );
-    expect(outOf(merged)[0]?.software).toEqual(["X"]);
+    expect(outOf(merged)[0]).toEqual({ software: ["X"] });
   });
 
   it("keeps the visibility a preset got for a new section, unless the owner changed it", () => {
@@ -657,6 +657,40 @@ describe("what a view leaves out, changed during a sync that moves entries", () 
     });
     expect(visibility(see(base, { datasets: true }))).toEqual({ datasets: true });
   });
+
+  it.each<[string, Lists, Lists, Lists, Lists]>([
+    [
+      "left out",
+      undefined,
+      { publications: ["P"] },
+      { datasets: ["X"] },
+      { publications: ["P"], datasets: ["X"] },
+    ],
+    [
+      "left out, in the same section",
+      undefined,
+      { software: ["Y"] },
+      { software: ["X"] },
+      { software: ["X", "Y"] },
+    ],
+    [
+      "showed again",
+      { datasets: ["X"] },
+      { datasets: ["X"], publications: ["P"] },
+      undefined,
+      { publications: ["P"] },
+    ],
+  ])(
+    "keeps what another tab %s, which only the sync has seen",
+    (_, base, edited, built, expected) => {
+      const where = built?.software ? before : after;
+      const merged = mergeOwnerEdits(make(where, base), make(where, edited), make(where, built));
+      const sorted = outOf(merged).map((lists) =>
+        Object.fromEntries(Object.entries(lists ?? {}).map(([key, ids]) => [key, ids.toSorted()])),
+      );
+      expect(sorted).toEqual([expected, expected]);
+    },
+  );
 
   it("clears the exclusion of an entry the sync brings back", () => {
     const merged = mergeOwnerEdits(

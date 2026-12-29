@@ -12,32 +12,20 @@ const withExcluded = <T extends View>(view: T, excludedItems: Excluded): T => ({
   ...view,
   display: { ...view.display, excludedItems },
 });
+const presetIn = (cv: CanonicalCv | null, id: string): Preset | undefined =>
+  cv?.presets.find((p) => p.id === id);
 
 const idsIn = (cv: CanonicalCv, type: CvSection["type"]): Set<string> =>
   new Set(cv.sections.filter((s) => s.type === type).flatMap((s) => s.items.map((it) => it.id)));
 
-type Place = `${string}/${string}`;
-
-/** Each entry with the section it is in. */
-const placesIn = (cv: CanonicalCv): Set<Place> =>
-  new Set(cv.sections.flatMap((s) => s.items.map((it): Place => `${s.id}/${it.id}`)));
-
-/** What `from` leaves out at `places`, added to `excluded`. */
-function withThose(excluded: Excluded, from: Excluded, places: ReadonlySet<Place>): Excluded {
-  return Object.entries(from ?? {}).reduce<Excluded>((map, [key, list]) => {
-    const extra = list.filter((id) => places.has(`${key}/${id}`) && !map?.[key]?.includes(id));
-    return extra.length > 0 ? { ...map, [key]: [...(map?.[key] ?? []), ...extra] } : map;
-  }, excluded);
-}
-
-/** `cv` with its exclusions following what was in section `from` of `edited` and is now in `to`. */
+/** `cv` with its exclusions following what was in section `from` of `own` and is now in `to`. */
 function followMoves(
   cv: CanonicalCv,
-  edited: CanonicalCv,
+  own: CanonicalCv,
   from: "datasets" | "software",
   to: "datasets" | "software",
 ): CanonicalCv {
-  const were = idsIn(edited, from);
+  const were = idsIn(own, from);
   return moveExclusions(
     cv,
     from,
@@ -46,26 +34,10 @@ function followMoves(
   );
 }
 
-/**
- * `merged` (the sync's result with the owner's edits) with what its views, the current one
- * and the presets, leave out. The sync never leaves anything out by itself: it only makes
- * the exclusions follow the entries it moves or replaces. So a view the owner did not change
- * takes the sync's, and one they changed takes theirs through the very same steps, as if the
- * sync had started from it. So does an entry only their edits keep where it is: the sync
- * knows nothing of it there.
- *
- * The sync may also have given a preset the visibility and place of a section it made
- * (`moveSectionViewState`): those stay unless the owner changed that preset's.
- */
-export function viewsAfterEdits(
-  merged: CanonicalCv,
-  base: CanonicalCv | null,
-  edited: CanonicalCv,
-  built: CanonicalCv,
-  same: (a: unknown, b: unknown) => boolean,
-): CanonicalCv {
-  const presetIn = (cv: CanonicalCv | null, id: string) => cv?.presets.find((p) => p.id === id);
-  const own = withoutLeftovers(edited);
+/** `merged` with what the views of `version` leave out, through the steps a sync applies to
+ *  the exclusions of the document it starts from. */
+function withViewsOf(merged: CanonicalCv, version: CanonicalCv): CanonicalCv {
+  const own = withoutLeftovers(version);
   const theirs: CanonicalCv = {
     ...withExcluded(merged, excludedIn(own)),
     presets: merged.presets.map((p) => withExcluded(p, excludedIn(presetIn(own, p.id) ?? p))),
@@ -77,37 +49,91 @@ export function viewsAfterEdits(
     "datasets",
   );
   // Without DataCite's answer: two versions are one deposit here only if the sync said so.
-  const followed = followDepositsInViews(moved, own, []);
+  return followDepositsInViews(moved, own, []);
+}
+
+/** What one view leaves out: the owner's word where it changed, else the sync's. All three
+ *  name the entries as the merged document does. `isKnown`: whether the sync has the entry
+ *  there; `isStale`: whether the document has it in another section only. */
+function mergeExcluded(
+  base: Excluded,
+  edited: Excluded,
+  built: Excluded,
+  isKnown: (sectionId: string, id: string) => boolean,
+  isStale: (sectionId: string, id: string) => boolean,
+): Excluded {
+  const lists = [built, edited].map((excluded) => excluded ?? {});
+  const kept = [...new Set(lists.flatMap(Object.keys))].map((key): [string, string[]] => {
+    const isOut = (excluded: Excluded, id: string) => !!excluded?.[key]?.includes(id);
+    const ids = new Set(lists.flatMap((excluded) => excluded[key] ?? []));
+    const isLeftOut = (id: string) => {
+      const now = isOut(edited, id);
+      return now !== isOut(base, id) || !isKnown(key, id) ? now : isOut(built, id);
+    };
+    return [key, [...ids].filter((id) => !isStale(key, id) && isLeftOut(id))];
+  });
+  const filled = kept.filter(([, ids]) => ids.length > 0);
+  return filled.length > 0 ? Object.fromEntries(filled) : undefined;
+}
+
+/**
+ * `merged` (the sync's result with the owner's edits) with what its views, the current one
+ * and the presets, leave out.
+ *
+ * A sync makes the exclusions follow the entries it moves or replaces. The lists the owner
+ * had before and has now go through those same steps, as if the sync had started from each:
+ * only then can the three be compared entry by entry. The sync's may differ from the first
+ * by more than its own steps, as it also holds what another tab or device saved.
+ *
+ * The sync may also have given a preset the visibility and place of a section it made
+ * (`moveSectionViewState`): those stay unless the owner changed that preset's.
+ */
+export function viewsAfterEdits(
+  merged: CanonicalCv,
+  base: CanonicalCv | null,
+  edited: CanonicalCv,
+  built: CanonicalCv,
+  same: (a: unknown, b: unknown) => boolean,
+): CanonicalCv {
+  const before = base && withViewsOf(merged, base);
+  const now = withViewsOf(merged, edited);
+  const placesIn = (cv: CanonicalCv) =>
+    new Map(cv.sections.map((s) => [s.id, new Set(s.items.map((it) => it.id))]));
   const inSync = placesIn(built);
-  const onlyTheirs = new Set([...placesIn(merged)].filter((place) => !inSync.has(place)));
-  const settled = (
-    before: View | null | undefined,
-    now: View | undefined,
-    sync: View | undefined,
-    after: View | undefined,
-  ): Excluded => {
-    const isTheirs = !!now && (!before || !sync || !same(excludedIn(before), excludedIn(now)));
-    return isTheirs
-      ? excludedIn(after)
-      : withThose(excludedIn(sync), excludedIn(after), onlyTheirs);
-  };
+  const inMerged = placesIn(merged);
+  const listed = new Set([...inMerged.values()].flatMap((ids) => [...ids]));
+  const inBuilt = new Set([...inSync.values()].flatMap((ids) => [...ids]));
+  // An entry that is nowhere for now keeps its exclusion, and the sync's word on it counts.
+  const isKnown = (key: string, id: string) =>
+    !!inSync.get(key)?.has(id) || (!inBuilt.has(id) && !listed.has(id));
+  const isStale = (key: string, id: string) => listed.has(id) && !inMerged.get(key)?.has(id);
+  const settled = (from: Excluded, own: Excluded, sync: Excluded): Excluded =>
+    mergeExcluded(from, own, sync, isKnown, isStale);
+
   const settledPreset = (p: Preset): Preset => {
-    const before = presetIn(base, p.id);
-    const now = presetIn(edited, p.id);
+    const own = presetIn(edited, p.id);
     const sync = presetIn(built, p.id);
-    const view = withExcluded(p, settled(before, now, sync, presetIn(followed, p.id)));
-    if (!before || !now || !sync) return view;
-    const { sectionVisibility, sectionOrder } = before;
+    if (!own) return p;
+    const after = excludedIn(presetIn(now, p.id));
+    const from = presetIn(base, p.id);
+    if (!from || !sync) return withExcluded(p, after);
+    const view = withExcluded(
+      p,
+      settled(excludedIn(presetIn(before, p.id)), after, excludedIn(sync)),
+    );
     return {
       ...view,
-      ...(same(sectionVisibility, now.sectionVisibility) && {
+      ...(same(from.sectionVisibility, own.sectionVisibility) && {
         sectionVisibility: sync.sectionVisibility,
       }),
-      ...(same(sectionOrder, now.sectionOrder) && { sectionOrder: sync.sectionOrder }),
+      ...(same(from.sectionOrder, own.sectionOrder) && { sectionOrder: sync.sectionOrder }),
     };
   };
   return {
-    ...withExcluded(merged, settled(base, edited, built, followed)),
+    ...withExcluded(
+      merged,
+      before ? settled(excludedIn(before), excludedIn(now), excludedIn(built)) : excludedIn(now),
+    ),
     presets: merged.presets.map(settledPreset),
   };
 }
