@@ -101,10 +101,12 @@ interface KeptKeys {
   deposits: readonly string[];
 }
 
-function keysOf(kept: readonly CvItem[]): KeptKeys {
+/** `waiting` are known by their DOI only: a new entry with the title of one that may be
+ *  withdrawn, and is not on show, has to be listed. */
+function keysOf(kept: readonly CvItem[], waiting: readonly CvItem[]): KeptKeys {
   const set = (values: string[]) => new Set(values.filter(Boolean));
   return {
-    dois: set(kept.map(doiOf)),
+    dois: set([...kept, ...waiting].map(doiOf)),
     awards: set(kept.map((it) => plain(it.meta.awardId))),
     institutions: set(
       kept.filter((it) => it.id.startsWith("position:")).map((it) => plain(it.meta.institution)),
@@ -181,7 +183,7 @@ export function keepItemsOfFailedSources(
   // what the owner decided. While OpenAIRE is silent one not on show waits for it; one on
   // show does not, as a deposit may have been withdrawn.
   const isWaiting = (it: CvItem) =>
-    failed.has("openaire") && isFrom(it, "datacite") && !isOnShow(it);
+    failed.has("openaire") && !failed.has("datacite") && isFrom(it, "datacite") && !isOnShow(it);
   const isKept = (it: CvItem) => [...failed].some((source) => isFrom(it, source)) || isWaiting(it);
   const kept = previous.sections.flatMap((s) => s.items).filter(isKept);
   if (kept.length === 0) return cv;
@@ -213,17 +215,17 @@ export function keepItemsOfFailedSources(
   const isCarried = (it: CvItem) =>
     isKept(it) && isFrom(it, "datacite") && it.meta.lastVerifiedAt !== cv.provenance.lastSyncedAt;
   // An entry the source did bring was compared with its copies by the build.
-  const keys = keysOf([...kept.filter(isMissing), ...builtItems.filter(isCarried)]);
+  const compared = [...kept.filter(isMissing), ...builtItems.filter(isCarried)];
+  const keys = keysOf(
+    compared.filter((it) => !isWaiting(it)),
+    compared.filter(isWaiting),
+  );
 
   const sections = cv.sections.map((section) => {
     const own = section.items.filter(
       (it) =>
         it.source === "manual" ||
-        (!isDouble(it) &&
-          (wasThere(it) ||
-            isKept(it) ||
-            isFrom(it, "datacite") ||
-            !isCopyOfKept(it, section, keys))),
+        (!isDouble(it) && (wasThere(it) || isKept(it) || !isCopyOfKept(it, section, keys))),
     );
     const before = previous.sections.find((s) => s.id === section.id)?.items ?? [];
     const replacedBy = (it: CvItem) =>

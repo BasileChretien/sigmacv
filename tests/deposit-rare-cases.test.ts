@@ -6,6 +6,7 @@ import { followDepositsInViews } from "@/lib/cv/depositViews";
 import { keepItemsOfFailedSources, type KeptSource } from "@/lib/cv/keepOnFailure";
 import type { DataciteOutput } from "@/lib/datacite/client";
 import type { OpenaireOutput } from "@/lib/openaire/client";
+import type { OpenAlexWork } from "@/lib/openalex/types";
 
 const CONCEPT = "10.5281/zenodo.10";
 const VERSION = "10.5281/zenodo.11";
@@ -30,6 +31,7 @@ const datacite = (type: string, doi = CONCEPT, relatedDois = [VERSION]): Datacit
 });
 
 interface Answers {
+  works?: OpenAlexWork[];
   dataciteOutputs?: DataciteOutput[];
   openaireOutputs?: OpenaireOutput[];
 }
@@ -514,6 +516,29 @@ describe("what the reviews of the corrections left", () => {
 
     it("one on show goes, as when both answer", () => {
       expect(listed(sync(only, first, ["openaire"]))).toEqual([`datasets ${OTHER_ID}`]);
+    });
+
+    it("a work with its title is still listed, and not one with its DOI", () => {
+      const title = "Kiln temperatures of the northern workshops";
+      const deposit = { ...datacite("Dataset"), title: `Data from: ${title}` };
+      const cv = sync({ dataciteOutputs: [deposit, other] });
+      const work = (id: string, doi: string, type: string) => ({
+        id: `https://openalex.org/${id}`,
+        display_name: title,
+        title,
+        type,
+        doi: `https://doi.org/${doi}`,
+        publication_year: 2025,
+        authorships: [{ author: { id: "https://openalex.org/A1", display_name: "B" } }],
+      });
+      const works = [work("W1", "10.1/preprint", "preprint"), work("W2", CONCEPT, "dataset")];
+      const again = sync(
+        { ...only, works: works as unknown as OpenAlexWork[] },
+        setItemIncluded(cv, "datasets", DC, false),
+        ["openaire"],
+      );
+      const dois = again.sections.flatMap((s) => s.items).flatMap((it) => it.csl?.DOI ?? []);
+      expect(dois).toEqual(["10.1/preprint"]);
     });
 
     it("a new DataCite deposit with a like title is still listed", () => {
