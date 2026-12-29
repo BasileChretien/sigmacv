@@ -28,8 +28,8 @@ const OutputsSchema: z.ZodType<DataciteOutput[]> = z.array(
 
 /** One sync's {@link LateAnswers}, with what to do once that sync is stored. */
 export interface SyncLateAnswers extends LateAnswers {
-  /** The CV is stored: deletes the answer kept before this sync, which it has used or
-   *  had a newer one than. Until then a sync that fails leaves it for the next. */
+  /** To call as soon as the CV is stored. Deletes the kept answer this sync read, or, when
+   *  DataCite answered in time, any older one. A sync that fails leaves it for the next. */
   settle(): Promise<void>;
 }
 
@@ -41,8 +41,12 @@ export interface SyncLateAnswers extends LateAnswers {
 export function lateDataciteAnswers(userId: string, orcid: string): SyncLateAnswers {
   const askedAt = new Date();
   let settledAt: Date | undefined;
+  /** Date of the row `read` found, null when it found none, undefined when not called. */
+  let readRow: Date | null | undefined;
 
-  /** Whether another sync asked after this one: its answer, or its own search, is newer. */
+  /** Whether a later search kept its answer, or another sync was stored since this one was
+   *  (since it began, if it is still running). Of two that overlap, the stored date can name
+   *  the wrong one: they asked seconds apart, and the next sync asks again anyway. */
   const isOvertaken = async (): Promise<boolean> => {
     const [kept, cv] = await Promise.all([
       prisma.lateDataciteAnswer.findUnique({ where: { userId }, select: { answeredAt: true } }),
@@ -57,8 +61,10 @@ export function lateDataciteAnswers(userId: string, orcid: string): SyncLateAnsw
 
   return {
     async read() {
+      readRow = null;
       try {
         const row = await prisma.lateDataciteAnswer.findUnique({ where: { userId } });
+        readRow = row?.answeredAt ?? null;
         if (!row || row.orcid !== orcid) return null;
         if (askedAt.getTime() - row.answeredAt.getTime() > MAX_AGE_MS) return null;
         const parsed = OutputsSchema.safeParse(row.outputs);
@@ -88,9 +94,10 @@ export function lateDataciteAnswers(userId: string, orcid: string): SyncLateAnsw
     },
     async settle() {
       settledAt = new Date();
+      if (readRow === null) return;
       try {
         await prisma.lateDataciteAnswer.deleteMany({
-          where: { userId, answeredAt: { lt: askedAt } },
+          where: { userId, answeredAt: readRow ?? { lt: askedAt } },
         });
       } catch (err) {
         logger.warn("datacite.late_answer_not_deleted", { err });

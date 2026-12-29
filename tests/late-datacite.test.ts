@@ -56,7 +56,21 @@ describe("the DataCite answer kept for the next sync", () => {
     expect(mocks.deleteMany).not.toHaveBeenCalled();
     vi.setSystemTime(at(15));
     await late.settle();
-    // Not what this sync's own search, or a later one's, has kept since.
+    // That one only: another search may have kept its answer since.
+    expect(mocks.deleteMany).toHaveBeenCalledWith({
+      where: { userId: "u1", answeredAt: row().answeredAt },
+    });
+  });
+
+  it("stays when it came after a sync had looked for one", async () => {
+    const late = lateDataciteAnswers("u1", ORCID);
+    expect(await late.read()).toBeNull();
+    await late.settle();
+    expect(mocks.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("goes unread when DataCite answered in time", async () => {
+    await lateDataciteAnswers("u1", ORCID).settle();
     expect(mocks.deleteMany).toHaveBeenCalledWith({
       where: { userId: "u1", answeredAt: { lt: NOW } },
     });
@@ -119,9 +133,10 @@ describe("the DataCite answer kept for the next sync", () => {
   });
 
   it("never fails a sync", async () => {
-    mocks.findUnique.mockRejectedValue(new Error("db down"));
     mocks.deleteMany.mockRejectedValue(new Error("db down"));
     const late = lateDataciteAnswers("u1", ORCID);
+    await expect(late.settle()).resolves.toBeUndefined();
+    mocks.findUnique.mockRejectedValue(new Error("db down"));
     expect(await late.read()).toBeNull();
     await expect(late.keep([FULL])).resolves.toBeUndefined();
     await expect(late.settle()).resolves.toBeUndefined();

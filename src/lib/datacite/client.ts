@@ -327,7 +327,7 @@ const DATACITE_BRIEF_WAIT_MS = 5_000;
 /** How long that search may go on. The slowest of 88 took 32 s (measured from the
  *  production server, 2026-12-28); asking again from the start would only add load. */
 const DATACITE_LATE_MS = 45_000;
-/** How long an answer may take to come in once it has begun: the waits above end there. */
+/** How long an answer may take to come in once it has begun, within the search's time. */
 const DATACITE_BODY_MS = 10_000;
 /** Far above any page of 100 records. */
 const DATACITE_MAX_BYTES = 50_000_000;
@@ -455,7 +455,8 @@ async function askForOutputs(
     res = await requestDois(byOrcid, deadline, attemptMs, secondAfterMs);
   }
   if (!res.ok) throw new Error(`DataCite request failed (${res.status})`);
-  const body = await readBodyWithin(res, Date.now() + DATACITE_BODY_MS, DATACITE_MAX_BYTES);
+  const bodyDeadline = Math.min(deadline, Date.now() + DATACITE_BODY_MS);
+  const body = await readBodyWithin(res, bodyDeadline, DATACITE_MAX_BYTES);
   if (body === undefined) throw new Error("DataCite's answer did not come in whole");
   const data = JSON.parse(body) as any;
   const out: DataciteOutput[] = [];

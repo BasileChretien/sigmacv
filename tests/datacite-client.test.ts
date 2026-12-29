@@ -545,6 +545,19 @@ describe("fetchDataciteOutputs when DataCite is slow", () => {
     expect(onFailure).toHaveBeenCalledTimes(1);
   });
 
+  it("does not wait past its 33 s for the end of an answer", async () => {
+    vi.useFakeTimers();
+    const stalledAfter28s = () =>
+      new Promise<Response>((resolve) => {
+        setTimeout(() => resolve(new Response(new ReadableStream())), 28_000);
+      });
+    vi.stubGlobal("fetch", vi.fn(stalledAfter28s));
+    const t0 = Date.now();
+    const pending = fetchDataciteOutputs("0000-0002-1825-0097").then(() => Date.now() - t0);
+    await vi.runAllTimersAsync();
+    expect(await pending).toBe(33_000);
+  });
+
   it("gives up after 33 s in all, one retry after the first two requests", async () => {
     expect(await timedFetch(120_000)).toEqual({ found: 0, waited: 33_000, asked: 3 });
   });

@@ -639,6 +639,10 @@ describe("syncCvForUser", () => {
     expect(mocks.settleLateAnswer).not.toHaveBeenCalled();
     await sync();
     expect(mocks.settleLateAnswer).toHaveBeenCalledTimes(1);
+    // Right after the write: what follows it can take a while.
+    expect(mocks.settleLateAnswer.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.applyOaiDeletions.mock.invocationCallOrder[0]!,
+    );
   });
 
   it("stores the per-work funder ids (meta.funders) in the persisted document — create and update", async () => {
