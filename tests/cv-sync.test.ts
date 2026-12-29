@@ -41,12 +41,11 @@ const mocks = vi.hoisted(() => ({
   enrichCvWithSoftwareHeritage: vi.fn(),
   enrichCvWithSciety: vi.fn(),
   fetchPeerReviews: vi.fn(),
-  fetchCrossrefPeerReviews: vi.fn(),
+  fetchCrossrefByOrcid: vi.fn(),
   fetchJournalNames: vi.fn(),
   fetchDatacite: vi.fn(),
   fetchOpenaire: vi.fn(),
   fetchDblp: vi.fn(),
-  fetchCrossrefGrants: vi.fn(),
   fetchWikidata: vi.fn(),
   fetchUkri: vi.fn(),
   fetchNih: vi.fn(),
@@ -129,8 +128,7 @@ vi.mock("@/lib/datacite/client", () => ({ fetchDataciteOutputs: mocks.fetchDatac
 vi.mock("@/lib/openaire/client", () => ({ fetchOpenaireOutputs: mocks.fetchOpenaire }));
 vi.mock("@/lib/dblp/client", () => ({ fetchDblpConferencePapers: mocks.fetchDblp }));
 vi.mock("@/lib/crossref/client", () => ({
-  fetchCrossrefGrantsByOrcid: mocks.fetchCrossrefGrants,
-  fetchCrossrefPeerReviewsByOrcid: mocks.fetchCrossrefPeerReviews,
+  fetchCrossrefByOrcid: mocks.fetchCrossrefByOrcid,
 }));
 const crossrefLoad = vi.hoisted(() => vi.fn(async (_dois: readonly string[]) => new Map()));
 vi.mock("@/lib/crossref/works", async (original) => ({
@@ -233,10 +231,13 @@ import {
   setCachedInstitutionPage,
 } from "@/lib/cv/publicPageCache";
 import { fetchOrcidPositions } from "@/lib/orcid/client";
+import type { CrossrefByOrcid } from "@/lib/crossref/client";
 import type { CanonicalCv, CvItem } from "@/lib/canonical/schema";
 import type { OpenAlexWork } from "@/lib/openalex/types";
 import worksFixture from "./fixtures/openalex-works.json";
 
+/** Crossref answered, and holds nothing against the iD. */
+const NO_CROSSREF_LISTS: CrossrefByOrcid = { grants: [], reviews: [] };
 const works = worksFixture as unknown as OpenAlexWork[];
 const RESOLVED = {
   orcid: "0000-0002-7483-2489",
@@ -311,12 +312,11 @@ beforeEach(() => {
   mocks.enrichCvWithSoftwareHeritage.mockImplementation(async (cv) => cv);
   mocks.enrichCvWithSciety.mockImplementation(async (cv) => cv);
   mocks.fetchPeerReviews.mockResolvedValue([]);
-  mocks.fetchCrossrefPeerReviews.mockResolvedValue([]);
+  mocks.fetchCrossrefByOrcid.mockResolvedValue(NO_CROSSREF_LISTS);
   mocks.fetchJournalNames.mockResolvedValue(new Map<string, string>());
   mocks.fetchDatacite.mockResolvedValue([]);
   mocks.fetchOpenaire.mockResolvedValue([]);
   mocks.fetchDblp.mockResolvedValue([]);
-  mocks.fetchCrossrefGrants.mockResolvedValue([]);
   mocks.fetchWikidata.mockResolvedValue(null);
   mocks.fetchUkri.mockResolvedValue([]);
   mocks.fetchNih.mockResolvedValue([]);
@@ -375,6 +375,7 @@ describe("isStaleSince / getLastSyncedAt", () => {
 });
 
 describe("buildCvFromOrcid onProgress", () => {
+  beforeEach(() => mocks.fetchCrossrefByOrcid.mockClear());
   it("emits a live tick per source as it settles (array sources only)", async () => {
     mocks.resolveAuthor.mockResolvedValue(RESOLVED);
     mocks.fetchWorks.mockResolvedValue(works);
@@ -386,6 +387,8 @@ describe("buildCvFromOrcid onProgress", () => {
     expect(events.some((e) => e.source === "datacite")).toBe(true);
     expect(events.some((e) => e.source === "nih")).toBe(true);
     expect(events.find((e) => e.source === "crossref.reviews")?.count).toBe(0);
+    expect(events.find((e) => e.source === "crossref.grants")?.count).toBe(0);
+    expect(mocks.fetchCrossrefByOrcid).toHaveBeenCalledTimes(1);
     // Non-array prerequisites / owner identity never surface as sources.
     expect(events.some((e) => e.source === "openalex.resolveAuthor")).toBe(false);
     expect(events.some((e) => e.source === "wikidata")).toBe(false);
@@ -430,8 +433,8 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
   it("asks for the works' records while Crossref's own lists are still out", async () => {
     mocks.resolveAuthor.mockResolvedValue(RESOLVED);
     mocks.fetchWorks.mockResolvedValue(works);
-    let release: (v: never[]) => void = () => {};
-    mocks.fetchCrossrefGrants.mockReturnValue(new Promise((resolve) => (release = resolve)));
+    let release: (v: CrossrefByOrcid) => void = () => {};
+    mocks.fetchCrossrefByOrcid.mockReturnValue(new Promise((resolve) => (release = resolve)));
     crossrefLoad.mockClear();
     const building = buildCvFromOrcid({ orcid: RESOLVED.orcid });
     await vi.waitFor(() => expect(crossrefLoad).toHaveBeenCalledTimes(1));
@@ -439,7 +442,7 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
     // The citation counts are asked for as well, through the ones the document then reads.
     expect(mocks.askOpenCitations).toHaveBeenCalledWith(["10.1/target"]);
     expect(mocks.enrichCvWithForrtReplications).not.toHaveBeenCalled();
-    release([]);
+    release(NO_CROSSREF_LISTS);
     await building;
     expect(mocks.enrichCvWithOpenCitations.mock.calls[0]![2]).toEqual({
       ask: mocks.askOpenCitations,
@@ -464,8 +467,8 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
   it("asks Europe PMC as soon as the works are known, then about the document, one after the other", async () => {
     mocks.resolveAuthor.mockResolvedValue(RESOLVED);
     mocks.fetchWorks.mockResolvedValue(works);
-    let releaseList: (v: never[]) => void = () => {};
-    mocks.fetchCrossrefGrants.mockReturnValue(new Promise((resolve) => (releaseList = resolve)));
+    let releaseList: (v: CrossrefByOrcid) => void = () => {};
+    mocks.fetchCrossrefByOrcid.mockReturnValue(new Promise((resolve) => (releaseList = resolve)));
     const none = { examined: [], answers: [] };
     let finishEarly: () => void = () => {};
     mocks.askEuropePmc.mockClear();
@@ -477,7 +480,7 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
     const building = buildCvFromOrcid({ orcid: RESOLVED.orcid });
     await vi.waitFor(() => expect(mocks.askEuropePmc).toHaveBeenCalledTimes(1));
     expect(mocks.enrichCvWithForrtReplications).not.toHaveBeenCalled();
-    releaseList([]);
+    releaseList(NO_CROSSREF_LISTS);
     await vi.waitFor(() => expect(mocks.enrichCvWithSciety).toHaveBeenCalled());
     expect(mocks.askEuropePmc).toHaveBeenCalledTimes(1);
     finishEarly();

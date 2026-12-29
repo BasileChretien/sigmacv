@@ -3,6 +3,7 @@ import { logger } from "@/lib/log";
 import { normDoi } from "@/lib/canonical/duplicates";
 import { asRecord, type CrossrefWork } from "@/lib/crossref/record";
 import { createListSlots, type ListSlots } from "@/lib/crossref/listSlots";
+import { mayBeInCrossref } from "@/lib/crossref/prefixes";
 
 /**
  * Crossref work records by DOI, many per request.
@@ -24,10 +25,17 @@ const DOI_RE = /^10\.\d{4,9}\/\S+$/;
 
 /** DOIs per request: 1 takes as long as 100, 3 to 5 s (measured), in a ~4 kB URL. */
 export const CROSSREF_BATCH_SIZE = 100;
-const SINGLE_CONCURRENCY = 5;
 /**
- * A follow-up load of this many works or fewer asks for each record on its own: one
- * takes ~0.25 s, against the seconds of a list query (measured 2026-12-28).
+ * Crossref allows its polite pool 3 single records at a time and 10 a second, but while
+ * a list query of ours is running it refused half of them at 8 a second and none but the
+ * first at 4 (measured 2026-12-29).
+ */
+const SINGLE_CONCURRENCY = 3;
+const SINGLE_SPACING_MS = 250;
+/**
+ * A load of this many works or fewer asks for each record on its own: one takes 0.1 to
+ * 0.3 s, against the 3 to 13 s of a list query. Not more of them, because Crossref
+ * refuses a list query while they are being asked for, and `RETRIES` waits 2.8 s.
  */
 const FEW = 10;
 /**
@@ -109,10 +117,22 @@ async function requestBatch(dois: readonly string[], mailto: string): Promise<Ou
     : full;
 }
 
+/** Waits for its turn: turns are `spacingMs` apart, in the order asked. */
+function createPace(spacingMs: number): () => Promise<void> {
+  let next = 0;
+  return async () => {
+    const now = Date.now();
+    const turn = Math.max(now, next);
+    next = turn + spacingMs;
+    if (turn > now) await new Promise((resolve) => setTimeout(resolve, turn - now));
+  };
+}
+
 async function fetchWorks(
   dois: readonly string[],
   mailto: string,
   slots: ListSlots,
+  pace: () => Promise<void>,
   oneByOne: boolean,
 ): Promise<CrossrefWorks> {
   const out = new Map<string, CrossrefWork | null>();
@@ -156,7 +176,11 @@ async function fetchWorks(
   };
   let cursor = 0;
   const worker = async (): Promise<void> => {
-    while (cursor < singles.length && inBudget()) await loadSingle(singles[cursor++] as string);
+    while (cursor < singles.length && inBudget()) {
+      const doi = singles[cursor++] as string;
+      await pace();
+      await loadSingle(doi);
+    }
   };
   await Promise.all(Array.from({ length: Math.min(SINGLE_CONCURRENCY, singles.length) }, worker));
 
@@ -169,26 +193,28 @@ async function fetchWorks(
 /**
  * A lookup shared by the passes of ONE build. Each DOI is requested at most once,
  * whether or not Crossref answered: during an outage the first pass pays for
- * finding out and the others go without. Its list queries wait for one of the build's
- * `slots`.
+ * finding out and the others go without. A DOI Crossref cannot hold is answered without a
+ * request. Its list queries wait for one of the build's `slots`; a load of `few` works or
+ * fewer makes none.
  */
 export function createCrossrefLookup(
   mailto: string,
   slots: ListSlots = createListSlots(),
+  few: number = FEW,
 ): CrossrefLookup {
+  const pace = createPace(SINGLE_SPACING_MS);
   const asked = new Map<string, Promise<CrossrefWorks>>();
   return {
     async load(dois) {
       const keys = [...new Set(dois.map(crossrefKey).filter((k): k is string => Boolean(k)))];
-      const missing = keys.filter((k) => !asked.has(k));
+      const missing = keys.filter((k) => !asked.has(k) && mayBeInCrossref(k));
       if (missing.length > 0) {
-        const oneByOne = asked.size > 0 && missing.length <= FEW;
-        const pending = fetchWorks(missing, mailto, slots, oneByOne);
+        const pending = fetchWorks(missing, mailto, slots, pace, missing.length <= few);
         for (const k of missing) asked.set(k, pending);
       }
       const out = new Map<string, CrossrefWork | null>();
       for (const k of keys) {
-        const work = (await asked.get(k))?.get(k);
+        const work = mayBeInCrossref(k) ? (await asked.get(k))?.get(k) : null;
         if (work !== undefined) out.set(k, work);
       }
       return out;

@@ -20,7 +20,9 @@ function stubFetch(answer: (url: URL, dois: string[]) => Response | Promise<Resp
   return { f, urls: () => f.mock.calls.map((c) => new URL(String(c[0]))) };
 }
 const list = (items: unknown) => new Response(JSON.stringify({ message: { items } }));
-const load = (dois: string[]) => createCrossrefLookup(MAILTO).load(dois);
+/** A lookup that asks for any number of works together, to see what a batch does. */
+const batching = () => createCrossrefLookup(MAILTO, createListSlots(), 0);
+const load = (dois: string[]) => batching().load(dois);
 const many = (n: number) => Array.from({ length: n }, (_, i) => `10.1234/w${i}`);
 
 afterEach(() => {
@@ -63,7 +65,7 @@ describe("createCrossrefLookup", () => {
         ? new Response("", { status: 403 })
         : list(dois.map((DOI) => ({ DOI }))),
     );
-    const lookup = createCrossrefLookup(MAILTO);
+    const lookup = batching();
     expect(workFor(await lookup.load(["10.1234/down"]), "10.1234/down")).toBeUndefined();
     const again = await lookup.load(["10.1234/down", "10.1234/new"]);
     expect(f).toHaveBeenCalledTimes(2);
@@ -85,6 +87,49 @@ describe("createCrossrefLookup", () => {
     // Many are still asked together.
     await lookup.load(Array.from({ length: 11 }, (_, i) => `10.1234/more${i}`));
     expect(urls()[2]!.searchParams.get("rows")).toBe("11");
+  });
+
+  it("asks one by one for a small CV's works too, 4 a second at most", async () => {
+    vi.useFakeTimers();
+    const at: number[] = [];
+    const { urls } = stubFetch((url) => {
+      at.push(Date.now());
+      return new Response(JSON.stringify({ message: { DOI: url.pathname.slice(7) } }));
+    });
+    const pending = createCrossrefLookup(MAILTO).load(many(10));
+    await vi.runAllTimersAsync();
+    expect((await pending).size).toBe(10);
+    expect(urls().some((u) => u.searchParams.has("filter"))).toBe(false);
+    expect(at.slice(1).map((t, i) => t - at[i]!)).toEqual(Array(9).fill(250));
+  });
+
+  it("asks for 3 single records at once at most", async () => {
+    vi.useFakeTimers();
+    let running = 0;
+    let most = 0;
+    stubFetch(async () => {
+      most = Math.max(most, ++running);
+      await new Promise((r) => setTimeout(r, 2_000));
+      running -= 1;
+      return new Response("", { status: 404 });
+    });
+    const pending = createCrossrefLookup(MAILTO).load(many(9));
+    await vi.runAllTimersAsync();
+    expect((await pending).size).toBe(9);
+    expect(most).toBe(3);
+  });
+
+  it("does not ask Crossref for a DOI another agency registered", async () => {
+    const { f, urls } = stubFetch((_url, dois) => list(dois.map((DOI) => ({ DOI }))));
+    const lookup = batching();
+    const works = await lookup.load(["https://doi.org/10.5281/Zenodo.1", "10.48550/arxiv.1"]);
+    expect(f).not.toHaveBeenCalled();
+    // Crossref holds none of them, which is an answer: the works count as checked.
+    expect(workFor(works, "10.5281/zenodo.1")).toBeNull();
+    expect(workFor(works, "10.48550/arXiv.1")).toBeNull();
+    // A longer prefix that begins alike is someone else's.
+    await lookup.load(["10.52810/a", "10.5281/zenodo.2"]);
+    expect(urls()[0]!.searchParams.get("filter")).toBe("doi:10.52810/a");
   });
 
   it("shares its slots with the build's other list queries, and its budget starts with its turn", async () => {

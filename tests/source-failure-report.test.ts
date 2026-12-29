@@ -9,7 +9,7 @@ vi.mock("@/lib/env", () => ({
 }));
 vi.mock("@/lib/openaire/auth", () => ({ getOpenaireAccessToken: async () => undefined }));
 
-import { fetchCrossrefGrantsByOrcid, fetchCrossrefPeerReviewsByOrcid } from "@/lib/crossref/client";
+import { fetchCrossrefByOrcid } from "@/lib/crossref/client";
 import { fetchDataciteOutputs } from "@/lib/datacite/client";
 import { fetchDblpConferencePapers } from "@/lib/dblp/client";
 import { fetchOpenaireOutputs } from "@/lib/openaire/client";
@@ -32,8 +32,11 @@ const CLIENTS: Record<string, Client> = {
   datacite: (f) => fetchDataciteOutputs(ORCID, f),
   openaire: (f) => fetchOpenaireOutputs(ORCID, f),
   dblp: (f) => fetchDblpConferencePapers(ORCID, f),
-  "crossref.grants": (f) => fetchCrossrefGrantsByOrcid(ORCID, "m@example.org", f),
-  "crossref.reviews": (f) => fetchCrossrefPeerReviewsByOrcid(ORCID, "m@example.org", f),
+  // One query answers for both kinds.
+  crossref: async (f) => {
+    const { grants, reviews } = await fetchCrossrefByOrcid(ORCID, "m@example.org", f);
+    return [...grants, ...reviews];
+  },
   "orcid.positions": (f) => fetchOrcidPositions(ORCID, f),
   "orcid.education": (f) => fetchOrcidEducation(ORCID, f),
   "orcid.distinctions": (f) => fetchOrcidDistinctions(ORCID, f),
@@ -104,27 +107,24 @@ describe("Crossref list queries", () => {
   it("asks again when the first request hangs", async () => {
     const f = hangingFirst(async () => new Response('{"message":{"items":[{"DOI":"10.7/r"}]}}'));
     vi.stubGlobal("fetch", f);
-    const { value, reported } = await run(CLIENTS["crossref.reviews"]!);
+    const { value, reported } = await run(CLIENTS.crossref!);
     expect(value).toHaveLength(1);
     expect(reported).toBe(false);
   });
 
-  it.each(["crossref.reviews", "crossref.grants"])(
-    "%s holds a sync for 20 s at most",
-    async (name) => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(
-          (_url: string | URL, init: RequestInit) =>
-            new Promise((_resolve, reject) => {
-              init.signal!.addEventListener("abort", () => reject(new Error("aborted")));
-            }),
-        ),
-      );
-      const t0 = Date.now();
-      let waited = 0;
-      await run((f) => CLIENTS[name]!(f).finally(() => (waited = Date.now() - t0)));
-      expect(waited).toBe(20_000);
-    },
-  );
+  it("hold a sync for 20 s at most", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string | URL, init: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init.signal!.addEventListener("abort", () => reject(new Error("aborted")));
+          }),
+      ),
+    );
+    const t0 = Date.now();
+    let waited = 0;
+    await run((f) => CLIENTS.crossref!(f).finally(() => (waited = Date.now() - t0)));
+    expect(waited).toBe(20_000);
+  });
 });

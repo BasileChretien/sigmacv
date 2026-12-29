@@ -2,7 +2,7 @@
  * How many Crossref LIST queries one build runs at once.
  *
  * Crossref allows its polite pool 3 list queries at a time. A build has several to
- * make (the grants and the open peer reviews of the iD, and the works' records), and
+ * make (what is registered against the iD, and the works' records by the hundred), and
  * each takes seconds whatever it returns, so they run side by side: through one set of
  * slots, which leaves a query to others however many of them are ready.
  */

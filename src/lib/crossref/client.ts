@@ -20,14 +20,16 @@ const CROSSREF_API = "https://api.crossref.org/works";
 const MAX_BYTES = 200_000;
 
 /**
- * How long a sync waits for one of the two ORCID list queries below, retries and
- * further pages included. They answer in 2 to 7 s (measured 2026-12-26). A 12 s
+ * How long a sync waits for the ORCID list query below, retries and further pages
+ * included. It answers in 2 to 7 s (measured 2026-12-26). A 12 s
  * timeout with two retries could hold a sync for 37 s; what a query past this budget
  * would have brought is kept from the previous sync (`cv/keepOnFailure.ts`).
  */
 const LIST_BUDGET_MS = 20_000;
 /** One attempt's share, so a request that hangs is asked again. */
 const LIST_ATTEMPT_MS = 12_000;
+/** Crossref refuses a list query while single records are asked for: 2.8 s of patience. */
+const LIST_RETRIES = 3;
 
 /** A list query's body, by `deadline` (epoch ms). Throws when Crossref does not answer. */
 async function requestList(url: URL, deadline: number, maxBytes: number): Promise<string> {
@@ -35,6 +37,7 @@ async function requestList(url: URL, deadline: number, maxBytes: number): Promis
   const res = await resilientFetch(url, {
     next: { revalidate: 86_400 },
     timeoutMs: Math.min(LIST_ATTEMPT_MS, left),
+    retries: LIST_RETRIES,
     totalMs: left,
   });
   if (!res.ok) throw new Error(`Crossref list request failed (${res.status})`);
@@ -116,9 +119,6 @@ export async function fetchCrossrefTitleYear(
 
 // ── Grant Linking System: grants registered against a researcher's ORCID ─────
 
-/** Cap for the grant LIST response (≤50 small records). */
-const MAX_GRANT_LIST_BYTES = 2_000_000;
-
 /** A registered grant from the Crossref Grant Linking System (`type:grant`). */
 export interface CrossrefGrant {
   /** The grant's own DOI (e.g. "10.35802/218300"). */
@@ -173,44 +173,6 @@ function parseGrantItem(raw: unknown): CrossrefGrant | null {
   };
 }
 
-/**
- * Grants registered against the person's ORCID in the Crossref Grant Linking
- * System (`type:grant`). ORCID-matched (the funder deposited the iD), so these
- * are reliable enough to auto-include. Fails soft → [], and `onFailure` tells that
- * from "no grants". Coverage is sparse (a growing set of funders), so this SUPPLEMENTS the ORCID-funding + OpenAlex
- * grant signals — it never replaces them.
- */
-export async function fetchCrossrefGrantsByOrcid(
-  orcid: string,
-  mailto: string,
-  onFailure?: () => void,
-): Promise<CrossrefGrant[]> {
-  const bare = normalizeOrcid(orcid);
-  if (!bare) return [];
-
-  const url = new URL(CROSSREF_API);
-  url.searchParams.set("filter", `orcid:${bare},type:grant`);
-  url.searchParams.set("rows", "50");
-  url.searchParams.set("mailto", mailto);
-
-  try {
-    const body = await requestList(url, Date.now() + LIST_BUDGET_MS, MAX_GRANT_LIST_BYTES);
-    const data = JSON.parse(body) as { message?: { items?: unknown[] } };
-    const items = data.message?.items;
-    const list = Array.isArray(items) ? items : [];
-    const out: CrossrefGrant[] = [];
-    for (const item of list) {
-      const grant = parseGrantItem(item);
-      if (grant) out.push(grant);
-    }
-    return out;
-  } catch (err) {
-    logger.warn("crossref.grants_fetch_failed", { err });
-    onFailure?.();
-    return [];
-  }
-}
-
 // ── Open peer reviews registered against a researcher's ORCID ────────────────
 
 /**
@@ -230,11 +192,11 @@ export async function fetchCrossrefGrantsByOrcid(
  */
 
 /** Rows per page; Crossref caps `rows` at 1000, 200 keeps each body small. */
-const PEER_REVIEW_ROWS = 200;
-/** Deep-paging guard (200 × 3 = 600 reviews — far beyond any real reviewer). */
-const PEER_REVIEW_MAX_PAGES = 3;
+const BY_ORCID_ROWS = 200;
+/** Deep-paging guard (200 × 3 = 600 records — far beyond any real reviewer). */
+const BY_ORCID_MAX_PAGES = 3;
 /** Cap on one LIST page (≤200 small records). */
-const MAX_PEER_REVIEW_LIST_BYTES = 4_000_000;
+const MAX_BY_ORCID_BYTES = 4_000_000;
 
 /** A DOI-bearing open peer review from Crossref (`type:peer-review`). */
 export interface CrossrefPeerReview {
@@ -288,53 +250,68 @@ function parsePeerReviewItem(raw: unknown, bareOrcid: string): CrossrefPeerRevie
   return out;
 }
 
+/** What Crossref holds against an ORCID iD, besides the works themselves. */
+export interface CrossrefByOrcid {
+  grants: CrossrefGrant[];
+  reviews: CrossrefPeerReview[];
+}
+
 /**
- * DOI-bearing open peer reviews (`type:peer-review`) registered against the
- * person's ORCID in Crossref — publisher-deposited referee reports (eLife, PeerJ,
- * F1000, BMC, MDPI …). ORCID-matched (the publisher deposited the iD), so these
- * auto-include like the Crossref grants. Cursor-paginated (≤3 pages of 200),
- * de-duplicated by DOI. Fails soft → the pages read so far, and `onFailure` tells
- * that from a complete answer. Coverage is small (few publishers
- * register reviews), so this SUPPLEMENTS the ORCID per-venue counts.
+ * The grants (`type:grant`, from the Grant Linking System) and the DOI-bearing open peer
+ * reviews (`type:peer-review`: eLife, PeerJ, F1000, BMC, MDPI …) registered against the
+ * person's ORCID, in ONE query: Crossref reads two filters of the same name as "either",
+ * and a list query takes seconds whatever it returns.
+ *
+ * ORCID-matched (the funder or the publisher deposited the iD), so both auto-include.
+ * Coverage is small on both sides (few funders and publishers register them), so they
+ * SUPPLEMENT the ORCID fundings, the OpenAlex grant fields and the ORCID per-venue
+ * counts, and never replace them. Cursor-paginated (≤3 pages of 200), de-duplicated by
+ * DOI. Fails soft → the pages read so far, and `onFailure` tells that from a complete
+ * answer: then neither list is known to be complete.
  */
-export async function fetchCrossrefPeerReviewsByOrcid(
+export async function fetchCrossrefByOrcid(
   orcid: string,
   mailto: string,
   onFailure?: () => void,
-): Promise<CrossrefPeerReview[]> {
+): Promise<CrossrefByOrcid> {
+  const grants = new Map<string, CrossrefGrant>();
+  const reviews = new Map<string, CrossrefPeerReview>();
+  const found = (): CrossrefByOrcid => ({
+    grants: [...grants.values()],
+    reviews: [...reviews.values()],
+  });
   const bare = normalizeOrcid(orcid);
-  if (!bare) return [];
+  if (!bare) return found();
 
-  const out: CrossrefPeerReview[] = [];
-  const seen = new Set<string>();
   let cursor: string | null = "*";
   const deadline = Date.now() + LIST_BUDGET_MS;
   try {
-    for (let page = 0; page < PEER_REVIEW_MAX_PAGES && cursor; page += 1) {
+    for (let page = 0; page < BY_ORCID_MAX_PAGES && cursor; page += 1) {
       const url = new URL(CROSSREF_API);
-      url.searchParams.set("filter", `orcid:${bare},type:peer-review`);
-      url.searchParams.set("rows", String(PEER_REVIEW_ROWS));
+      url.searchParams.set("filter", `orcid:${bare},type:grant,type:peer-review`);
+      url.searchParams.set("rows", String(BY_ORCID_ROWS));
       url.searchParams.set("cursor", cursor);
       url.searchParams.set("mailto", mailto);
-      const body = await requestList(url, deadline, MAX_PEER_REVIEW_LIST_BYTES);
-      const data = JSON.parse(body) as { message?: unknown };
-      const message = asRecord(data.message);
+      const body = await requestList(url, deadline, MAX_BY_ORCID_BYTES);
+      const message = asRecord((JSON.parse(body) as { message?: unknown }).message);
       const items = Array.isArray(message?.items) ? message.items : [];
       for (const item of items) {
-        const review = parsePeerReviewItem(item, bare);
-        if (review && !seen.has(review.doi)) {
-          seen.add(review.doi);
-          out.push(review);
+        if (asRecord(item)?.type === "grant") {
+          const grant = parseGrantItem(item);
+          if (grant && !grants.has(grant.doi)) grants.set(grant.doi, grant);
+        } else {
+          const review = parsePeerReviewItem(item, bare);
+          if (review && !reviews.has(review.doi)) reviews.set(review.doi, review);
         }
       }
       const next = message?.["next-cursor"];
       // A short page is the last one; Crossref also keeps returning a cursor on
       // an exhausted result set, so the row count is the reliable stop signal.
-      cursor = items.length >= PEER_REVIEW_ROWS && typeof next === "string" && next ? next : null;
+      cursor = items.length >= BY_ORCID_ROWS && typeof next === "string" && next ? next : null;
     }
   } catch (err) {
-    logger.warn("crossref.peer_reviews_fetch_failed", { err });
+    logger.warn("crossref.by_orcid_fetch_failed", { err });
     onFailure?.();
   }
-  return out;
+  return found();
 }
