@@ -895,7 +895,7 @@ const CvItemSchema = z.object({
     peerReviewed: z.boolean().optional(),
     /**
      * Ids of the entries this one replaced in the sync that built it: the same deposit,
-     * from another source. An edit the owner made to one of them during that sync is
+     * from another source or under another version's DOI. An edit the owner made to one of them during that sync is
      * carried over by it (`mergeEdits.ts`). Gone once that source answers again; never public.
      */
     replaces: z.array(z.string()).optional(),

@@ -1,5 +1,11 @@
-import { entryReplacedHere, extendsDepositDoi } from "@/lib/canonical/build";
+import {
+  doubleOf,
+  entryReplacedHere,
+  extendsDepositDoi,
+  isDepositOnShow,
+} from "@/lib/canonical/build";
 import type { CanonicalCv, CvItem, CvSection } from "@/lib/canonical/schema";
+import type { DataciteOutput } from "@/lib/datacite/client";
 
 /**
  * A source that did not answer says nothing about the researcher's record, yet
@@ -161,12 +167,13 @@ function putBack(
  * `cv` with the items the previous document held from the `failed` sources put back
  * where they were, and without the new copies of them other sources brought in.
  * Returns `cv` itself when nothing failed or there is nothing to keep. A source that
- * answered, even with nothing, is not concerned.
+ * answered, even with nothing, is not concerned. `datacite` is what DataCite answered.
  */
 export function keepItemsOfFailedSources(
   cv: CanonicalCv,
   previous: CanonicalCv | null | undefined,
   failed: ReadonlySet<KeptSource>,
+  datacite: readonly DataciteOutput[] = [],
 ): CanonicalCv {
   if (!previous || failed.size === 0) return cv;
   const isKept = (it: CvItem) => [...failed].some((source) => isFrom(it, source));
@@ -180,21 +187,33 @@ export function keepItemsOfFailedSources(
   previousWorkDois.delete("");
   const wasThere = (it: CvItem) =>
     previousIds.has(it.id) || (!!it.csl && previousWorkDois.has(doiOf(it)));
-  const builtIds = new Set(cv.sections.flatMap((s) => s.items.map((it) => it.id)));
+  const builtItems = cv.sections.flatMap((s) => s.items);
+  const builtIds = new Set(builtItems.map((it) => it.id));
   // Not missing either: a deposit another source now lists, with what the owner decided.
   // An entry that was there names what it replaced at an EARLIER sync: that no longer counts.
   const replacesNow = (it: CvItem) => !!it.meta.replaces?.length && !previousIds.has(it.id);
   const replacedIds = new Set(
-    cv.sections.flatMap((s) => s.items.filter(replacesNow).flatMap((it) => it.meta.replaces ?? [])),
+    builtItems.filter(replacesNow).flatMap((it) => it.meta.replaces ?? []),
   );
-  const isMissing = (it: CvItem) => isKept(it) && !builtIds.has(it.id) && !replacedIds.has(it.id);
+  const isUnlisted = (it: CvItem) => isKept(it) && !builtIds.has(it.id) && !replacedIds.has(it.id);
+  // Nor is the second entry of a deposit whose other one is on show.
+  const isDouble = doubleOf(
+    [...builtItems, ...kept.filter(isUnlisted)].filter((it) => isFrom(it, "datacite")),
+    datacite,
+    isDepositOnShow(previous),
+  );
+  const isMissing = (it: CvItem) => isUnlisted(it) && !isDouble(it);
+  // The last DataCite entry of its section, which the build carried over with it.
+  const isCarried = (it: CvItem) =>
+    isKept(it) && isFrom(it, "datacite") && it.meta.lastVerifiedAt !== cv.provenance.lastSyncedAt;
   // An entry the source did bring was compared with its copies by the build.
-  const keys = keysOf(kept.filter(isMissing));
+  const keys = keysOf([...kept.filter(isMissing), ...builtItems.filter(isCarried)]);
 
   const sections = cv.sections.map((section) => {
     const own = section.items.filter(
       (it) =>
-        it.source === "manual" || wasThere(it) || isKept(it) || !isCopyOfKept(it, section, keys),
+        it.source === "manual" ||
+        (!isDouble(it) && (wasThere(it) || isKept(it) || !isCopyOfKept(it, section, keys))),
     );
     const before = previous.sections.find((s) => s.id === section.id)?.items ?? [];
     const replacedBy = (it: CvItem) =>
@@ -205,10 +224,15 @@ export function keepItemsOfFailedSources(
     const arranged = [...own.filter(hasPlace), ...own.filter((it) => !hasPlace(it))];
     return { ...section, items: putBack(arranged, before, isMissing, replacedBy) };
   });
+  // One of the deposits' sections whose last entry was left out goes, as in the build.
+  const isWanted = (s: CvSection, i: number) =>
+    (s.type !== "datasets" && s.type !== "software") ||
+    s.items.length > 0 ||
+    cv.sections[i]!.items.length === 0;
   // A section the build left out whole is carried over by the build itself.
   return {
     ...cv,
-    sections,
+    sections: sections.filter(isWanted),
     provenance: {
       ...cv.provenance,
       sources: [...new Set([...cv.provenance.sources, ...kept.map((it) => it.source)])],

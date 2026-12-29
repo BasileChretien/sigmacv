@@ -76,6 +76,24 @@ describe("keepItemsOfFailedSources", () => {
     expect(keepItemsOfFailedSources(first, first, failed("datacite"))).toBe(first);
   });
 
+  it("keeps an emptied Publications section, with what the owner chose for it", () => {
+    const dataset = build({ dataciteOutputs: [DEPOSIT] });
+    const before = {
+      ...dataset,
+      sections: dataset.sections.map((s) =>
+        s.type === "publications" ? { ...s, visible: false } : s,
+      ),
+    };
+    const works = [openAlexCopy({ doi: `https://doi.org/${DEPOSIT.doi}` })];
+    const rebuilt = build({ previous: before, works, now: "2026-12-27T00:00:00.000Z" });
+    expect(ids(rebuilt, "publications")).toHaveLength(1);
+    const kept = keepItemsOfFailedSources(rebuilt, before, failed("datacite"));
+    expect(kept.sections.find((s) => s.type === "publications")).toMatchObject({
+      visible: false,
+      items: [],
+    });
+  });
+
   it("keeps the owner's choices on a kept item", () => {
     const curated = edit(previous, DEPOSIT_ID, { included: false, notMine: true });
     const rebuilt = build({ previous: curated, openaireOutputs: [OTHER] });

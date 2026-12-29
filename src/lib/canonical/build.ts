@@ -24,7 +24,8 @@ export {
   makeSelfMatcher,
   selfNameVariants,
 } from "./builders/authorship";
-export { extendsDepositDoi } from "./builders/deposits";
+export { depositDoisOf, doubleOf, extendsDepositDoi } from "./builders/deposits";
+export { isDepositOnShow } from "./builders/depositPlace";
 export { entryReplacedHere } from "./builders/entryItem";
 export { computeResearchAreas, deriveFirstPublicationYear } from "./builders/ownerContext";
 export { workOaUrl } from "./builders/workItem";
