@@ -14,7 +14,7 @@ import { annotateDuplicates, normDoi } from "../duplicates";
 import { annotateMisattribution } from "../misattribution";
 import { nameVariants } from "../nameVariants";
 import { isSoftwareItem } from "../softwareItem";
-import { moveSectionViewState } from "../moveSectionViewState";
+import { moveExclusions, moveSectionViewState } from "../moveSectionViewState";
 import { computeDerivedMetrics } from "@/lib/openalex/deriveMetrics";
 import { isDefaultSectionTitle, isLegacyDatasetsTitle, sectionTitle } from "@/lib/i18n";
 import { workToCsl } from "@/lib/openalex/toCsl";
@@ -249,8 +249,16 @@ export function buildCanonicalCv(args: BuildArgs): CanonicalCv {
   // the point.
   const dataciteOutputs = (args.dataciteOutputs ?? []).filter((o) => !isFigshareDoi(o.doi));
   const openaireOutputs = (args.openaireOutputs ?? []).filter((o) => !isFigshareDoi(o.doi));
+  const dataciteAnswered = args.dataciteAnswered ?? false;
   const listedDeposits = keepOnShow(
-    buildDepositEntries(dataciteOutputs, openaireOutputs, prevItems, now, ownerOrcid),
+    buildDepositEntries(
+      dataciteOutputs,
+      openaireOutputs,
+      prevItems,
+      now,
+      ownerOrcid,
+      dataciteAnswered,
+    ),
     previous,
   );
   const depositEntries = [
@@ -634,6 +642,7 @@ export function buildCanonicalCv(args: BuildArgs): CanonicalCv {
     depositEntries,
     dataciteOutputs,
     isDepositOnShow(previous),
+    dataciteAnswered,
   );
   for (const s of previous?.sections ?? []) {
     if (builtIds.has(s.id)) continue;
@@ -764,11 +773,23 @@ export function buildCanonicalCv(args: BuildArgs): CanonicalCv {
   // must be re-keyed to the Software section it now lands in — otherwise it would
   // silently reappear on the published page / in that preset. Same helper as the
   // on-read migration; a no-op when nothing was ever excluded under `datasets`.
-  const cv = moveSectionViewState(
+  const withSoftware = moveSectionViewState(
     assembled,
     "datasets",
     "software",
     sectionsWithSelf.find((s) => s.type === "software")?.items.map((it) => it.id) ?? [],
+  );
+  // The other way round, only for what leaves Software in this sync.
+  const wereSoftware = new Set(
+    previous?.sections.find((s) => s.type === "software")?.items.map((it) => it.id),
+  );
+  const cv = moveExclusions(
+    withSoftware,
+    "software",
+    "datasets",
+    (sectionsWithSelf.find((s) => s.type === "datasets")?.items ?? [])
+      .map((it) => it.id)
+      .filter((id) => wereSoftware.has(id)),
   );
 
   // Cross-source duplicate detection: a PURE, fail-soft pass over the fully

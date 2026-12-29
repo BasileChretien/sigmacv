@@ -561,6 +561,31 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
     expect(report.removedTotal).toBe(0);
   });
 
+  it("keeps a hidden deposit hidden once DataCite answers without it and OpenAIRE has it", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    const deposit = { doi: "10.5281/zenodo.1", title: "Data", type: "Dataset", year: 2024 };
+    mocks.fetchDatacite.mockResolvedValue([deposit]);
+    mocks.fetchOpenaire.mockResolvedValue([]);
+    const { cv: first } = await buildCvFromOrcid({ orcid: RESOLVED.orcid, id: "cv_1" });
+    const previous = {
+      ...first,
+      sections: first.sections.map((s) =>
+        s.type === "datasets"
+          ? { ...s, items: s.items.map((it) => ({ ...it, included: false })) }
+          : s,
+      ),
+    };
+    mocks.fetchDatacite.mockResolvedValue([]);
+    mocks.fetchOpenaire.mockResolvedValue([{ ...deposit, openaireId: "oa1", type: "software" }]);
+    const { cv } = await buildCvFromOrcid({ orcid: RESOLVED.orcid, id: "cv_1", previous });
+    const deposits = cv.sections
+      .flatMap((s) => s.items)
+      .filter((it) => it.id.startsWith("dataset:"))
+      .map(({ id, included }) => ({ id, included }));
+    expect(deposits).toEqual([{ id: "dataset:openaire:oa1", included: false }]);
+  });
+
   describe("while DataCite is slow", () => {
     const DEPOSIT = { doi: "10.5281/zenodo.1", title: "Data", type: "Dataset", year: 2024 };
 
