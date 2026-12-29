@@ -1,6 +1,6 @@
 /**
  * First-run onboarding prompts used to stack — a new user could face the
- * "what changed" sync banner and the disambiguation coachmark at once. This
+ * "what changed" sync banner and the next-steps card at once. This
  * module is the single source of truth for which ONE prompt is shown at a time,
  * and in what order.
  *
@@ -14,30 +14,34 @@
  * dismissed) and asks here which one wins.
  */
 
-export type OnboardingStep = "syncReport" | "coachmark" | "indexing" | "institution";
+export type OnboardingStep = "syncReport" | "nextSteps" | "indexing" | "institution" | "digest";
 
 /**
  * Priority order, highest first:
- *  1. `syncReport`  — what the latest sync changed (incl. the first-import
- *     summary): the most timely, "here's what just happened" context.
- *  2. `coachmark`   — the one-time hint to check the matches are yours.
+ *  1. `syncReport`  — what the latest sync changed: the most timely,
+ *     "here's what just happened" context. On a first visit the host holds the
+ *     first import's report back until the next steps are closed.
+ *  2. `nextSteps`   — the first-visit card: check, choose a layout, download.
  *  3. `indexing`    — the one-time "Should search engines index your page?"
  *     ask, once the page is live and not yet indexable. Before the institution
  *     ask because listing REQUIRES indexing: the two are asked in the order
  *     they can apply, never together.
  *  4. `institution` — the one-time "List yourself under {institution}?" ask.
- *     Last, because it is a choice about a page that is already live: it waits
+ *     Late, because it is a choice about a page that is already live: it waits
  *     for everything about the CV itself. Its `active` flag is also false while
  *     the research-consent prompt or a freeze-request banner is on screen —
  *     those two are answered on their own terms and are NOT steps here (making
  *     them steps would hold the sync banner back for a whole session), so the
  *     editor folds them into this step's condition instead.
+ *  5. `digest`      — the one-time offer of the email updates. Last: it is
+ *     about coming back, so it waits for everything about this visit.
  */
 export const ONBOARDING_PRIORITY: readonly OnboardingStep[] = [
   "syncReport",
-  "coachmark",
+  "nextSteps",
   "indexing",
   "institution",
+  "digest",
 ];
 
 /** Each step is "active" when its own condition is met AND it isn't dismissed. */

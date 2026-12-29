@@ -10,6 +10,7 @@ import { toDataLink, withDataLinks, type RawDataLink } from "@/lib/canonical/dat
 import { logger } from "@/lib/log";
 import { isSoftwareItem } from "@/lib/canonical/softwareItem";
 import { fetchCrossrefTitleYear, type DoiTitleYear } from "@/lib/crossref/client";
+import { createPace } from "@/lib/crossref/pace";
 import {
   abstractOf,
   creditRolesOf,
@@ -25,13 +26,17 @@ import { fetchDataciteTitleYear } from "@/lib/datacite/client";
 import {
   fetchEuropePmcByDois,
   fetchEuropePmcDataLinks,
+  type EuropePmcRecord,
   type EuropePmcSearch,
 } from "@/lib/europepmc/client";
 import { ICITE_BATCH_SIZE, fetchIciteByPmids, type IciteRecord } from "@/lib/icite/client";
 import { fetchReplicationsForDois } from "@/lib/forrt/client";
 import { bareDoiInput } from "@/lib/openalex/client";
 import { fetchOpenCitationsCount } from "@/lib/opencitations/client";
-import { fetchSoftwareHeritageArchival } from "@/lib/softwareheritage/client";
+import {
+  fetchSoftwareHeritageArchival,
+  SOFTWARE_HERITAGE_BUDGET_MS,
+} from "@/lib/softwareheritage/client";
 import { fetchScietyEvaluations, type PublicEvaluation } from "@/lib/sciety/client";
 import { resolveInstitution, type RorOrg } from "@/lib/ror/client";
 import type { ResolvedAffiliation } from "@/lib/openalex/resolveAuthor";
@@ -57,9 +62,9 @@ const CONCURRENCY = 5;
 
 /**
  * Wall-clock budget for ONE per-work lookup pass (data links, OpenCitations,
- * Software Heritage, Sciety, iCite, retractions). A pass stops LAUNCHING lookups
- * once it has run this long — in-flight ones finish — and every target it did
- * not reach is left unstamped, so the rotation picks it up next sync. Without
+ * Sciety, iCite, retractions; Software Heritage has its own, shorter one). A pass stops
+ * LAUNCHING lookups once it has run this long — in-flight ones finish — and every target
+ * it did not reach is left unstamped, so the rotation picks it up next sync. Without
  * this, a single dead upstream (Europe PMC's `datalinks` endpoint hanging, 2026-09-07)
  * turned a ~10 s re-sync into a ~250 s one: the per-work timeouts bound each
  * call, not the pass.
@@ -189,21 +194,32 @@ const gapTargets = (cv: CanonicalCv): DoiTarget[] =>
  * Fill bibliographic gaps from Crossref for works that have a DOI but no journal
  * title. Bounded to {@link CROSSREF_MAX_ENRICH} lookups per call. Returns a new
  * CV (and the original, untouched, if nothing needed or could be enriched).
+ *
+ * The build starts each item afresh from OpenAlex, without what this pass filled in, so a
+ * work Crossref did not answer for keeps what it said for `previous`.
  */
 export async function enrichCvWithCrossref(
   cv: CanonicalCv,
   crossref: CrossrefLookup,
+  previous?: CanonicalCv | null,
 ): Promise<CanonicalCv> {
   const targets = gapTargets(cv);
   if (targets.length === 0) return cv;
 
   const works = await crossref.load(targets.map((t) => t.doi));
 
+  const filledBefore = new Map(
+    (previous?.sections ?? [])
+      .flatMap((s) => s.items)
+      .filter((it) => it.meta.enriched && it.csl)
+      .map((it) => [normDoi(it.csl?.DOI), it.csl as CrossrefGapFields]),
+  );
+
   // Index successful gap-fills by "section:item" for an immutable rebuild.
   const fills = new Map<string, CrossrefGapFields>();
   targets.forEach((t) => {
     const work = workFor(works, t.doi);
-    const supp = work && gapFieldsOf(work);
+    const supp = work === undefined ? filledBefore.get(normDoi(t.doi)) : work && gapFieldsOf(work);
     if (supp) fills.set(`${t.s}:${t.i}`, supp);
   });
   if (fills.size === 0) return cv;
@@ -574,25 +590,101 @@ async function fetchDataLinksUnderBreaker(
   return links;
 }
 
+/** What Europe PMC said about one work; `links` is null when that lookup did not complete. */
+interface EuropePmcAnswer {
+  links: RawDataLink[] | null;
+  record?: EuropePmcRecord;
+  searched: boolean;
+}
+
+/** The works Europe PMC was asked about, in the document's positions, with its answers. */
+export interface EuropePmcAnswers {
+  examined: DataLinkTarget[];
+  answers: EuropePmcAnswer[];
+}
+
 /**
- * What one work's records say, plus its one remaining request: Crossref's
- * relations and the Europe PMC search come from the pass's batched lookups; the
- * Europe PMC data-link list is fetched only when the record
+ * One work's search record plus its one remaining request: the Europe PMC data-link
+ * list is fetched only when the record
  * says the work HAS data (or when Europe PMC didn't answer but the work already
  * carries a PMID — then one direct data-links call is the only way to know).
  */
-async function lookupDataLinks(
+async function askAboutWork(
   t: DataLinkTarget,
-  works: CrossrefWorks,
   search: EuropePmcSearch,
   breaker: DataLinksBreaker,
-): Promise<DataLinkFinds> {
-  const work = workFor(works, t.doi);
+): Promise<EuropePmcAnswer> {
   const doi = normDoi(t.doi) ?? "";
   const record = search.records.get(doi);
   const pmid = record?.pmid ?? t.pmid;
   const tryEuropePmc = Boolean(pmid) && (record ? record.hasData !== false : true);
-  const europepmc = tryEuropePmc ? await fetchDataLinksUnderBreaker(pmid!, breaker) : [];
+  const links = tryEuropePmc ? await fetchDataLinksUnderBreaker(pmid!, breaker) : [];
+  return { links, record, searched: !search.unanswered.has(doi) };
+}
+
+/** Europe PMC's word on the works of one build. */
+export interface EuropePmcLookup {
+  /** The answers for `cv`'s works, asking only about those no earlier call asked about. */
+  ask: (cv: CanonicalCv) => Promise<EuropePmcAnswers>;
+}
+
+/** A work's answer depends on its DOI and on the PMID it falls back to. */
+const europePmcKey = (t: DataLinkTarget): string => `${normDoi(t.doi) ?? t.doi}|${t.pmid ?? ""}`;
+
+/**
+ * The Europe PMC half of {@link enrichCvWithDataLinks}: every request it makes, and
+ * nothing from Crossref. No DOI and PMID pair is asked about twice, not even one whose
+ * request failed, so a build can ask about a draft as soon as the works are known, then
+ * about its document. The calls share one budget, searches included, and one breaker: once
+ * the budget is spent nothing more is asked, and once the breaker is open only the
+ * searches still run. {@link DATA_LINKS_MAX_CHECK} holds for each call: works
+ * asked about for the draft can fall outside the document's. Call it again only once the
+ * last call has settled. Fail-soft: it never rejects.
+ */
+export function createEuropePmcLookup(): EuropePmcLookup {
+  const held = new Map<string, EuropePmcAnswer>();
+  const breaker: DataLinksBreaker = { consecutiveFailures: 0, open: false, skipped: 0 };
+  let budgetMs = ENRICH_PASS_BUDGET_MS;
+
+  async function askAbout(targets: readonly DataLinkTarget[]): Promise<void> {
+    const startedAt = Date.now();
+    const search = await fetchEuropePmcByDois(targets.map((t) => t.doi));
+    const wasOpen = breaker.open;
+    const { examined, results } = await mapWithinBudget(
+      "dataLinks",
+      targets,
+      (t) => askAboutWork(t, search, breaker),
+      CONCURRENCY,
+      Math.max(0, budgetMs - (Date.now() - startedAt)),
+    );
+    budgetMs -= Date.now() - startedAt;
+    examined.forEach((t, i) => held.set(europePmcKey(t), results[i]!));
+    if (breaker.open && !wasOpen) {
+      logger.warn("europepmc.datalinks_circuit_open", {
+        consecutiveFailures: DATA_LINKS_BREAKER_THRESHOLD,
+        skipped: breaker.skipped,
+        examined: examined.length,
+      });
+    }
+  }
+
+  return {
+    async ask(cv) {
+      const targets = dataLinkTargets(cv);
+      const missing = new Map(targets.map((t) => [europePmcKey(t), t]));
+      for (const key of held.keys()) missing.delete(key);
+      if (missing.size > 0 && budgetMs > 0) await askAbout([...missing.values()]);
+      const examined = targets.filter((t) => held.has(europePmcKey(t)));
+      return { examined, answers: examined.map((t) => held.get(europePmcKey(t))!) };
+    },
+  };
+}
+
+/** Both sources' word on one work: Europe PMC's links, then Crossref's relations. */
+function dataLinkFinds(
+  { links: europepmc, record, searched }: EuropePmcAnswer,
+  work: ReturnType<typeof workFor>,
+): DataLinkFinds {
   const links: DataLink[] = [];
   for (const raw of [...(europepmc ?? []), ...(work ? dataLinksOf(work) : [])]) {
     const link = toDataLink(raw);
@@ -602,7 +694,7 @@ async function lookupDataLinks(
     links,
     pmid: record?.pmid,
     hasData: record?.hasData,
-    complete: europepmc !== null && work !== undefined && !search.unanswered.has(doi),
+    complete: europepmc !== null && work !== undefined && searched,
   };
 }
 
@@ -612,7 +704,7 @@ async function lookupDataLinks(
  * accessions, gated on its `hasData` flag) and Crossref's supplement/part
  * relations. Also records Europe PMC's `hasData` as `meta.hasDataStatement` and
  * back-fills a missing `meta.pmid` from the DOI match (which the iCite RCR pass
- * then benefits from). Bounded to {@link DATA_LINKS_MAX_CHECK} works per sync,
+ * then benefits from). Bounded to {@link DATA_LINKS_MAX_CHECK} works per document,
  * concurrency-limited, fail-soft and immutable — new finds merge with the
  * carried links; a miss never removes one.
  *
@@ -637,30 +729,24 @@ async function lookupDataLinks(
  * (`meta.dataLinksTriedAt`), which is what the rotation orders on: without that,
  * a work failing on every call would hold the head of the queue for ever and the
  * tail would never be reached (the failure that stalled the OA.Works pass).
+ *
+ * `europePmc` is an {@link EuropePmcLookup}'s answer when it was asked for earlier, for
+ * this document or for one with the same items at the same positions.
  */
 export async function enrichCvWithDataLinks(
   cv: CanonicalCv,
   crossref: CrossrefLookup,
   now: string = new Date().toISOString(),
+  europePmc: Promise<EuropePmcAnswers> = createEuropePmcLookup().ask(cv),
 ): Promise<CanonicalCv> {
-  const targets = dataLinkTargets(cv);
-  if (targets.length === 0) return cv;
+  const { examined, answers } = await europePmc;
+  if (examined.length === 0) return cv;
 
-  const dois = targets.map((t) => t.doi);
-  const [works, search] = await Promise.all([crossref.load(dois), fetchEuropePmcByDois(dois)]);
-  const breaker: DataLinksBreaker = { consecutiveFailures: 0, open: false, skipped: 0 };
-  const { examined, results: finds } = await mapWithinBudget("dataLinks", targets, (t) =>
-    lookupDataLinks(t, works, search, breaker),
-  );
-  if (breaker.open) {
-    logger.warn("europepmc.datalinks_circuit_open", {
-      consecutiveFailures: DATA_LINKS_BREAKER_THRESHOLD,
-      skipped: breaker.skipped,
-      examined: examined.length,
-    });
-  }
+  const works = await crossref.load(examined.map((t) => t.doi));
   const byPos = new Map<string, DataLinkFinds>();
-  examined.forEach((t, idx) => byPos.set(`${t.s}:${t.i}`, finds[idx]!));
+  examined.forEach((t, idx) =>
+    byPos.set(posKey(t), dataLinkFinds(answers[idx]!, workFor(works, t.doi))),
+  );
 
   let changed = false;
   const sections = cv.sections.map((section, s) => ({
@@ -788,6 +874,57 @@ export async function enrichCvWithForrtReplications(cv: CanonicalCv): Promise<Ca
 
 const OPENCITATIONS_MAX_ENRICH = 100;
 
+function openCitationsTargets(cv: CanonicalCv): Array<RotationTarget & { doi: string }> {
+  const candidates: Array<RotationTarget & { doi: string }> = [];
+  cv.sections.forEach((section, s) => {
+    section.items.forEach((item, i) => {
+      const doi = item.csl?.DOI;
+      if (doi && !isHidden(item)) {
+        candidates.push({ s, i, doi, checkedAt: item.meta.openCitationsCheckedAt });
+      }
+    });
+  });
+  return rotationQueue(candidates, OPENCITATIONS_MAX_ENRICH);
+}
+
+/** The DOIs {@link enrichCvWithOpenCitations} would ask about for this document. */
+export const openCitationsDois = (cv: CanonicalCv): string[] =>
+  openCitationsTargets(cv).map((t) => t.doi);
+
+/** The OpenCitations counts of one build. */
+export interface OpenCitationsCounts {
+  /** Each DOI's count, or null for none; a DOI the budget left unasked is absent. */
+  ask: (dois: readonly string[]) => Promise<ReadonlyMap<string, number | null>>;
+}
+
+/**
+ * Counts that can be asked for before the document that needs them is built: each DOI
+ * is requested once, and every `ask` draws on ONE pass budget, so asking twice cannot
+ * wait twice for a dead upstream. Ask again only once the previous `ask` has settled.
+ */
+export function createOpenCitationsCounts(): OpenCitationsCounts {
+  const held = new Map<string, number | null>();
+  let budgetMs = ENRICH_PASS_BUDGET_MS;
+  return {
+    async ask(dois) {
+      const missing = [...new Set(dois)].filter((doi) => !held.has(doi));
+      if (missing.length > 0) {
+        const startedAt = Date.now();
+        const { examined, results } = await mapWithinBudget(
+          "openCitations",
+          missing,
+          fetchOpenCitationsCount,
+          CONCURRENCY,
+          budgetMs,
+        );
+        budgetMs -= Date.now() - startedAt;
+        examined.forEach((doi, i) => held.set(doi, results[i] ?? null));
+      }
+      return held;
+    },
+  };
+}
+
 /**
  * Fold an OpenCitations citation count onto DOI-bearing, non-hidden works
  * (`meta.citedByOpenCitations`) — an independently-computed count alongside
@@ -804,27 +941,18 @@ const OPENCITATIONS_MAX_ENRICH = 100;
 export async function enrichCvWithOpenCitations(
   cv: CanonicalCv,
   now: string = new Date().toISOString(),
+  counts: OpenCitationsCounts = createOpenCitationsCounts(),
 ): Promise<CanonicalCv> {
-  const candidates: Array<RotationTarget & { doi: string }> = [];
-  cv.sections.forEach((section, s) => {
-    section.items.forEach((item, i) => {
-      const doi = item.csl?.DOI;
-      if (doi && !isHidden(item)) {
-        candidates.push({ s, i, doi, checkedAt: item.meta.openCitationsCheckedAt });
-      }
-    });
-  });
-  const targets = rotationQueue(candidates, OPENCITATIONS_MAX_ENRICH);
+  const targets = openCitationsTargets(cv);
   if (targets.length === 0) return cv;
 
-  const { examined, results: fetched } = await mapWithinBudget("openCitations", targets, (t) =>
-    fetchOpenCitationsCount(t.doi),
-  );
+  const held = await counts.ask(targets.map((t) => t.doi));
+  const examined = targets.filter((t) => held.has(t.doi));
   const hits = new Map<string, Partial<CvItem["meta"]>>();
-  examined.forEach((t, idx) => {
-    const count = fetched[idx];
-    if (count !== null && count !== undefined) hits.set(posKey(t), { citedByOpenCitations: count });
-  });
+  for (const t of examined) {
+    const count = held.get(t.doi);
+    if (typeof count === "number") hits.set(posKey(t), { citedByOpenCitations: count });
+  }
   const sections = applyPass(cv, examined, hits, { openCitationsCheckedAt: now });
   return {
     ...cv,
@@ -846,9 +974,13 @@ const SOFTWARE_HERITAGE_SECTIONS = new Set<CvSection["type"]>(["software", "data
  * section, or a software-typed item still filed under Datasets) that carry a
  * source-repository URL (`meta.repositoryUrl`) and aren't already flagged
  * archived (an archived repository stays archived, so it leaves the queue).
- * Bounded to {@link SOFTWARE_HERITAGE_MAX_ENRICH} lookups per sync,
+ * Bounded to {@link SOFTWARE_HERITAGE_MAX_ENRICH} lookups and
+ * {@link SOFTWARE_HERITAGE_BUDGET_MS} per sync, lookups under way included,
  * concurrency-limited, fail-soft (a 404 "not archived" is not an error) and
- * immutable. Every examined item is stamped `meta.swhCheckedAt` (hit or miss)
+ * immutable. A repository several items share is asked about once, and a rate limit
+ * ends the pass, leaving what was not asked about unstamped. Every item asked about
+ * is stamped `meta.swhCheckedAt` (hit, miss, refusal or no answer in time: one refused
+ * at every sync must not hold the head of the queue)
  * and the build carries it, so the budget rotates never-checked-first, then
  * oldest-checked ({@link rotationQueue}) and a newly-archived repo still picks
  * up its SWHID on a later turn. Returns the original CV untouched only when
@@ -872,13 +1004,28 @@ export async function enrichCvWithSoftwareHeritage(
   const targets = rotationQueue(candidates, SOFTWARE_HERITAGE_MAX_ENRICH);
   if (targets.length === 0) return cv;
 
-  const { examined, results: fetched } = await mapWithinBudget("softwareHeritage", targets, (t) =>
-    fetchSoftwareHeritageArchival(t.url),
+  const deadline = Date.now() + SOFTWARE_HERITAGE_BUDGET_MS;
+  const asked = new Map<string, ReturnType<typeof fetchSoftwareHeritageArchival>>();
+  let rateLimited = false;
+  const { examined: reached, results: fetched } = await mapWithinBudget(
+    "softwareHeritage",
+    targets,
+    async ({ url }) => {
+      if (rateLimited && !asked.has(url)) return "not-asked";
+      const lookup = asked.get(url) ?? fetchSoftwareHeritageArchival(url, deadline);
+      asked.set(url, lookup);
+      const result = await lookup;
+      if (result === "rate-limited") rateLimited = true;
+      return result;
+    },
+    CONCURRENCY,
+    SOFTWARE_HERITAGE_BUDGET_MS,
   );
+  const examined = reached.filter((_, idx) => fetched[idx] !== "not-asked");
   const hits = new Map<string, Partial<CvItem["meta"]>>();
-  examined.forEach((t, idx) => {
+  reached.forEach((t, idx) => {
     const result = fetched[idx];
-    if (result) {
+    if (result && typeof result === "object") {
       hits.set(posKey(t), {
         swhid: result.swhid,
         ...(result.archivedAt ? { swhArchivedAt: result.archivedAt } : {}),
@@ -1058,12 +1205,18 @@ export function withRorProvenance(cv: CanonicalCv): CanonicalCv {
 // ─── Supervision records: thesis DOI gap-fill + institution ROR ───────────────
 
 const SUPERVISION_MAX_ENRICH = 20;
+/** Crossref allows its polite pool 3 single records at a time. */
+const SUPERVISION_CONCURRENCY = 3;
 
 type ThesisLookup = DoiTitleYear & { source: "crossref" | "datacite" };
 
 /** A thesis DOI lookup: Crossref first, then DataCite (repository-minted DOIs). */
-async function fetchThesisTitleYear(doi: string, mailto: string): Promise<ThesisLookup | null> {
-  const cr = await fetchCrossrefTitleYear(doi, mailto);
+async function fetchThesisTitleYear(
+  doi: string,
+  mailto: string,
+  pace: () => Promise<void>,
+): Promise<ThesisLookup | null> {
+  const cr = await fetchCrossrefTitleYear(doi, mailto, pace);
   if (cr) return { ...cr, source: "crossref" };
   const dc = await fetchDataciteTitleYear(doi);
   return dc ? { ...dc, source: "datacite" } : null;
@@ -1099,8 +1252,9 @@ export async function enrichCvWithSupervision(
     .slice(0, SUPERVISION_MAX_ENRICH);
   if (targets.length === 0) return cv;
 
-  const results = await mapBounded(targets, CONCURRENCY, async ({ it }) => ({
-    thesis: needsThesis(it) ? await fetchThesisTitleYear(it.meta.thesisDoi!, mailto) : null,
+  const pace = createPace();
+  const results = await mapBounded(targets, SUPERVISION_CONCURRENCY, async ({ it }) => ({
+    thesis: needsThesis(it) ? await fetchThesisTitleYear(it.meta.thesisDoi!, mailto, pace) : null,
     ror: needsRor(it) ? await resolveInstitution(it.meta.institution!.trim()) : null,
   }));
 

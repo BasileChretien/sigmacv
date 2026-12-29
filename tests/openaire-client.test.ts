@@ -8,8 +8,15 @@ import { fetchOpenaireOutputs } from "@/lib/openaire/client";
 
 const ORCID = "0000-0002-7483-2489";
 
+/** An author as the v3 answer carries one, with how sure OpenAIRE is of the iD. */
+const author = (value: string, scheme: string) => ({
+  fullName: "A. Person",
+  pid: { id: { scheme, value }, provenance: null },
+});
+const CONFIRMED = [author(ORCID, "orcid")];
+
 function dataset(id: string, fields: Record<string, unknown>): Record<string, unknown> {
-  return { id, type: "dataset", ...fields };
+  return { id, type: "dataset", authors: CONFIRMED, ...fields };
 }
 
 beforeEach(() => {
@@ -29,7 +36,7 @@ describe("fetchOpenaireOutputs", () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
-  it("fetches datasets + software by authorOrcid, maps + dedups by id", async () => {
+  it("fetches datasets + software by authorId on the v3 address, maps + dedups by id", async () => {
     const urls: string[] = [];
     vi.stubGlobal(
       "fetch",
@@ -53,7 +60,7 @@ describe("fetchOpenaireOutputs", () => {
                   pids: [{ scheme: "handle", value: "11234/x" }],
                 }),
                 null, // non-object element → mapProduct returns null
-                { id: 999, type: "dataset", mainTitle: "Numeric id" }, // non-string id → null
+                dataset(999 as unknown as string, { mainTitle: "Numeric id" }), // non-string id → null
                 dataset("oa::5", { mainTitle: "No pids field" }), // pids missing → non-array branch
               ]
             : type === "software"
@@ -62,6 +69,7 @@ describe("fetchOpenaireOutputs", () => {
                     id: "oa::3",
                     mainTitle: "My research tool",
                     type: "software",
+                    authors: CONFIRMED,
                     publicationDate: "2023-01-15",
                     publisher: "GitHub",
                     pids: [{ scheme: "doi", value: "10.5281/zenodo.999" }],
@@ -73,10 +81,11 @@ describe("fetchOpenaireOutputs", () => {
     );
 
     const out = await fetchOpenaireOutputs(`https://orcid.org/${ORCID}`);
-    expect(
-      urls.some((u) => u.includes("authorOrcid=0000-0002-7483-2489") && u.includes("type=dataset")),
-    ).toBe(true);
-    expect(urls.some((u) => u.includes("type=software"))).toBe(true);
+    const base = "https://api.openaire.eu/graph/v3/research-products";
+    expect(urls.sort()).toEqual([
+      `${base}?authorId=${ORCID}&type=dataset&pageSize=100`,
+      `${base}?authorId=${ORCID}&type=software&pageSize=100`,
+    ]);
     expect(out).toEqual([
       {
         openaireId: "oa::1",
@@ -113,6 +122,63 @@ describe("fetchOpenaireOutputs", () => {
     ]);
   });
 
+  it("keeps only the products whose iD OpenAIRE holds as confirmed", async () => {
+    // v3 also matches an iD read in another source's metadata ("orcid_pending"), which
+    // v1 did not: 457 datasets on ORCID's own example iD.
+    const other = author("0000-0001-5109-3700", "orcid");
+    const results = [
+      dataset("oa::pending", { mainTitle: "P", authors: [author(ORCID, "orcid_pending")] }),
+      dataset("oa::someone-else", {
+        mainTitle: "S",
+        authors: [other, author(ORCID, "orcid_pending")],
+      }),
+      dataset("oa::no-authors", { mainTitle: "N", authors: null }),
+      dataset("oa::no-pid", { mainTitle: "Q", authors: [{ fullName: "X", pid: null }, null] }),
+      dataset("oa::kept", { mainTitle: "K", authors: [other, author(ORCID, "orcid")] }),
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: unknown) => {
+        const type = new URL(String(url)).searchParams.get("type");
+        return new Response(JSON.stringify({ results: type === "dataset" ? results : [] }));
+      }),
+    );
+    expect((await fetchOpenaireOutputs(ORCID)).map((o) => o.openaireId)).toEqual(["oa::kept"]);
+  });
+
+  /** The client's answer when the dataset search answers `body` and software nothing. */
+  async function askedForDatasets(body: Record<string, unknown>) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: unknown) => {
+        const type = new URL(String(url)).searchParams.get("type");
+        return new Response(JSON.stringify(type === "dataset" ? body : { results: [] }));
+      }),
+    );
+    const onFailure = vi.fn();
+    const ids = (await fetchOpenaireOutputs(ORCID, onFailure)).map((o) => o.openaireId);
+    return { ids, reported: onFailure.mock.calls.length };
+  }
+
+  it("reports a list cut at the page size as incomplete, and still returns what it holds", async () => {
+    // A confirmed product may be on the page not read: its stored entry must be kept.
+    const results = [dataset("oa::1", { mainTitle: "One" })];
+    expect(await askedForDatasets({ header: { numFound: 101 }, results })).toEqual({
+      ids: ["oa::1"],
+      reported: 1,
+    });
+    expect(await askedForDatasets({ header: { numFound: 1 }, results })).toEqual({
+      ids: ["oa::1"],
+      reported: 0,
+    });
+  });
+
+  it("reports an answer whose authors it cannot read, instead of taking it for an empty list", async () => {
+    const authors = [{ fullName: "A. Person", pid: { scheme: "orcid", value: ORCID } }];
+    const results = [dataset("oa::1", { mainTitle: "One", authors })];
+    expect(await askedForDatasets({ results })).toEqual({ ids: [], reported: 1 });
+  });
+
   it("still returns software results when the dataset fetch fails to parse", async () => {
     // A dataset HTML error page → JSON.parse throws inside fetchOutputsOfType.
     // With per-fetch isolation, the (valid) software results must still survive
@@ -124,7 +190,15 @@ describe("fetchOpenaireOutputs", () => {
         if (type === "dataset") return new Response("<html>503</html>", { status: 200 });
         return new Response(
           JSON.stringify({
-            results: [{ id: "oa::sw", type: "software", mainTitle: "Survives", pids: [] }],
+            results: [
+              {
+                id: "oa::sw",
+                type: "software",
+                authors: CONFIRMED,
+                mainTitle: "Survives",
+                pids: [],
+              },
+            ],
           }),
           { status: 200 },
         );

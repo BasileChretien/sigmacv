@@ -19,6 +19,9 @@ import { migrateSoftwareSection } from "./migrateSoftware";
 
 export const CANONICAL_SCHEMA_VERSION = 2 as const;
 
+/** How many sections one document may hold. */
+export const MAX_CV_SECTIONS = 60;
+
 /**
  * Licenses offered for the whole-CV reuse statement (`display.cvLicense`) and
  * the human/URL mapping in `license.ts`. "none" + "all-rights-reserved" are the
@@ -890,6 +893,12 @@ const CvItemSchema = z.object({
      * the "peer-reviewed only" display filter. Undefined for non-citation items.
      */
     peerReviewed: z.boolean().optional(),
+    /**
+     * Ids of the entries this one replaced in the sync that built it: the same deposit,
+     * from another source or under another version's DOI. An edit the owner made to one of them during that sync is
+     * carried over by it (`mergeEdits.ts`). Gone once that source answers again; never public.
+     */
+    replaces: z.array(z.string()).optional(),
     /** True when this item's metadata was gap-filled from Crossref (source display). */
     enriched: z.boolean().optional(),
     /**
@@ -1012,7 +1021,7 @@ const CvItemSchema = z.object({
     swhArchivedAt: z.string().max(64).optional(),
     /**
      * ISO timestamp of the last Software Heritage lookup for this item, set on a
-     * hit or a "not archived" miss (rotation sentinel for
+     * hit, a "not archived" miss, a refusal or no answer (rotation sentinel for
      * `enrichCvWithSoftwareHeritage`, same scheme as {@link iciteCheckedAt}).
      * Carried across re-sync.
      */
@@ -2242,7 +2251,7 @@ export const CanonicalCvSchema = z.object({
   display: DisplayChoicesSchema,
   // Bounded — a CV has at most a few dozen section types; the cap blocks a
   // crafted document with thousands of sections from amplifying render cost.
-  sections: z.array(CvSectionSchema).max(60),
+  sections: z.array(CvSectionSchema).max(MAX_CV_SECTIONS),
   /** Saved named view-presets (optional; back-compat: old docs have none). */
   presets: z.array(CvPresetSchema).max(20).default([]),
   /**

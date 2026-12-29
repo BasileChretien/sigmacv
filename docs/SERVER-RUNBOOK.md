@@ -18,11 +18,11 @@ Checks presence/format/length only — never echoes secret values.
 ```bash
 cd ~/sigmacv
 for v in POSTGRES_PASSWORD AUTH_SECRET AUTH_URL SITE_ADDRESS \
-         ORCID_CLIENT_ID ORCID_CLIENT_SECRET ORCID_ENVIRONMENT \
+         WWW_ADDRESS ORCID_CLIENT_ID ORCID_CLIENT_SECRET ORCID_ENVIRONMENT \
          OPENALEX_MAILTO RESYNC_SECRET RATE_LIMIT_PERSIST; do
   val=$(grep -E "^${v}=" .env | head -1 | cut -d= -f2- | tr -d '"' )
   case "$v" in
-    AUTH_URL|SITE_ADDRESS|ORCID_ENVIRONMENT|OPENALEX_MAILTO|RATE_LIMIT_PERSIST|ORCID_CLIENT_ID)
+    AUTH_URL|SITE_ADDRESS|WWW_ADDRESS|ORCID_ENVIRONMENT|OPENALEX_MAILTO|RATE_LIMIT_PERSIST|ORCID_CLIENT_ID)
       echo "$v = ${val:-<UNSET>}" ;;
     *)
       echo "$v length = ${#val}" ;;
@@ -38,6 +38,7 @@ done
 | `AUTH_SECRET length`         | ≥ 44 (output of `openssl rand -base64 33`); **must be ≥ 32** or `env.ts` refuses to boot |
 | `AUTH_URL`                   | `https://sigmacv.org` — **https**, no trailing slash, host = ORCID redirect-URI host     |
 | `SITE_ADDRESS`               | `sigmacv.org`                                                                            |
+| `WWW_ADDRESS`                | `www.sigmacv.org` (redirects to `SITE_ADDRESS`; unset = no www)                          |
 | `ORCID_CLIENT_ID`            | `APP-…` (a **production** ORCID app, not sandbox)                                        |
 | `ORCID_CLIENT_SECRET length` | 36 (UUID)                                                                                |
 | `ORCID_ENVIRONMENT`          | `production` ← compose defaults to `sandbox` if unset, so this MUST be explicit          |
@@ -691,13 +692,14 @@ exist. Target **RTO ≈ 2–3 hours**, **RPO ≤ 24 h** (nightly dump).
 Rebuild recipe (assumes the offsite backup and this repo are reachable):
 
 1. **Provision** a new Hetzner VPS (same region), point DNS `sigmacv.org` (+
-   `plausible.` subdomain) at the new IP. Caddy re-issues TLS automatically
+   `www.` and `plausible.` subdomains) at the new IP. Caddy re-issues TLS automatically
    once DNS resolves.
 2. **Harden** (same as the original: §4) — create user, SSH keys only,
    fail2ban, ufw (22/80/443), unattended-upgrades.
 3. **Install Docker + compose plugin**, `git clone` the repo into `~/sigmacv`.
 4. **Recreate `.env`** from the password manager (it is never in git):
-   `POSTGRES_PASSWORD`, `AUTH_SECRET`, `AUTH_URL`, ORCID prod credentials,
+   `POSTGRES_PASSWORD`, `AUTH_SECRET`, `AUTH_URL`, `SITE_ADDRESS`,
+   `WWW_ADDRESS`, ORCID prod credentials,
    `OPENALEX_MAILTO`, `RATE_LIMIT_PERSIST=true`, analytics secrets.
 5. `docker compose up -d --build`, then `npm run db:migrate` path (fresh DB →
    migration history applies, including `Cv.lastSyncReport`).
@@ -706,7 +708,8 @@ Rebuild recipe (assumes the offsite backup and this repo are reachable):
 7. **Re-import reference data**: `npm run oep:import` (§3); ICTRP only if the
    WHO agreement is active.
 8. **Verify**: sign in with ORCID, load `/cv`, export a PDF, check `/p/<slug>`
-   of a published CV, confirm Plausible ingests, re-enable the backup cron +
+   of a published CV, check that `https://www.sigmacv.org` redirects,
+   confirm Plausible ingests, re-enable the backup cron +
    offsite `rclone` job and the auto-deploy cron (§10), and confirm UptimeRobot
    goes green.
 

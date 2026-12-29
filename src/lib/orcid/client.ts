@@ -224,12 +224,14 @@ function verifiedFields(source: any): { verified?: true; verifiedBy?: string } {
  * shape: affiliation-group[].summaries[].<summaryKey> with organization +
  * role-title + department + dates + put-code. Covers employments, educations,
  * qualifications, distinctions, memberships, services, invited-positions.
- * Fails soft → [].
+ * Fails soft → []. Here and in the functions below, `onFailure` is called when ORCID
+ * did not answer, which the empty list alone cannot tell from an empty record.
  */
 async function fetchOrcidAffiliations(
   orcid: string,
   path: string,
   summaryKey: string,
+  onFailure?: () => void,
 ): Promise<OrcidPosition[]> {
   try {
     const data = await orcidGet<any>(orcid, path);
@@ -255,41 +257,57 @@ async function fetchOrcidAffiliations(
     return out;
   } catch (err) {
     logger.warn("orcid.affiliations_fetch_failed", { path, err });
+    onFailure?.();
     return [];
   }
 }
 
 /** PUBLIC employment history (fails soft → []). */
-export function fetchOrcidPositions(orcid: string): Promise<OrcidPosition[]> {
-  return fetchOrcidAffiliations(orcid, "employments", "employment-summary");
+export function fetchOrcidPositions(
+  orcid: string,
+  onFailure?: () => void,
+): Promise<OrcidPosition[]> {
+  return fetchOrcidAffiliations(orcid, "employments", "employment-summary", onFailure);
 }
 
 /** PUBLIC education + qualification records. */
-export async function fetchOrcidEducation(orcid: string): Promise<OrcidPosition[]> {
+export async function fetchOrcidEducation(
+  orcid: string,
+  onFailure?: () => void,
+): Promise<OrcidPosition[]> {
   const [edu, quals] = await Promise.all([
-    fetchOrcidAffiliations(orcid, "educations", "education-summary"),
-    fetchOrcidAffiliations(orcid, "qualifications", "qualification-summary"),
+    fetchOrcidAffiliations(orcid, "educations", "education-summary", onFailure),
+    fetchOrcidAffiliations(orcid, "qualifications", "qualification-summary", onFailure),
   ]);
   return [...edu, ...quals];
 }
 
 /** PUBLIC awards / distinctions. */
-export function fetchOrcidDistinctions(orcid: string): Promise<OrcidPosition[]> {
-  return fetchOrcidAffiliations(orcid, "distinctions", "distinction-summary");
+export function fetchOrcidDistinctions(
+  orcid: string,
+  onFailure?: () => void,
+): Promise<OrcidPosition[]> {
+  return fetchOrcidAffiliations(orcid, "distinctions", "distinction-summary", onFailure);
 }
 
 /** PUBLIC memberships + service roles. */
-export async function fetchOrcidService(orcid: string): Promise<OrcidPosition[]> {
+export async function fetchOrcidService(
+  orcid: string,
+  onFailure?: () => void,
+): Promise<OrcidPosition[]> {
   const [memberships, services] = await Promise.all([
-    fetchOrcidAffiliations(orcid, "memberships", "membership-summary"),
-    fetchOrcidAffiliations(orcid, "services", "service-summary"),
+    fetchOrcidAffiliations(orcid, "memberships", "membership-summary", onFailure),
+    fetchOrcidAffiliations(orcid, "services", "service-summary", onFailure),
   ]);
   return [...memberships, ...services];
 }
 
 /** PUBLIC invited positions (visiting roles etc.). */
-export function fetchOrcidInvitedPositions(orcid: string): Promise<OrcidPosition[]> {
-  return fetchOrcidAffiliations(orcid, "invited-positions", "invited-position-summary");
+export function fetchOrcidInvitedPositions(
+  orcid: string,
+  onFailure?: () => void,
+): Promise<OrcidPosition[]> {
+  return fetchOrcidAffiliations(orcid, "invited-positions", "invited-position-summary", onFailure);
 }
 
 /**
@@ -314,7 +332,10 @@ function issnFromGroupId(value: unknown): string | undefined {
   return v && /^issn:/i.test(v) ? v.slice(5).trim() : undefined;
 }
 
-export async function fetchOrcidPeerReviews(orcid: string): Promise<OrcidPeerReviewGroup[]> {
+export async function fetchOrcidPeerReviews(
+  orcid: string,
+  onFailure?: () => void,
+): Promise<OrcidPeerReviewGroup[]> {
   try {
     const data = await orcidGet<any>(orcid, "peer-reviews");
     const out: OrcidPeerReviewGroup[] = [];
@@ -345,6 +366,7 @@ export async function fetchOrcidPeerReviews(orcid: string): Promise<OrcidPeerRev
     return out.sort((a, b) => b.count - a.count);
   } catch (err) {
     logger.warn("orcid.peer_reviews_fetch_failed", { err });
+    onFailure?.();
     return [];
   }
 }
@@ -409,11 +431,15 @@ function doisFromExternalIds(extIds: any): string[] {
  */
 export type OrcidWorksPayload = unknown;
 
-export async function fetchOrcidWorks(orcid: string): Promise<OrcidWorksPayload> {
+export async function fetchOrcidWorks(
+  orcid: string,
+  onFailure?: () => void,
+): Promise<OrcidWorksPayload> {
   try {
     return await orcidGet<unknown>(orcid, "works");
   } catch (err) {
     logger.warn("orcid.works_fetch_failed", { err });
+    onFailure?.();
     return null;
   }
 }
@@ -549,7 +575,10 @@ export async function fetchOrcidPatents(
 }
 
 /** Fetch the user's PUBLIC funding/grants from ORCID (fails soft → []). */
-export async function fetchOrcidFundings(orcid: string): Promise<OrcidFunding[]> {
+export async function fetchOrcidFundings(
+  orcid: string,
+  onFailure?: () => void,
+): Promise<OrcidFunding[]> {
   try {
     const data = await orcidGet<any>(orcid, "fundings");
     const out: OrcidFunding[] = [];
@@ -573,6 +602,7 @@ export async function fetchOrcidFundings(orcid: string): Promise<OrcidFunding[]>
     return out;
   } catch (err) {
     logger.warn("orcid.fundings_fetch_failed", { err });
+    onFailure?.();
     return [];
   }
 }

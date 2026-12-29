@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   eventCount: vi.fn(),
   snapshotFindMany: vi.fn(),
   consentRecordFindMany: vi.fn(),
+  lateAnswerFindUnique: vi.fn(),
   enforceRateLimit: vi.fn(),
 }));
 
@@ -32,6 +33,7 @@ vi.mock("@/lib/db", () => ({
     researchEvent: { findMany: mocks.eventFindMany, count: mocks.eventCount },
     cvSnapshot: { findMany: mocks.snapshotFindMany },
     researchConsentRecord: { findMany: mocks.consentRecordFindMany },
+    lateDataciteAnswer: { findUnique: mocks.lateAnswerFindUnique },
   },
 }));
 vi.mock("@/lib/rateLimitStore", () => ({ enforceRateLimit: mocks.enforceRateLimit }));
@@ -99,6 +101,8 @@ describe("GET /api/account/export (GDPR / APPI data export)", () => {
       "researchConsentVersion",
       "digestOptIn",
       "digestSentAt",
+      "digestPendingIds",
+      "digestKnownIds",
       "contactEmail",
       "contactEmailVerifiedAt",
       "image",
@@ -107,6 +111,14 @@ describe("GET /api/account/export (GDPR / APPI data export)", () => {
     ]) {
       expect(body.user, key).toHaveProperty(key);
     }
+  });
+
+  it("includes the DataCite answer waiting for the next sync", async () => {
+    const answer = { orcid: "0000-0002-1825-0097", outputs: [{ doi: "10.5281/zenodo.1" }] };
+    mocks.lateAnswerFindUnique.mockResolvedValue(answer);
+    const body = (await (await GET()).json()) as { lateDataciteAnswer: unknown };
+    expect(body.lateDataciteAnswer).toEqual(answer);
+    expect(mocks.lateAnswerFindUnique.mock.calls[0]![0]).toMatchObject({ where: { userId: "u1" } });
   });
 
   it("includes the electronic consent record of study 2026-0310, minimal and oldest first", async () => {

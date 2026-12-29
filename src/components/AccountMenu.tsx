@@ -4,6 +4,7 @@ import { t } from "@/lib/i18n";
 import { researchPanelStrings } from "@/lib/i18n/researchPanel";
 import Popover from "./Popover";
 import AccountControls from "./AccountControls";
+import type { DigestSettings } from "./DigestAddress";
 
 interface AccountMenuProps {
   userName: string;
@@ -15,6 +16,7 @@ interface AccountMenuProps {
   digestContactEmail?: string | null;
   digestContactEmailVerified?: boolean;
   accountEmail?: string | null;
+  onDigestChange?: (next: DigestSettings) => void;
   signOutAction: () => Promise<void>;
 }
 
@@ -45,12 +47,12 @@ export default function AccountMenu({
     <Popover
       locale={locale}
       triggerClassName="menu-trigger account-trigger"
-      triggerAriaLabel={userName}
       trigger={
         <>
-          <span className="avatar" aria-hidden="true">
-            {initials(userName)}
-          </span>
+          {/* The initials are the visible label, so they belong in the button's name
+              (WCAG 2.5.3), with the full name after them for screen readers. */}
+          <span className="avatar">{initials(userName)}</span>{" "}
+          <span className="visually-hidden">{userName}</span>
           <span className="caret" aria-hidden="true">
             ▾
           </span>

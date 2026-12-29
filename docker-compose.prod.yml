@@ -135,6 +135,9 @@ services:
       # Your domain (e.g. cv.example.org) → automatic Let's Encrypt TLS.
       # Leave as :80 only for IP/plain-HTTP testing (ORCID login won't work then).
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+      # Optional: www.<your domain>, redirected to SITE_ADDRESS, which must then be a
+      # plain domain. Internal-only port (dormant) until set.
+      WWW_ADDRESS: ${WWW_ADDRESS:-:8084}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

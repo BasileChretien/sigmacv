@@ -26,7 +26,7 @@ export const PDF_PAGE_MARGIN = {
 } as const;
 
 /** Thrown when the concurrent-render slots are full; the route maps it to 503. */
-export class PdfBusyError extends Error {
+class PdfBusyError extends Error {
   constructor() {
     super("PDF renderer is busy — please try again in a moment.");
     this.name = "PdfBusyError";

@@ -51,7 +51,7 @@ const WORK_SELECT = [
   // OpenAlex replaced the old `grants` field with `awards` (award number + funder
   // id/name). Used to attach funder identifiers to a user's own ORCID grants
   // (build.ts `indexFundersByAward`) and stored per work as `meta.funders` for a
-  // later funder join (build.ts `workFunders`), never as a standalone source.
+  // later funder join (`workFunders` in canonical/builders/workFunders.ts), never as a standalone source.
   "awards",
   // Primary research topic (field + domain), reduced and stored on the item for the
   // misattribution heuristic's cross-domain check. Rides the existing request (no

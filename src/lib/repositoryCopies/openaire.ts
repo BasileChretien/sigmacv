@@ -1,3 +1,4 @@
+import { OPENAIRE_PRODUCTS_API } from "@/lib/openaire/endpoint";
 import {
   bareDoi,
   COPY_LIMITS,
@@ -17,10 +18,10 @@ import {
  * on the Graph API (the older Search API was announced phased out on
  * 2026-05-31):
  *
- *   GET https://api.openaire.eu/graph/v1/researchProducts?pid=<doi>&pageSize=3
+ *   GET https://api.openaire.eu/graph/v3/research-products?pid=<doi>&pageSize=3
  *   → `{ header: { numFound }, results: [{ id, isGreen, bestAccessRight: { label },
  *       publicationDate, instances: [{ urls: [...], license?, pids?, … }] }] }`
- *     (verified live 2026-09-17 on three DOIs; an unknown DOI answers 200 with
+ *     (verified live 2026-12-26 on v3, on three DOIs; an unknown DOI answers 200 with
  *     `numFound: 0`; the instances carry NO access right and NO host).
  *
  * So the copy rule is OpenAIRE's own verdict: a record it marks `isGreen` — a
@@ -36,7 +37,6 @@ import {
  * anonymous hour in one sync). Polite by the User-Agent.
  */
 
-const OPENAIRE_API = "https://api.openaire.eu/graph/v1/researchProducts";
 const RECORD_PAGE = "https://explore.openaire.eu/search/result?id=";
 
 interface Product {
@@ -54,7 +54,7 @@ export async function lookupOpenaireCopy(
 ): Promise<CopyLookup> {
   const bare = bareDoi(doi);
   if (!bare) return NONE;
-  const url = new URL(OPENAIRE_API);
+  const url = new URL(OPENAIRE_PRODUCTS_API);
   url.searchParams.set("pid", bare.toLowerCase());
   url.searchParams.set("pageSize", "3");
   const data = await getJson(

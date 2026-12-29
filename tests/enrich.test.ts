@@ -34,6 +34,7 @@ import {
   enrichCvWithAbstracts,
   enrichCvWithCreditRoles,
   enrichCvWithCrossref,
+  createEuropePmcLookup,
   enrichCvWithDataLinks,
   enrichCvWithForrtReplications,
   enrichCvWithIcite,
@@ -224,6 +225,41 @@ describe("enrichCvWithCrossref", () => {
     const out = await enrichCvWithCrossref(cv, crossref());
     expect(out).toBe(cv);
     expect(out.provenance.sources).not.toContain("crossref");
+  });
+
+  it("keeps what Crossref filled in before when it does not answer this time", async () => {
+    const doi = "10.1234/needs";
+    const filled = csl({
+      DOI: doi.toUpperCase(),
+      "container-title": "Filled Journal",
+      volume: "7",
+    });
+    const before = pub("W1", filled);
+    const previous = makeCv([{ ...before, meta: { ...before.meta, enriched: true } }]);
+    // OpenAlex gave the work a new id: its DOI still names it.
+    const cv = makeCv([pub("W9", csl({ DOI: doi }))]);
+
+    const silent = await enrichCvWithCrossref(cv, crossref({}, [doi]), previous);
+    expect(silent.sections[0]!.items[0]!.csl).toMatchObject({
+      "container-title": "Filled Journal",
+      volume: "7",
+    });
+    expect(silent.sections[0]!.items[0]!.meta.enriched).toBe(true);
+    expect(silent.provenance.sources).toContain("crossref");
+    // An answer counts, even an empty one; so does a journal that never came from Crossref.
+    expect(await enrichCvWithCrossref(cv, crossref(), previous)).toBe(cv);
+    const notFromCrossref = makeCv([before]);
+    const none = crossref({}, [doi]);
+    expect(await enrichCvWithCrossref(cv, none, notFromCrossref)).toBe(cv);
+  });
+
+  it("keeps a publisher and volume Crossref filled in for a work without a journal", async () => {
+    const doi = "10.1234/book";
+    const before = pub("W1", csl({ DOI: doi, publisher: "A Press", volume: "3" }));
+    const previous = makeCv([{ ...before, meta: { ...before.meta, enriched: true } }]);
+    const cv = makeCv([pub("W1", csl({ DOI: doi }))]);
+    const silent = await enrichCvWithCrossref(cv, crossref({}, [doi]), previous);
+    expect(silent.sections[0]!.items[0]!.csl).toMatchObject({ publisher: "A Press", volume: "3" });
   });
 
   it("caps the number of Crossref lookups per call", async () => {
@@ -1123,6 +1159,96 @@ describe("enrichCvWithDataLinks — Europe PMC data-links circuit breaker", () =
     ]);
     await enrichCvWithDataLinks(cv, crossref(), NOW);
     expect(europepmcAsked()).toEqual(["10.1234/never", "10.1234/waiting", "10.1234/failing"]);
+  });
+});
+
+describe("createEuropePmcLookup — a draft, then the document", () => {
+  const NOW = "2026-01-01T00:00:00.000Z";
+  const geo = { id: "GSE1", scheme: "GEO", url: "https://geo/GSE1", category: "Gene Expression" };
+  const work = (n: number) => pub(`W${n}`, csl({ id: `W${n}`, DOI: `10.1234/w${n}` }));
+
+  it("asks only about what the draft lacked, and gives the answers at the document's positions", async () => {
+    europepmc((doi) => ({ pmid: doi.slice(-1), hasData: true }));
+    mocks.fetchEuropePmcDataLinks.mockImplementation(async (pmid) => (pmid === "2" ? [geo] : []));
+    const lookup = createEuropePmcLookup();
+    await lookup.ask(makeCv([work(1), work(2), work(4)]));
+    expect(europepmcAsked()).toEqual(["10.1234/w1", "10.1234/w2", "10.1234/w4"]);
+    // W3 is new, W4 is gone, and W2 has moved.
+    const cv = makeCv([work(3), work(1), work(2)]);
+    const answers = lookup.ask(cv);
+    const { examined } = await answers;
+    expect(examined.map((t) => t.doi)).toEqual(["10.1234/w3", "10.1234/w1", "10.1234/w2"]);
+    expect(europepmcAsked().slice(3)).toEqual(["10.1234/w3"]);
+    expect(mocks.fetchEuropePmcDataLinks.mock.calls.map(([p]) => p)).toEqual(["1", "2", "4", "3"]);
+    const early = await enrichCvWithDataLinks(cv, crossref(), NOW, answers);
+    expect(early.sections[0]!.items.map((i) => i.meta.dataLinks?.length ?? 0)).toEqual([0, 0, 1]);
+    // The same document as when it is asked about in one go.
+    expect(early).toEqual(await enrichCvWithDataLinks(cv, crossref(), NOW));
+  });
+
+  it("keeps an open breaker open, says so once, and still finds what the other lookups give", async () => {
+    europepmc((doi) => ({ pmid: doi.slice(-1), hasData: true }));
+    mocks.fetchEuropePmcDataLinks.mockResolvedValue(null);
+    const warned = () =>
+      vi.mocked(logger.warn).mock.calls.filter(([e]) => e === "europepmc.datalinks_circuit_open");
+    const before = warned().length;
+    const lookup = createEuropePmcLookup();
+    const draft = makeCv([1, 2, 3].map(work));
+    await lookup.ask(draft);
+    expect(mocks.fetchEuropePmcDataLinks).toHaveBeenCalledTimes(3);
+    const cv = makeCv([1, 2, 3, 4].map(work));
+    const cr = crossref({ "10.1234/w4": ZENODO_SUPPLEMENT });
+    const out = await enrichCvWithDataLinks(cv, cr, NOW, lookup.ask(cv));
+    // Only the data-links endpoint is down: the new work is still searched for.
+    expect(mocks.fetchEuropePmcDataLinks).toHaveBeenCalledTimes(3);
+    expect(europepmcAsked()).toHaveLength(4);
+    expect(warned()).toHaveLength(before + 1);
+    const metas = out.sections[0]!.items.map((i) => i.meta);
+    expect(metas[3]).toMatchObject({ pmid: "4", hasDataStatement: true, dataLinks: [ZENODO] });
+    // Tried, not checked: a later sync asks again.
+    expect(metas.every((m) => m.dataLinksTriedAt === NOW)).toBe(true);
+    expect(metas.every((m) => m.dataLinksCheckedAt === undefined)).toBe(true);
+  });
+
+  it("spends one time budget over both calls, and leaves what it did not reach unstamped", async () => {
+    europepmc((doi) => ({ pmid: doi.slice(-1), hasData: true }));
+    let clock = 1_000_000;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    try {
+      mocks.fetchEuropePmcDataLinks.mockImplementation(async () => {
+        clock += ENRICH_PASS_BUDGET_MS;
+        return [];
+      });
+      const lookup = createEuropePmcLookup();
+      await lookup.ask(makeCv([work(1)]));
+      const cv = makeCv([work(1), work(2)]);
+      const out = await enrichCvWithDataLinks(cv, crossref(), NOW, lookup.ask(cv));
+      expect(mocks.fetchEuropePmcDataLinks).toHaveBeenCalledTimes(1);
+      expect(europepmcAsked()).toEqual(["10.1234/w1"]);
+      const tried = out.sections[0]!.items.map((i) => i.meta.dataLinksTriedAt);
+      expect(tried).toEqual([NOW, undefined]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("counts the time its searches take, in the same call and in the next", async () => {
+    let clock = 1_000_000;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    try {
+      mocks.fetchEuropePmcByDois.mockImplementation(async (dois: readonly string[]) => {
+        clock += ENRICH_PASS_BUDGET_MS;
+        return { records: new Map(), unanswered: new Set(dois) };
+      });
+      const lookup = createEuropePmcLookup();
+      const known = { ...work(1), meta: { pmid: "1" } };
+      await lookup.ask(makeCv([known]));
+      expect(mocks.fetchEuropePmcDataLinks).not.toHaveBeenCalled();
+      await lookup.ask(makeCv([known, work(2)]));
+      expect(europepmcAsked()).toEqual(["10.1234/w1"]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

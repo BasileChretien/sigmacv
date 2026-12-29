@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ fetchSoftwareHeritageArchival: vi.fn() }));
-vi.mock("@/lib/softwareheritage/client", () => ({
+vi.mock("@/lib/softwareheritage/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/softwareheritage/client")>()),
   fetchSoftwareHeritageArchival: mocks.fetchSoftwareHeritageArchival,
 }));
 // `canonical/enrich.ts` also imports the FORRT client (unrelated to this file's
@@ -25,6 +26,7 @@ import {
   type CvItem,
   type CvSection,
 } from "@/lib/canonical/schema";
+import { addManualEntry, setItemIncluded } from "@/lib/canonical/curate";
 import { isSoftwareItem, isSoftwareType } from "@/lib/canonical/softwareItem";
 import { profilePageJsonLd } from "@/lib/cv/publicJsonLd";
 import { projectCvForPublic } from "@/lib/cv/publicProjection";
@@ -68,6 +70,7 @@ function work(shortId: string, bareDoi: string, type: string, rawType?: string):
 const sectionOf = (cv: CanonicalCv, type: string) => cv.sections.find((s) => s.type === type);
 const itemIn = (cv: CanonicalCv, type: string, id: string) =>
   sectionOf(cv, type)?.items.find((i) => i.id === id);
+const itemOf = (cv: CanonicalCv, type: string) => sectionOf(cv, type)!.items[0]!;
 const everywhere = (cv: CanonicalCv, id: string) =>
   cv.sections.flatMap((s) => s.items).filter((i) => i.id === id);
 
@@ -281,6 +284,50 @@ describe("software section — DOI dedupe across Datasets and Software", () => {
 });
 
 // ─── curation survival on rebuild ────────────────────────────────────────────
+
+describe("software section — what the owner added survives a rebuild", () => {
+  const first = build({ dataciteOutputs: [SW_DEPOSIT, DS_DEPOSIT] });
+  const typed = addManualEntry(first, "software", "My tool", "m1");
+  const rebuild = (previous: CanonicalCv, outputs = [SW_DEPOSIT, DS_DEPOSIT]) =>
+    build({ dataciteOutputs: outputs }, previous);
+
+  it("keeps an entry typed into Software when a source also has software", () => {
+    const again = rebuild(rebuild(typed));
+    expect(sectionOf(again, "software")!.items.map((i) => i.id)).toEqual([
+      itemOf(first, "software").id,
+      "m1",
+    ]);
+    expect(itemIn(again, "software", "m1")).toMatchObject({ displayText: "My tool" });
+    expect(everywhere(again, "m1")).toHaveLength(1);
+  });
+
+  it("keeps it hidden if the owner hid it", () => {
+    const hidden = setItemIncluded(typed, "software", "m1", false);
+    expect(itemIn(rebuild(hidden), "software", "m1")).toMatchObject({ included: false });
+  });
+
+  it("keeps a claimed work filed under Software whose type does not say so", () => {
+    const claimed = {
+      ...itemIn(typed, "software", "m1")!,
+      id: "W9",
+      source: "openalex" as const,
+      meta: { claimed: true, type: "article" },
+    };
+    const previous = {
+      ...first,
+      sections: first.sections.map((s) =>
+        s.type === "software" ? { ...s, items: [...s.items, claimed] } : s,
+      ),
+    };
+    expect(itemIn(rebuild(previous), "software", "W9")).toBeDefined();
+  });
+
+  it("leaves an entry typed into Datasets there", () => {
+    const again = rebuild(addManualEntry(first, "datasets", "My survey", "m2"));
+    expect(itemIn(again, "datasets", "m2")).toBeDefined();
+    expect(everywhere(again, "m2")).toHaveLength(1);
+  });
+});
 
 describe("software section — curation survives a rebuild", () => {
   it("keeps a hidden software item hidden when the previous CV already had a Software section", () => {
@@ -904,8 +951,8 @@ describe("software section — CV models", () => {
 
 // ─── DataCite client: version + licence ──────────────────────────────────────
 
-function res(body: unknown, ok = true, status = 200): Response {
-  return { ok, status, json: async () => body } as unknown as Response;
+function res(body: unknown): Response {
+  return new Response(JSON.stringify(body));
 }
 
 describe("software section — DataCite version + licence extraction", () => {

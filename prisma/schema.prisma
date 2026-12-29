@@ -43,9 +43,17 @@ model User {
   // stamped by the emailed confirmation link and cleared on every change.
   contactEmail           String?
   contactEmailVerifiedAt DateTime?
-  // When the last digest was sent — per-user monthly cadence + dedupe (only a
-  // report newer than this is ever mailed).
+  // When the last digest was sent: the per-user monthly cadence.
   digestSentAt           DateTime?
+  // Ids of the CV items the scheduled re-syncs found since the owner was last
+  // told (by a digest) or last opened the editor. Written only while
+  // digestOptIn is on; ids alone, the titles are read from the CV when the
+  // email is composed.
+  digestPendingIds       String[]  @default([])
+  // Every item id a scheduled re-sync has seen on the CV while digestOptIn is
+  // on, so an entry back after its source failed is not announced as new.
+  // Empty until the first one, which announces nothing.
+  digestKnownIds         String[]  @default([])
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
 
@@ -54,6 +62,7 @@ model User {
   cv                     Cv?
   researchEvents         ResearchEvent[]
   researchConsentRecords ResearchConsentRecord[]
+  lateDataciteAnswer     LateDataciteAnswer?
 }
 
 // Consent-gated research log (author-disambiguation + self-presentation studies).
@@ -369,6 +378,21 @@ model OaiDeletion {
 
   @@unique([identifier, setSpec])
   @@index([setSpec, deletedAt])
+}
+
+// DataCite's answer to an owner's sync when it came after the sync had stopped
+// waiting for it: public records of the owner's own deposits. The next sync uses
+// it and deletes it; a prompt answer deletes it too. At most one row per account,
+// deleted with the account. Never written for the anonymous preview.
+model LateDataciteAnswer {
+  userId     String   @id
+  orcid      String
+  // DataciteOutput[] (src/lib/datacite/client.ts), checked when read back.
+  outputs    Json
+  // When the sync that asked began: the list is as DataCite had it from then on.
+  answeredAt DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model DoiWithdrawal {

@@ -11,6 +11,7 @@ import {
 } from "@/lib/cv/sync";
 import type { SyncReport } from "@/lib/cv/syncReport";
 import { getDigestPrefs } from "@/lib/email/digest";
+import { clearPendingFindings } from "@/lib/email/pendingDigest";
 import { loadCurrentAffiliationCountry } from "@/lib/archiving/currentAffiliation";
 import { loadFunderCrosswalk } from "@/lib/funders/crosswalk";
 import { logger } from "@/lib/log";
@@ -58,6 +59,13 @@ export default async function CvPage() {
   const availableStyles = listAvailableStyles();
   const publish = await getPublishState(session.user.id);
   const digestPrefs = await getDigestPrefs(session.user.id);
+  // The owner is here, where the entries are: the next email announces only what
+  // is found from now on. A failure costs at most a repeated line in that email.
+  try {
+    await clearPendingFindings(session.user.id);
+  } catch (err) {
+    logger.error("cv.digest_clear_failed", { err });
+  }
   // The funder crosswalk rows for the owner's works — the worklist's funder
   // join (owner-only; the same loader as the CV, never a public path).
   const funderCrosswalk = cv ? await loadFunderCrosswalk(cv) : [];
