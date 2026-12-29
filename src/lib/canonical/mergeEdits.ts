@@ -1,5 +1,4 @@
 import { sortByOrder } from "./curation/shared";
-import { mergeExclusions } from "./mergeExclusions";
 import { isHidden, MAX_CV_SECTIONS, type CanonicalCv, type CvItem, type CvSection } from "./schema";
 
 /**
@@ -306,11 +305,10 @@ export function mergeOwnerEdits(
     .map((s) => ({ key: s.id, value: { ...s, items: mergeItems(s.id, []) } }))
     .filter((r) => !baseSections.has(r.key) || r.value.items.length > 0);
 
-  const merged = {
+  return {
     ...(mergeValue(base, edited, built) as CanonicalCv),
     sections: arrange(rows, added, keysOf(base?.sections ?? []), keysOf(edited.sections)),
   };
-  return mergeExclusions(merged, base, edited, built, origins);
 }
 
 /**

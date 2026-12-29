@@ -182,8 +182,15 @@ export function keepItemsOfFailedSources(
   // A deposit DataCite lists no more may still be in OpenAIRE, whose entry then takes over
   // what the owner decided. While OpenAIRE is silent one not on show waits for it; one on
   // show does not, as a deposit may have been withdrawn.
+  const listedDois = new Set(
+    datacite.flatMap((o) => [o.doi, ...(o.relatedDois ?? [])]).map((doi) => doi.toLowerCase()),
+  );
   const isWaiting = (it: CvItem) =>
-    failed.has("openaire") && !failed.has("datacite") && isFrom(it, "datacite") && !isOnShow(it);
+    failed.has("openaire") &&
+    !failed.has("datacite") &&
+    isFrom(it, "datacite") &&
+    !listedDois.has(doiOf(it)) &&
+    !isOnShow(it);
   const isKept = (it: CvItem) => [...failed].some((source) => isFrom(it, source)) || isWaiting(it);
   const kept = previous.sections.flatMap((s) => s.items).filter(isKept);
   if (kept.length === 0) return cv;

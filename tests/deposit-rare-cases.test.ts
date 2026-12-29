@@ -514,6 +514,17 @@ describe("what the reviews of the corrections left", () => {
       expect(again.display.excludedItems).toEqual({ datasets: [OA] });
     });
 
+    it("one DataCite now lists under another version does not wait", () => {
+      const version = "dataset:datacite:10-5281-zenodo-11";
+      const cv = sync({
+        dataciteOutputs: [datacite("Dataset", CONCEPT, []), datacite("Dataset", VERSION, [])],
+      });
+      const previous = setItemIncluded(cv, "datasets", version, false);
+      expect(listed(previous)).toHaveLength(2);
+      const again = sync({ dataciteOutputs: [datacite("Dataset")] }, previous, ["openaire"]);
+      expect(listed(again)).toEqual([`datasets ${DC}`]);
+    });
+
     it("one on show goes, as when both answer", () => {
       expect(listed(sync(only, first, ["openaire"]))).toEqual([`datasets ${OTHER_ID}`]);
     });
