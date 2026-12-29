@@ -529,7 +529,7 @@ describe("fetchDataciteOutputs when DataCite is slow", () => {
     expect(await timedFetch(15_000)).toEqual({ found: 2, waited: 15_000, asked: 2 });
   });
 
-  it("gives up after 33 s in all, having asked three times at most", async () => {
+  it("gives up after 33 s in all, one retry after the first two requests", async () => {
     expect(await timedFetch(120_000)).toEqual({ found: 0, waited: 33_000, asked: 3 });
   });
 

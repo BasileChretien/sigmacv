@@ -70,12 +70,19 @@ function retryAfterMs(res: Response): number | null {
   return Number.isFinite(secs) ? Math.min(MAX_RETRY_AFTER_MS, secs * 1000) : null;
 }
 
+/** Whether `res` settles the matter while the other request is still under way: an
+ *  answer does, and so does the first request being refused for what it asks. */
+function isFinal(res: Response, isSecond: boolean): boolean {
+  if (res.status < 400) return true;
+  return !isSecond && res.status < 500 && res.status !== 429;
+}
+
 /**
- * One attempt: `send`, and `send` again after `secondAfterMs` without an answer. The
- * first answer wins and the other request is cancelled. A 5xx or a network error only
- * counts once no other request is under way; any other answer counts at once, a 429
- * included, so an upstream asking to slow down is not kept busy. Both are cancelled
- * after `timeoutMs`.
+ * One attempt: `send`, and `send` again after `secondAfterMs` without an answer; the
+ * first answer is taken. A failure only counts once no other request is under way, and
+ * a wait the server asked for (`Retry-After`) is kept even when the other request fails
+ * after it. The first request is never cancelled for the second: it is left to finish,
+ * within `timeoutMs`, because it is the one that fills Next's data cache.
  */
 function attemptOnce(
   send: (signal: AbortSignal, isSecond: boolean) => Promise<Response>,
@@ -84,28 +91,37 @@ function attemptOnce(
 ): Promise<Response> {
   return new Promise((resolve, reject) => {
     const underWay = new Set<AbortController>();
-    const cancelRest = () => {
-      clearTimeout(timeout);
-      clearTimeout(second);
-      underWay.forEach((c) => c.abort());
-    };
+    let refused: Response | undefined;
+    let settled = false;
+
     const start = async (isSecond: boolean) => {
       const controller = new AbortController();
       underWay.add(controller);
-      try {
-        const res = await send(controller.signal, isSecond);
-        // Removed before the rest is cancelled: its body is still to be read.
-        underWay.delete(controller);
-        if (res.status >= 500 && underWay.size > 0) return;
-        cancelRest();
-        resolve(res);
-      } catch (err) {
-        underWay.delete(controller);
-        if (underWay.size > 0) return;
-        cancelRest();
-        reject(err);
+      const result = await send(controller.signal, isSecond).then(
+        (res) => ({ res }),
+        (err: unknown) => ({ err }),
+      );
+      underWay.delete(controller);
+      if (underWay.size === 0) clearTimeout(timeout);
+      const res = "res" in result ? result.res : undefined;
+      if (settled) {
+        // Too late to be used. The data cache reads its own copy.
+        void res?.body?.cancel().catch(() => undefined);
+        return;
       }
+      if (underWay.size > 0 && !(res && isFinal(res, isSecond))) {
+        refused = res;
+        return;
+      }
+      settled = true;
+      clearTimeout(second);
+      if (!isSecond) underWay.forEach((c) => c.abort());
+      const failed = !res || !isFinal(res, isSecond);
+      const answer = failed && refused && retryAfterMs(refused) ? refused : res;
+      if (answer) resolve(answer);
+      else reject((result as { err: unknown }).err);
     };
+
     const timeout = setTimeout(() => underWay.forEach((c) => c.abort()), timeoutMs);
     const second =
       secondAfterMs === undefined ? undefined : setTimeout(() => void start(true), secondAfterMs);

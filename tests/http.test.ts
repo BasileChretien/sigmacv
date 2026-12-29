@@ -138,10 +138,23 @@ describe("resilientFetch", () => {
 
     beforeEach(() => vi.useFakeTimers());
 
-    it("cancels the slower request and leaves the one that answered alone", async () => {
-      const { inits } = server({ after: 9_000 }, { after: 500 });
+    it("takes the second answer, and lets the first request finish for the data cache", async () => {
+      const { inits, sent } = server({ after: 9_000 }, { after: 500 });
       expect(await ask()).toEqual({ status: 200, waited: 2_500 });
+      expect(inits.map((i) => i.signal!.aborted)).toEqual([false, false]);
+      expect(sent).toEqual([0, 2_000]);
+    });
+
+    it("still ends that first request at the timeout", async () => {
+      const { inits } = server({ after: 60_000 }, { after: 500 });
+      expect(await ask({ timeoutMs: 10_000 })).toEqual({ status: 200, waited: 2_500 });
       expect(inits.map((i) => i.signal!.aborted)).toEqual([true, false]);
+    });
+
+    it("cancels the second request when the first answers", async () => {
+      const { inits } = server({ after: 3_000 }, { after: 9_000 });
+      expect(await ask()).toEqual({ status: 200, waited: 3_000 });
+      expect(inits.map((i) => i.signal!.aborted)).toEqual([false, true]);
     });
 
     it("keeps the second request out of the data cache, where it would wait for the first", async () => {
@@ -166,22 +179,37 @@ describe("resilientFetch", () => {
       expect(await ask({ retries: 0 })).toEqual({ status: 503, waited: 3_000 });
     });
 
-    it("never asks twice at once when told to slow down", async () => {
-      // Refused at once: no second request during the wait the server asked for.
-      const early = server(
-        { after: 100, status: 429, headers: { "retry-after": "5" } },
-        { after: 9_000 },
-      );
+    it("does not drop the first request because the second is refused", async () => {
+      for (const status of [403, 429]) {
+        const { sent } = server({ after: 5_000 }, { after: 500, status });
+        expect(await ask()).toEqual({ status: 200, waited: 5_000 });
+        expect(sent).toHaveLength(2);
+      }
+    });
+
+    it("takes a refusal of the request itself at once", async () => {
+      server({ after: 3_000, status: 400 }, { after: 9_000 });
+      expect(await ask()).toEqual({ status: 400, waited: 3_000 });
+    });
+
+    it("sends no second request while waiting as the server asked", async () => {
+      const wait = { "retry-after": "5" };
+      const { sent } = server({ after: 100, status: 429, headers: wait }, { after: 9_000 });
       expect(await ask()).toEqual({ status: 200, waited: 14_100 });
-      expect(early.sent).toEqual([0, 5_100]);
-      // The second one refused: the first is dropped, and the wait is kept.
-      const late = server(
-        { after: 9_000 },
-        { after: 500, status: 429, headers: { "retry-after": "5" } },
-        { after: 100 },
-      );
-      expect(await ask()).toEqual({ status: 200, waited: 7_600 });
-      expect(late.inits[0]!.signal!.aborted).toBe(true);
+      expect(sent).toEqual([0, 5_100]);
+    });
+
+    it("keeps the wait the server asked for when the other request fails later", async () => {
+      const refusal = { status: 503, headers: { "retry-after": "10" } };
+      for (const other of [{ status: 0 }, { status: 500 }]) {
+        const { sent } = server(
+          { after: 3_000, ...refusal },
+          { after: 2_000, ...other },
+          { after: 100 },
+        );
+        expect(await ask()).toEqual({ status: 200, waited: 14_100 });
+        expect(sent).toEqual([0, 2_000, 14_000]);
+      }
     });
 
     it("cancels both at the timeout", async () => {

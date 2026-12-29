@@ -313,8 +313,8 @@ function licenseOf(attr: any): string | undefined {
  * nothing.
  */
 const DATACITE_BUDGET_MS = 33_000;
-/** One attempt's share. It covers most slow answers, and leaves a second request the
- *  12 s it had before when the first hangs or takes longer still. */
+/** One attempt's share. It covers most slow answers, and leaves a retry the 12 s
+ *  it had before when the first hangs or takes longer still. */
 const DATACITE_ATTEMPT_MS = 20_000;
 /** When a second request is sent for a CV that holds no DataCite entries, which has
  *  nothing to show until an answer comes. The slowness strikes single requests, not
