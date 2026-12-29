@@ -211,7 +211,7 @@ export async function enrichCvWithCrossref(
   const filledBefore = new Map(
     (previous?.sections ?? [])
       .flatMap((s) => s.items)
-      .filter((it) => it.meta.enriched && it.csl?.["container-title"])
+      .filter((it) => it.meta.enriched && it.csl)
       .map((it) => [normDoi(it.csl?.DOI), it.csl as CrossrefGapFields]),
   );
 

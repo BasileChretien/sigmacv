@@ -253,6 +253,15 @@ describe("enrichCvWithCrossref", () => {
     expect(await enrichCvWithCrossref(cv, none, notFromCrossref)).toBe(cv);
   });
 
+  it("keeps a publisher and volume Crossref filled in for a work without a journal", async () => {
+    const doi = "10.1234/book";
+    const before = pub("W1", csl({ DOI: doi, publisher: "A Press", volume: "3" }));
+    const previous = makeCv([{ ...before, meta: { ...before.meta, enriched: true } }]);
+    const cv = makeCv([pub("W1", csl({ DOI: doi }))]);
+    const silent = await enrichCvWithCrossref(cv, crossref({}, [doi]), previous);
+    expect(silent.sections[0]!.items[0]!.csl).toMatchObject({ publisher: "A Press", volume: "3" });
+  });
+
   it("caps the number of Crossref lookups per call", async () => {
     // 60 gap-having works, but only the first 50 should be looked up.
     const items = Array.from({ length: 60 }, (_, n) =>

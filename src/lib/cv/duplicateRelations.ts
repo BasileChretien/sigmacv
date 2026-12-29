@@ -10,7 +10,11 @@ import { workFor, type CrossrefLookup } from "@/lib/crossref/works";
 
 const doiOf = (it: CvItem | undefined): string | undefined => normDoi(it?.csl?.DOI ?? it?.meta.doi);
 
-/** The links Crossref had asserted for `previous` that involve a DOI of `silent`. */
+/**
+ * The links `previous` recorded as asserted by Crossref that involve a DOI of `silent`. The
+ * document does not say which of the two works asserted it, so one without an answer is
+ * enough to keep it.
+ */
 function linksKept(
   previous: CanonicalCv | null | undefined,
   silent: ReadonlySet<string>,

@@ -116,7 +116,14 @@ describe("annotateDuplicatesWithRelations", () => {
     const previous = await annotateDuplicatesWithRelations(cvWithPair(), answered);
     const silent = await annotateDuplicatesWithRelations(cvWithPair(), lookup({}), previous);
     expect(preprintHint(silent)).toEqual(preprintHint(previous));
-    // An answer without the link withdraws it.
+    // The work that did not answer may be the one that asserted it.
+    const half = await annotateDuplicatesWithRelations(
+      cvWithPair(),
+      lookup({ "10.1101/pre": {} }),
+      previous,
+    );
+    expect(preprintHint(half)).toEqual(preprintHint(previous));
+    // Answers from both without the link withdraw it.
     const without = lookup({ "10.1101/pre": {}, "10.1234/pub": {} });
     const input = cvWithPair();
     expect(await annotateDuplicatesWithRelations(input, without, previous)).toBe(input);
