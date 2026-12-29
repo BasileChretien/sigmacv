@@ -323,7 +323,7 @@ describe("sendDueDigests", () => {
     expect(mail.text).not.toContain("An older paper");
     expect(mail.text).toContain("&lang=fr-FR");
     expect(mocks.updateMany).toHaveBeenCalledWith({
-      where: { id: "u1" },
+      where: { id: "u1", digestOptIn: true },
       data: { digestSentAt: NOW, digestPendingIds: [] },
     });
   });
@@ -333,8 +333,25 @@ describe("sendDueDigests", () => {
     mocks.findUnique.mockResolvedValue({ digestPendingIds: ["W1", "W2", "W9"] });
     await sendDueDigests({ now: NOW });
     expect(mocks.updateMany).toHaveBeenCalledWith({
-      where: { id: "u1" },
+      where: { id: "u1", digestOptIn: true },
       data: { digestSentAt: NOW, digestPendingIds: ["W9"] },
+    });
+    // One write does both: the stamp alone is only for an owner who opted out.
+    expect(mocks.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("writes no list back for an owner who opted out while the mail was going out", async () => {
+    mocks.findMany.mockResolvedValue([baseUser]);
+    mocks.findUnique.mockResolvedValue({ digestPendingIds: ["W1", "W2", "W9"] });
+    // The opt-out landed after the read: the write asking for an opted-in owner
+    // matches no row.
+    mocks.updateMany.mockImplementation((arg: { where: { digestOptIn?: boolean } }) =>
+      Promise.resolve({ count: arg.where.digestOptIn ? 0 : 1 }),
+    );
+    expect((await sendDueDigests({ now: NOW })).sent).toBe(1);
+    expect(mocks.updateMany).toHaveBeenLastCalledWith({
+      where: { id: "u1" },
+      data: { digestSentAt: NOW },
     });
   });
 
