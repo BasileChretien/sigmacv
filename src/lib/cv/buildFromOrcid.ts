@@ -50,7 +50,8 @@ import { fetchDblpConferencePapers } from "@/lib/dblp/client";
 import { relationCandidateDois } from "@/lib/canonical/duplicates";
 import { createCrossrefLookup } from "@/lib/crossref/works";
 import { createListSlots } from "@/lib/crossref/listSlots";
-import { fetchCrossrefByOrcid } from "@/lib/crossref/client";
+import { fetchCrossrefByOrcid, type CrossrefByOrcid } from "@/lib/crossref/client";
+import { CROSSREF_UPDATE_WAIT_MS, waitAtMost } from "@/lib/crossref/wait";
 import { fetchWikidataIdentity } from "@/lib/wikidata/client";
 import { fetchUkriGrants } from "@/lib/ukri/client";
 import { fetchNihGrants } from "@/lib/nih/client";
@@ -203,12 +204,21 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
 
   // What Crossref holds against the iD takes seconds and names none of the works, so what
   // is asked about the works does not wait for it. One query brings both kinds.
+  // An update keeps what Crossref said before, so it waits less for either. The query holds
+  // its slot until it is answered, waited for or not.
+  const crossrefWaitMs = previous ? CROSSREF_UPDATE_WAIT_MS : undefined;
   const crossrefSlots = createListSlots();
-  const crossrefByOrcid = crossrefSlots(() =>
-    fetchCrossrefByOrcid(orcid, mailto, () => {
-      didNotAnswer("crossref.grants")();
-      didNotAnswer("crossref.reviews")();
-    }),
+  const noCrossrefLists = (): void => {
+    didNotAnswer("crossref.grants")();
+    didNotAnswer("crossref.reviews")();
+  };
+  const crossrefByOrcid = waitAtMost<CrossrefByOrcid>(
+    crossrefSlots(() => fetchCrossrefByOrcid(orcid, mailto, noCrossrefLists)),
+    crossrefWaitMs,
+    () => {
+      noCrossrefLists();
+      return { grants: [], reviews: [] };
+    },
   );
   const crossrefLists = Promise.all([
     timed(
@@ -309,7 +319,7 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
 
   // Every per-work question the Crossref passes below ask is put to Crossref once for
   // all of them, through this lookup, which requests no DOI twice.
-  const crossref = createCrossrefLookup(mailto, crossrefSlots);
+  const crossref = createCrossrefLookup(mailto, crossrefSlots, { waitMs: crossrefWaitMs });
   const openCitations = createOpenCitationsCounts();
   const europePmc = createEuropePmcLookup();
   // All three are asked as soon as the works are known, for a draft whose only use is to name
@@ -486,7 +496,7 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
 
   // Crossref: fill bibliographic gaps (journal, volume/issue, pages) on works
   // that have a DOI but incomplete OpenAlex metadata. Bounded + fails soft.
-  cv = await timed("enrich.crossref", enrichCvWithCrossref(cv, crossref));
+  cv = await timed("enrich.crossref", enrichCvWithCrossref(cv, crossref, previous));
 
   // Crossref: fill MISSING abstracts (OpenAlex carries none for many works), so the
   // public page's expandable abstract appears on more entries. Bounded + fails soft;
@@ -521,7 +531,7 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
   // Upgrade duplicate hints with Crossref's publisher-asserted preprint↔published
   // relationships (the build already ran the identifier + heuristic tiers). The
   // lookup is targeted at ambiguous pairs only and fails soft.
-  cv = await timed("enrich.duplicates", annotateDuplicatesWithRelations(cv, crossref));
+  cv = await timed("enrich.duplicates", annotateDuplicatesWithRelations(cv, crossref, previous));
 
   // Wikidata is an OWNER-LEVEL identity enrichment (sameAs links for the public
   // page's schema.org graph), not a CV item — store it on the owner and record

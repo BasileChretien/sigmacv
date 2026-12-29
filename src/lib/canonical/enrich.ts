@@ -194,21 +194,32 @@ const gapTargets = (cv: CanonicalCv): DoiTarget[] =>
  * Fill bibliographic gaps from Crossref for works that have a DOI but no journal
  * title. Bounded to {@link CROSSREF_MAX_ENRICH} lookups per call. Returns a new
  * CV (and the original, untouched, if nothing needed or could be enriched).
+ *
+ * The build starts each item afresh from OpenAlex, without what this pass filled in, so a
+ * work Crossref did not answer for keeps what it said for `previous`.
  */
 export async function enrichCvWithCrossref(
   cv: CanonicalCv,
   crossref: CrossrefLookup,
+  previous?: CanonicalCv | null,
 ): Promise<CanonicalCv> {
   const targets = gapTargets(cv);
   if (targets.length === 0) return cv;
 
   const works = await crossref.load(targets.map((t) => t.doi));
 
+  const filledBefore = new Map(
+    (previous?.sections ?? [])
+      .flatMap((s) => s.items)
+      .filter((it) => it.meta.enriched && it.csl?.["container-title"])
+      .map((it) => [normDoi(it.csl?.DOI), it.csl as CrossrefGapFields]),
+  );
+
   // Index successful gap-fills by "section:item" for an immutable rebuild.
   const fills = new Map<string, CrossrefGapFields>();
   targets.forEach((t) => {
     const work = workFor(works, t.doi);
-    const supp = work && gapFieldsOf(work);
+    const supp = work === undefined ? filledBefore.get(normDoi(t.doi)) : work && gapFieldsOf(work);
     if (supp) fills.set(`${t.s}:${t.i}`, supp);
   });
   if (fills.size === 0) return cv;

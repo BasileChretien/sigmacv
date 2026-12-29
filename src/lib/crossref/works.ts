@@ -5,6 +5,7 @@ import { asRecord, type CrossrefWork } from "@/lib/crossref/record";
 import { createListSlots, type ListSlots } from "@/lib/crossref/listSlots";
 import { createPace, SPACING_MS } from "@/lib/crossref/pace";
 import { mayBeInCrossref } from "@/lib/crossref/prefixes";
+import { waitAtMost } from "@/lib/crossref/wait";
 
 /**
  * Crossref work records by DOI, many per request.
@@ -118,14 +119,15 @@ async function requestBatch(dois: readonly string[], mailto: string): Promise<Ou
     : full;
 }
 
+/** Puts into `out` what Crossref says about each DOI, as the answers come. */
 async function fetchWorks(
+  out: Map<string, CrossrefWork | null>,
   dois: readonly string[],
   mailto: string,
   slots: ListSlots,
   pace: () => Promise<void>,
   oneByOne: boolean,
-): Promise<CrossrefWorks> {
-  const out = new Map<string, CrossrefWork | null>();
+): Promise<void> {
   // Set by the first request: waiting for a slot is not Crossref being slow.
   let deadline: number | undefined;
   const inBudget = (): boolean => Date.now() < (deadline ??= Date.now() + CROSSREF_LOAD_BUDGET_MS);
@@ -192,7 +194,14 @@ async function fetchWorks(
   if (out.size < dois.length) {
     logger.warn("crossref.works_unanswered", { asked: dois.length, answered: out.size });
   }
-  return out;
+}
+
+export interface CrossrefLookupOptions {
+  /** Loads of this many works or fewer ask for each record on its own. */
+  few?: number;
+  /** How long the loads wait in all (default: until answered). Past it they return what
+   *  has been answered, and ask for nothing more. */
+  waitMs?: number;
 }
 
 /**
@@ -205,21 +214,36 @@ async function fetchWorks(
 export function createCrossrefLookup(
   mailto: string,
   slots: ListSlots = createListSlots(),
-  few: number = FEW,
+  { few = FEW, waitMs }: CrossrefLookupOptions = {},
 ): CrossrefLookup {
   const pace = createPace(() => (slots.busy() ? SPACING_BESIDE_A_LIST_MS : SPACING_MS));
-  const asked = new Map<string, Promise<CrossrefWorks>>();
+  const asked = new Map<string, { answers: CrossrefWorks; done: Promise<void> }>();
+  // Only the time a load spends waiting counts: the build does other things in between.
+  let waitLeft = waitMs;
+  const isOver = (): boolean => waitLeft !== undefined && waitLeft <= 0;
+  /** Waits for every request `keys` depend on, for as long as the loads still may. */
+  const settle = async (keys: readonly string[]): Promise<void> => {
+    if (isOver()) return;
+    const start = Date.now();
+    const all = Promise.all(new Set(keys.map((k) => asked.get(k)?.done))).then(() => undefined);
+    await waitAtMost(all, waitLeft, () =>
+      logger.warn("crossref.works_wait_over", { asked: keys.length, waitMs }),
+    );
+    if (waitLeft !== undefined) waitLeft -= Date.now() - start;
+  };
   return {
     async load(dois) {
       const keys = [...new Set(dois.map(crossrefKey).filter((k): k is string => Boolean(k)))];
       const missing = keys.filter((k) => !asked.has(k) && mayBeInCrossref(k));
-      if (missing.length > 0) {
-        const pending = fetchWorks(missing, mailto, slots, pace, missing.length <= few);
-        for (const k of missing) asked.set(k, pending);
+      if (missing.length > 0 && !isOver()) {
+        const answers = new Map<string, CrossrefWork | null>();
+        const done = fetchWorks(answers, missing, mailto, slots, pace, missing.length <= few);
+        for (const k of missing) asked.set(k, { answers, done });
       }
+      await settle(keys);
       const out = new Map<string, CrossrefWork | null>();
       for (const k of keys) {
-        const work = mayBeInCrossref(k) ? (await asked.get(k))?.get(k) : null;
+        const work = mayBeInCrossref(k) ? asked.get(k)?.answers.get(k) : null;
         if (work !== undefined) out.set(k, work);
       }
       return out;

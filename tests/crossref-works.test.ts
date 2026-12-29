@@ -21,7 +21,7 @@ function stubFetch(answer: (url: URL, dois: string[]) => Response | Promise<Resp
 }
 const list = (items: unknown) => new Response(JSON.stringify({ message: { items } }));
 /** A lookup that asks for any number of works together, to see what a batch does. */
-const batching = () => createCrossrefLookup(MAILTO, createListSlots(), 0);
+const batching = () => createCrossrefLookup(MAILTO, createListSlots(), { few: 0 });
 const load = (dois: string[]) => batching().load(dois);
 const many = (n: number) => Array.from({ length: n }, (_, i) => `10.1234/w${i}`);
 
@@ -191,6 +191,50 @@ describe("createCrossrefLookup", () => {
     // A longer prefix that begins alike is someone else's.
     await lookup.load(["10.52810/a", "10.5281/zenodo.2"]);
     expect(urls()[0]!.searchParams.get("filter")).toBe("doi:10.52810/a");
+  });
+
+  it("stops waiting after `waitMs` for all its loads, with what has been answered", async () => {
+    vi.useFakeTimers();
+    const { f } = stubFetch(async (_url, dois) => {
+      const slow = dois.includes("10.1234/w0");
+      await new Promise((r) => setTimeout(r, slow ? 11_000 : 3_000));
+      return list(dois.map((DOI) => ({ DOI })));
+    });
+    const start = Date.now();
+    const lookup = createCrossrefLookup(MAILTO, createListSlots(), { waitMs: 10_000 });
+    const first = lookup.load(many(CROSSREF_BATCH_SIZE + 20)).then((works) => {
+      expect(Date.now() - start).toBe(10_000);
+      return works;
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    const works = await first;
+    expect(works.size).toBe(20);
+    expect(workFor(works, "10.1234/w0")).toBeUndefined();
+    // Nothing is asked for that nobody would wait for.
+    expect((await lookup.load(["10.1234/new"])).size).toBe(0);
+    expect(f).toHaveBeenCalledTimes(2);
+    // An answer that comes meanwhile serves the passes that follow.
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect((await lookup.load(["10.1234/w0"])).size).toBe(1);
+  });
+
+  it("does not count the time between two loads", async () => {
+    vi.useFakeTimers();
+    stubFetch(() => new Response("", { status: 404 }));
+    const lookup = createCrossrefLookup(MAILTO, createListSlots(), { waitMs: 10_000 });
+    await lookup.load(["10.1234/a"]);
+    await vi.advanceTimersByTimeAsync(15_000);
+    const later = lookup.load(["10.1234/b"]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect((await later).size).toBe(1);
+  });
+
+  it("does not wait longer than the answer takes", async () => {
+    vi.useFakeTimers();
+    stubFetch(() => new Response("", { status: 404 }));
+    const lookup = createCrossrefLookup(MAILTO, createListSlots(), { waitMs: 10_000 });
+    expect((await lookup.load(["10.1234/a"])).size).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("shares its slots with the build's other list queries, and its budget starts with its turn", async () => {
