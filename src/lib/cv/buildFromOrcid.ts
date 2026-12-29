@@ -415,6 +415,7 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
     service: inst.service,
     peerReviews: resolvedPeerReviews,
     dataciteOutputs,
+    dataciteAnswered: !unanswered.has("datacite"),
     openaireOutputs,
     dblpConferencePapers,
     crossrefGrants,

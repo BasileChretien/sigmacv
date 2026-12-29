@@ -1,3 +1,5 @@
+import type { CanonicalCv } from "./schema";
+
 /**
  * Per-view state is keyed by SECTION id: `display.excludedItems` ("hide from this
  * view") maps `sectionId → [itemId, …]`, and every saved preset snapshots its own
@@ -39,6 +41,25 @@ export function moveSectionViewState<T extends object>(
     ...(display !== d.display ? { display } : {}),
     ...(presets !== d.presets ? { presets } : {}),
   };
+}
+
+/**
+ * `cv` with only what its views leave out following items that moved, not whether they show
+ * the section or where: for a move into a section that other items may already be in.
+ */
+export function moveExclusions(
+  cv: CanonicalCv,
+  from: string,
+  to: string,
+  movedIds: readonly string[],
+): CanonicalCv {
+  if (movedIds.length === 0) return cv;
+  const moved = new Set(movedIds);
+  const follow = <T extends { display: CanonicalCv["display"] }>(view: T): T => ({
+    ...view,
+    display: moveDisplay(view.display, from, to, moved) as CanonicalCv["display"],
+  });
+  return { ...follow(cv), presets: cv.presets.map(follow) };
 }
 
 function moveDisplay(display: unknown, from: string, to: string, moved: Set<string>): unknown {
