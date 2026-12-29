@@ -48,7 +48,7 @@ export async function logCvSave(
   next: CanonicalCv,
 ): Promise<void> {
   try {
-    // Programme-level switch: paused until an IRB protocol is in place. Checked
+    // Programme-level switch: on only under the approved protocol. Checked
     // before consent so a stored `researchConsent: true` never logs while off.
     if (!isResearchLoggingEnabled()) return;
     if (!(await hasConsent(userId))) return;
