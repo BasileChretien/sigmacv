@@ -135,6 +135,12 @@ vi.mock("@/lib/dblp/client", () => ({ fetchDblpConferencePapers: mocks.fetchDblp
 vi.mock("@/lib/crossref/client", () => ({
   fetchCrossrefByOrcid: mocks.fetchCrossrefByOrcid,
 }));
+const annotateDuplicates = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/cv/duplicateRelations", async (original) => {
+  const real = await original<typeof import("@/lib/cv/duplicateRelations")>();
+  annotateDuplicates.mockImplementation(real.annotateDuplicatesWithRelations);
+  return { annotateDuplicatesWithRelations: annotateDuplicates };
+});
 const crossrefLoad = vi.hoisted(() => vi.fn(async (_dois: readonly string[]) => new Map()));
 vi.mock("@/lib/crossref/works", async (original) => ({
   ...(await original<object>()),
@@ -433,6 +439,15 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
     expect(mocks.enrichCvWithDataLinks.mock.calls[0]![1]).toBe(lookup);
     expect(mocks.enrichCvWithRetractions.mock.calls[0]![1]).toBe(lookup);
     expect(mocks.enrichCvWithCreditRoles.mock.calls[0]![2]).toBe(lookup);
+  });
+
+  it("gives the Crossref passes the previous CV, whose details they keep without an answer", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    const { cv: previous } = await buildCvFromOrcid({ orcid: RESOLVED.orcid });
+    await buildCvFromOrcid({ orcid: RESOLVED.orcid, previous });
+    expect(mocks.enrichCvWithCrossref.mock.calls.at(-1)![2]).toBe(previous);
+    expect(annotateDuplicates.mock.calls.at(-1)![2]).toBe(previous);
   });
 
   it("asks for the works' records while Crossref's own lists are still out", async () => {

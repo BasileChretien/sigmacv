@@ -108,6 +108,27 @@ describe("annotateDuplicatesWithRelations", () => {
     expect(crossref.load).not.toHaveBeenCalled();
   });
 
+  it("keeps the link the previous CV had when Crossref does not answer", async () => {
+    const answered = lookup({
+      "10.1101/pre": relation("is-preprint-of", "10.1234/pub"),
+      "10.1234/pub": {},
+    });
+    const previous = await annotateDuplicatesWithRelations(cvWithPair(), answered);
+    const silent = await annotateDuplicatesWithRelations(cvWithPair(), lookup({}), previous);
+    expect(preprintHint(silent)).toEqual(preprintHint(previous));
+    // The work that did not answer may be the one that asserted it.
+    const half = await annotateDuplicatesWithRelations(
+      cvWithPair(),
+      lookup({ "10.1101/pre": {} }),
+      previous,
+    );
+    expect(preprintHint(half)).toEqual(preprintHint(previous));
+    // Answers from both without the link withdraw it.
+    const without = lookup({ "10.1101/pre": {}, "10.1234/pub": {} });
+    const input = cvWithPair();
+    expect(await annotateDuplicatesWithRelations(input, without, previous)).toBe(input);
+  });
+
   it("applies the relation of one work when the other was not answered for", async () => {
     const crossref = lookup({ "10.1234/pub": relation("has-preprint", "10.1101/pre") });
     const out = await annotateDuplicatesWithRelations(cvWithPair(), crossref);
