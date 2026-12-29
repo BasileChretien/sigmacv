@@ -34,8 +34,9 @@ model User {
   researchConsentAt      DateTime?
   researchConsentVersion Int?
   // Opt-IN re-sync digest email ("your last sync changed N items"). Default
-  // OFF (GDPR/APPI data minimization); toggled in the account controls and by
-  // the one-click unsubscribe link in every digest.
+  // OFF (GDPR/APPI data minimization); toggled in the account controls, and
+  // turned off by the button on the page the unsubscribe link of a digest opens
+  // or by the mail client (RFC 8058). Opening that link alone changes nothing.
   digestOptIn            Boolean   @default(false)
   // User-set NOTIFICATION address for digests — separate from Auth.js's
   // login-identity `email` (which ORCID sign-in rarely supplies). Only used

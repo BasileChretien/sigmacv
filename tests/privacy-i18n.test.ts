@@ -192,3 +192,51 @@ describe("the research paragraph names study 2026-0310", () => {
     }
   });
 });
+
+describe("the updates SigmaCV makes while the owner is away", () => {
+  // A published CV is re-synced about daily whatever the email setting; an
+  // unpublished one about weekly, only with the email updates on. The notice
+  // must give both, and say when the list behind the emails is erased.
+  const SAYS: Record<string, readonly string[]> = {
+    "en-US": ["once a day", "once a week", "not published", "erased when you turn them off"],
+    "zh-CN": ["每天一次", "每周一次", "未发布", "该列表即被清除"],
+    "es-ES": [
+      "una vez al día",
+      "una vez por semana",
+      "no está publicado",
+      "se borra cuando los desactiva",
+    ],
+    "fr-FR": [
+      "une fois par jour",
+      "une fois par semaine",
+      "n'est pas publié",
+      "effacée lorsque vous les désactivez",
+    ],
+    "de-DE": [
+      "einmal am Tag",
+      "einmal pro Woche",
+      "nicht veröffentlicht",
+      "gelöscht, wenn Sie die E-Mail-Updates",
+    ],
+    "ja-JP": ["1 日 1 回", "週 1 回", "未公開", "オフにされた時点で消去"],
+    "pt-BR": [
+      "uma vez por dia",
+      "uma vez por semana",
+      "não está publicado",
+      "apagada quando você os desativa",
+    ],
+    "it-IT": [
+      "una volta al giorno",
+      "una volta alla settimana",
+      "non è pubblicato",
+      "cancellato quando li disattivi",
+    ],
+    "ko-KR": ["하루에 한 번", "일주일에 한 번", "게시되지 않은", "알림을 끄면 삭제"],
+    "ru-RU": ["раз в день", "раз в неделю", "не опубликовано", "удаляется, когда вы их отключаете"],
+  };
+
+  it.each([...SUPPORTED_LOCALES])("are disclosed in %s", (loc) => {
+    const { purpose } = privacyStrings(loc);
+    for (const phrase of SAYS[loc] ?? ["missing from SAYS"]) expect(purpose).toContain(phrase);
+  });
+});
