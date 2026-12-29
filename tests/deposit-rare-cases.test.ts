@@ -89,6 +89,18 @@ describe("a deposit is listed once", () => {
     expect(listed(again)).toEqual([`datasets ${DC}${isShown ? "" : " (hidden)"}`]);
   });
 
+  it.each([
+    ["alone in its section", []],
+    ["beside another dataset", [{ ...OTHER, type: "Dataset" }]],
+  ])("when DataCite lists it no more and OpenAIRE does, %s", (_, others) => {
+    const first = sync({ dataciteOutputs: [datacite("Dataset"), ...others] });
+    const answer = { dataciteOutputs: others, openaireOutputs: [openaire("dataset", CONCEPT)] };
+    const again = sync(answer, first);
+    const entries = [`datasets ${OA}`, ...others.map(() => `datasets ${OTHER_ID}`)].sort();
+    expect(listed(again).sort()).toEqual(entries);
+    expect(listed(sync(answer, again)).sort()).toEqual(entries);
+  });
+
   describe("when DataCite's own entry changes both its DOI and its type", () => {
     const first = sync({ dataciteOutputs: [datacite("Dataset", VERSION, [CONCEPT])] });
     const answer = {

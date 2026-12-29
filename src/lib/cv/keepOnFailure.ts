@@ -224,9 +224,11 @@ export function keepItemsOfFailedSources(
     const arranged = [...own.filter(hasPlace), ...own.filter((it) => !hasPlace(it))];
     return { ...section, items: putBack(arranged, before, isMissing, replacedBy) };
   });
-  // One whose last entry was left out goes, as in the build.
+  // One of the deposits' sections whose last entry was left out goes, as in the build.
   const isWanted = (s: CvSection, i: number) =>
-    s.items.length > 0 || cv.sections[i]!.items.length === 0;
+    (s.type !== "datasets" && s.type !== "software") ||
+    s.items.length > 0 ||
+    cv.sections[i]!.items.length === 0;
   // A section the build left out whole is carried over by the build itself.
   return {
     ...cv,

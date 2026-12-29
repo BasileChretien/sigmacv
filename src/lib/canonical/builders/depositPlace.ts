@@ -58,14 +58,19 @@ export function stillOnShow(
   const isOnShow = isDepositOnShow(previous);
   const isSuperseded = supersededBy(entries, datacite, isOnShow);
   const doisOf = depositDoisOf(datacite);
-  const listed = new Set(entries.flatMap((it) => [...doisOf(it)]));
+  const doisIn = (of: readonly CvItem[]) => new Set(of.flatMap((it) => [...doisOf(it)]));
+  const listed = doisIn(entries);
+  const shown = doisIn(entries.filter(isOnShow));
   return (previous?.sections ?? [])
     .flatMap((s) => s.items)
-    .filter(
-      (it) =>
+    .filter((it) => {
+      const doi = (it.meta.doi ?? "").toLowerCase();
+      return (
         it.id.startsWith("dataset:") &&
-        listed.has((it.meta.doi ?? "").toLowerCase()) &&
+        listed.has(doi) &&
+        !shown.has(doi) &&
         isOnShow(it) &&
-        !isSuperseded(it),
-    );
+        !isSuperseded(it)
+      );
+    });
 }
