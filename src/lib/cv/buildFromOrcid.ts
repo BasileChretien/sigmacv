@@ -205,10 +205,7 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
   // is asked about the works does not wait for it. One query brings both kinds.
   const crossrefSlots = createListSlots();
   const crossrefByOrcid = crossrefSlots(() =>
-    fetchCrossrefByOrcid(orcid, mailto, () => {
-      didNotAnswer("crossref.grants")();
-      didNotAnswer("crossref.reviews")();
-    }),
+    fetchCrossrefByOrcid(orcid, mailto, (kind) => didNotAnswer(`crossref.${kind}`)()),
   );
   const crossrefLists = Promise.all([
     timed(
