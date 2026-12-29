@@ -531,13 +531,21 @@ describe("what the reviews of the corrections left", () => {
       expect(listed(sync(answer, hidden, ["openaire"]))).toEqual([`datasets ${OTHER_ID}`]);
     });
 
-    it("it waits a month at most: OpenAIRE may never answer in full", () => {
+    it("nor one whose DOI extends a listed one's, as a Dataverse file's does", () => {
+      const file = "10.7910/dvn/x/file";
+      const cv = sync({ dataciteOutputs: [datacite("Dataset", file, []), other] });
+      const id = section(cv, "datasets").items.find((it) => it.meta.doi === file)!.id;
+      const answer = { dataciteOutputs: [datacite("Dataset", "10.7910/dvn/x", []), other] };
+      const again = sync(answer, setItemIncluded(cv, "datasets", id, false), ["openaire"]);
+      expect(listed(again).filter((line) => line.includes(id))).toEqual([]);
+    });
+
+    it("one still waits when the CV was not updated for months", () => {
       const hidden = setItemIncluded(first, "datasets", DC, false);
-      let cv = hidden;
-      for (let i = 0; i < 20; i += 1) cv = sync(only, cv, ["openaire"]);
-      expect(listed(cv)).toHaveLength(2);
-      for (let i = 0; i < 20; i += 1) cv = sync(only, cv, ["openaire"]);
-      expect(listed(cv)).toEqual([`datasets ${OTHER_ID}`]);
+      const provenance = { ...hidden.provenance, lastSyncedAt: "2026-06-01T00:00:00.000Z" };
+      let cv: CanonicalCv = { ...hidden, provenance };
+      for (let i = 0; i < 3; i += 1) cv = sync(only, cv, ["openaire"]);
+      expect(listed(cv)).toContain(`datasets ${DC} (hidden)`);
     });
 
     it("one on show goes, as when both answer", () => {

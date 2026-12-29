@@ -631,6 +631,33 @@ describe("what a view leaves out, changed during a sync that moves entries", () 
     expect(outOf(merged)[0]?.software).toEqual(["X"]);
   });
 
+  it("keeps out one that stays under the same id, its new section having been removed", () => {
+    const base = make({ software: [X], datasets: [Y] }, { software: ["X"] });
+    const merged = mergeOwnerEdits(
+      base,
+      { ...base, sections: base.sections.filter((s) => s.id !== "datasets") },
+      make({ datasets: [X, Y] }, { datasets: ["X"] }),
+    );
+    expect(outOf(merged)[0]?.software).toEqual(["X"]);
+  });
+
+  it("keeps the visibility a preset got for a new section, unless the owner changed it", () => {
+    const see = (cv: CanonicalCv, sectionVisibility: Record<string, boolean>): CanonicalCv => ({
+      ...cv,
+      presets: cv.presets.map((p) => ({ ...p, sectionVisibility })),
+    });
+    const base = see(make({ datasets: [X] }, undefined), { datasets: false });
+    const built = see(make({ software: [X] }, undefined), { datasets: false, software: false });
+    const another = { ...base.presets[0]!, id: "q" };
+    const visibility = (edited: CanonicalCv) =>
+      mergeOwnerEdits(base, edited, built).presets[0]!.sectionVisibility;
+    expect(visibility({ ...base, presets: [...base.presets, another] })).toEqual({
+      datasets: false,
+      software: false,
+    });
+    expect(visibility(see(base, { datasets: true }))).toEqual({ datasets: true });
+  });
+
   it("clears the exclusion of an entry the sync brings back", () => {
     const merged = mergeOwnerEdits(
       make({ software: [Y] }, { software: ["X"] }),
