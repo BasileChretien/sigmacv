@@ -1205,8 +1205,7 @@ async function fetchThesisTitleYear(
   mailto: string,
   pace: () => Promise<void>,
 ): Promise<ThesisLookup | null> {
-  await pace();
-  const cr = await fetchCrossrefTitleYear(doi, mailto);
+  const cr = await fetchCrossrefTitleYear(doi, mailto, pace);
   if (cr) return { ...cr, source: "crossref" };
   const dc = await fetchDataciteTitleYear(doi);
   return dc ? { ...dc, source: "datacite" } : null;

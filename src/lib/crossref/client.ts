@@ -76,16 +76,19 @@ function cslYear(value: unknown): number | undefined {
  * Reads the API's own JSON: this route answers 406 to a CSL-JSON `Accept` header
  * (checked live 2026-12-24). The year is `issued`, falling back to
  * `published-print` / `published-online` / `created`; an odd shape is ignored.
+ * `turn` is awaited before a request, and only when there is one to make.
  */
 export async function fetchCrossrefTitleYear(
   doi: string,
   mailto: string,
+  turn?: () => Promise<void>,
 ): Promise<DoiTitleYear | null> {
   const bare = doi
     .trim()
     .toLowerCase()
     .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "");
   if (!DOI_RE.test(bare) || !mayBeInCrossref(bare)) return null;
+  await turn?.();
 
   const url = new URL(`${CROSSREF_API}/${encodeURIComponent(bare)}`);
   url.searchParams.set("mailto", mailto);
