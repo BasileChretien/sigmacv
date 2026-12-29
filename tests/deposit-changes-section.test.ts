@@ -206,6 +206,7 @@ describe("a deposit that was the only entry of its section moves to another", ()
       const failed = new Set(["datacite", "openaire"] as const);
       const kept = keepItemsOfFailedSources(build({}, previous), previous, failed);
       expect(listed(kept)).toContain(`datasets ${OLD}`);
+      expect(listed(kept)).toContain(`${section} ${NEW}${isShown ? "" : " (hidden)"}`);
     },
   );
 

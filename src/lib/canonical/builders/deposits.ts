@@ -68,7 +68,7 @@ function formatOpenaireText(o: OpenaireOutput): string {
  * DOI, so all siblings share it. `dois` are those of the whole group.
  */
 function collapseDataciteVersions(
-  outputs: DataciteOutput[],
+  outputs: readonly DataciteOutput[],
 ): { record: DataciteOutput; dois: ReadonlySet<string> }[] {
   const groups: { dois: Set<string>; members: DataciteOutput[] }[] = [];
   for (const o of outputs) {
@@ -100,18 +100,37 @@ function collapseDataciteVersions(
   });
 }
 
+const isDataciteEntry = (it: CvItem): boolean => it.id.startsWith("dataset:datacite:");
+const isDepositEntry = (it: CvItem): boolean =>
+  it.id.startsWith("dataset:openaire:") || isDataciteEntry(it);
+
+const dataciteId = (doi: string): string => `dataset:datacite:${doi.replace(/[^a-z0-9]+/gi, "-")}`;
+
+/** Every DOI of a listed deposit: its own and, if DataCite gave them, its versions'. */
+export function depositDoisOf(
+  datacite: readonly DataciteOutput[],
+): (it: CvItem) => ReadonlySet<string> {
+  const groups = new Map(
+    collapseDataciteVersions(datacite).map(({ record, dois }) => [record.doi.toLowerCase(), dois]),
+  );
+  return (it) => {
+    const own = itemDois([it]);
+    return [...own].map((doi) => groups.get(doi)).find((dois) => !!dois) ?? own;
+  };
+}
+
 /**
- * The previous OpenAIRE entries a new DataCite entry replaces: those listed under one of
- * the deposit's `dois`. First the one whose decision it takes over. The owner may have
- * hidden one as a double of another: the deposit stays shown if any was, and "not mine"
- * goes before a plain hide.
+ * The previous entries a new DataCite entry replaces: OpenAIRE's, or DataCite's own under
+ * another version, listed under one of the deposit's `dois`. First the one whose decision
+ * it takes over. The owner may have hidden one as a double of another: the deposit stays
+ * shown if any was, and "not mine" goes before a plain hide.
  */
-function replacedOpenaireEntries(
+function replacedEntries(
   prevItems: ReadonlyMap<string, CvItem>,
   dois: ReadonlySet<string>,
 ): CvItem[] {
   const replaced = [...prevItems.values()].filter(
-    (it) => it.id.startsWith("dataset:openaire:") && dois.has((it.meta.doi ?? "").toLowerCase()),
+    (it) => isDepositEntry(it) && dois.has((it.meta.doi ?? "").toLowerCase()),
   );
   const rank = (it: CvItem) => (it.notMine ? 1 : it.included ? 0 : 2);
   return replaced.sort((a, b) => rank(a) - rank(b));
@@ -124,20 +143,35 @@ function replacedOpenaireEntries(
  */
 export function supersededBy(
   entries: readonly CvItem[],
-  datacite: DataciteOutput[],
+  datacite: readonly DataciteOutput[],
   isOnShow: (it: CvItem) => boolean,
 ): (it: CvItem) => boolean {
   const gone = new Set(entries.flatMap((e) => [e.id, ...(e.meta.replaces ?? [])]));
-  const shown = itemDois(entries.filter(isOnShow));
-  const siblings = collapseDataciteVersions(datacite)
-    .filter(({ record }) => shown.has(record.doi.toLowerCase()))
-    .flatMap(({ dois }) => [...dois]);
-  const shownDois = new Set([...shown, ...siblings]);
+  const isDouble = doubleOf(entries, datacite, isOnShow);
+  return (it) => gone.has(it.id) || isDouble(it);
+}
+
+/**
+ * Whether an entry on show is a second one of a deposit that `entries` list, on show too.
+ * DataCite's gives way to another of DataCite's only: OpenAIRE's may be there because
+ * DataCite did not answer.
+ */
+export function doubleOf(
+  entries: readonly CvItem[],
+  datacite: readonly DataciteOutput[],
+  isOnShow: (it: CvItem) => boolean,
+): (it: CvItem) => boolean {
+  const ids = new Set(entries.map((e) => e.id));
+  const doisOf = depositDoisOf(datacite);
+  const shown = entries.filter(isOnShow);
+  const doisIn = (of: readonly CvItem[]) => new Set(of.flatMap((e) => [...doisOf(e)]));
+  const all = doisIn(shown);
+  const fromDatacite = doisIn(shown.filter(isDataciteEntry));
   return (it) =>
-    gone.has(it.id) ||
-    (it.id.startsWith("dataset:openaire:") &&
-      !isHidden(it) &&
-      shownDois.has((it.meta.doi ?? "").toLowerCase()));
+    isDepositEntry(it) &&
+    !ids.has(it.id) &&
+    !isHidden(it) &&
+    (isDataciteEntry(it) ? fromDatacite : all).has((it.meta.doi ?? "").toLowerCase());
 }
 
 /** The DOIs (bare-lowercased) of the deposits themselves, DataCite's and
@@ -199,10 +233,11 @@ export function buildDepositEntries(
     (a, b) => (b.record.year ?? 0) - (a.record.year ?? 0),
   );
   for (const { record: o, dois } of sorted) {
-    const id = `dataset:datacite:${o.doi.replace(/[^a-z0-9]+/gi, "-")}`;
+    const id = dataciteId(o.doi);
     const known = prevItems.get(id);
-    // A deposit DataCite did not list yet came in as OpenAIRE's entry.
-    const replaced = known ? [] : replacedOpenaireEntries(prevItems, dois);
+    // A deposit DataCite did not list yet came in as OpenAIRE's entry, or under the DOI
+    // of the version that was then the newest.
+    const replaced = known ? [] : replacedEntries(prevItems, dois);
     const it = makeEntryItem(
       id,
       "datacite",

@@ -62,6 +62,7 @@ import { fetchEpoPatents } from "@/lib/epo/client";
 import { computeSyncReport, type SyncReport } from "./syncReport";
 import { applyHoldForReview } from "./holdForReview";
 import { MAX_TOTAL_CV_ITEMS, capCvItems } from "@/lib/cv/cvSize";
+import { followDepositsInViews } from "@/lib/cv/depositViews";
 import { holdsItemsFrom, keepItemsOfFailedSources, type KeptSource } from "@/lib/cv/keepOnFailure";
 
 /** What a sync returns: the rebuilt document plus its "what changed" report. */
@@ -414,7 +415,8 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
     patents: [...orcidPatents, ...epoPatents],
   });
 
-  let cv = keepItemsOfFailedSources(built, previous, unanswered);
+  const settled = keepItemsOfFailedSources(built, previous, unanswered, dataciteOutputs);
+  let cv = followDepositsInViews(settled, previous, dataciteOutputs);
   if (unanswered.size > 0) logger.warn("cv.sources_unanswered", { sources: [...unanswered] });
   if (usedRor) cv = withRorProvenance(cv);
 

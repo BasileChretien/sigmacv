@@ -35,6 +35,7 @@ import {
   collectDatasetDepositDois,
   supersededBy,
 } from "./deposits";
+import { isDepositOnShow, keepOnShow } from "./depositPlace";
 import { buildConferenceSection } from "./conference";
 import { buildPositionsSection, buildOrcidEntrySection } from "./positions";
 import { buildPeerReviewSection } from "./peerReview";
@@ -248,12 +249,9 @@ export function buildCanonicalCv(args: BuildArgs): CanonicalCv {
   // the point.
   const dataciteOutputs = (args.dataciteOutputs ?? []).filter((o) => !isFigshareDoi(o.doi));
   const openaireOutputs = (args.openaireOutputs ?? []).filter((o) => !isFigshareDoi(o.doi));
-  const depositEntries = buildDepositEntries(
-    dataciteOutputs,
-    openaireOutputs,
-    prevItems,
-    now,
-    ownerOrcid,
+  const depositEntries = keepOnShow(
+    buildDepositEntries(dataciteOutputs, openaireOutputs, prevItems, now, ownerOrcid),
+    previous,
   );
   const conferenceSection = buildConferenceSection(
     args.dblpConferencePapers ?? [],
@@ -628,18 +626,11 @@ export function buildCanonicalCv(args: BuildArgs): CanonicalCv {
   // duplicates its carried-over twin; appended after the built sections.
   const builtIds = new Set(builtSections.map((s) => s.id));
   const carriedSections: CvSection[] = [];
-  // On show in the section the owner has for it: neither may be hidden, nor the entry
-  // left out of the current view.
-  const isOnShow = (it: CvItem): boolean => {
-    const type = isSoftwareItem(it) ? "software" : "datasets";
-    // The view may still list it under the section it is leaving.
-    return (
-      !isHidden(it) &&
-      previous?.sections.find((s) => s.type === type)?.visible !== false &&
-      !Object.values(previous?.display.excludedItems ?? {}).some((ids) => ids.includes(it.id))
-    );
-  };
-  const isSupersededDeposit = supersededBy(depositEntries, dataciteOutputs, isOnShow);
+  const isSupersededDeposit = supersededBy(
+    depositEntries,
+    dataciteOutputs,
+    isDepositOnShow(previous),
+  );
   for (const s of previous?.sections ?? []) {
     if (builtIds.has(s.id)) continue;
     // Drop any carried item this sync already produced elsewhere (by id or DOI):
