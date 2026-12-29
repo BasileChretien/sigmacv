@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchDataciteOutputs, type DataciteOutput, type LateAnswers } from "@/lib/datacite/client";
 
-function res(body: unknown, ok = true, status = 200): Response {
-  return { ok, status, json: async () => body } as unknown as Response;
+function res(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status });
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -166,7 +166,7 @@ describe("fetchDataciteOutputs", () => {
   it("fails soft on an API error", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => res({}, false, 500)),
+      vi.fn(async () => res({}, 500)),
     );
     expect(await fetchDataciteOutputs("0000-0002-7483-2489")).toEqual([]);
   });
@@ -465,7 +465,7 @@ describe("fetchDataciteOutputs — file-level DOIs", () => {
     ];
     const f = vi.fn(async (url: URL | string) =>
       String(new URL(String(url)).searchParams.get("query")).includes("NOT url:")
-        ? res({ errors: [{ status: "400" }] }, false, 400)
+        ? res({ errors: [{ status: "400" }] }, 400)
         : res({ data }),
     );
     vi.stubGlobal("fetch", f);
@@ -476,7 +476,7 @@ describe("fetchDataciteOutputs — file-level DOIs", () => {
   });
 
   it("asks again only for a refused query (400), not for any other failure", async () => {
-    const f = vi.fn(async () => res({}, false, 403));
+    const f = vi.fn(async () => res({}, 403));
     vi.stubGlobal("fetch", f);
     expect(await fetchDataciteOutputs(ORCID)).toEqual([]);
     expect(f).toHaveBeenCalledTimes(1);
@@ -529,6 +529,35 @@ describe("fetchDataciteOutputs when DataCite is slow", () => {
     expect(await timedFetch(15_000)).toEqual({ found: 2, waited: 15_000, asked: 2 });
   });
 
+  it("gives up on an answer that starts and never ends", async () => {
+    vi.useFakeTimers();
+    const stalled = new ReadableStream({
+      start: (c) => c.enqueue(new TextEncoder().encode('{"data":[')),
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(stalled)),
+    );
+    const onFailure = vi.fn();
+    const pending = fetchDataciteOutputs("0000-0002-1825-0097", onFailure);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await pending).toEqual([]);
+    expect(onFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not wait past its 33 s for the end of an answer", async () => {
+    vi.useFakeTimers();
+    const stalledAfter28s = () =>
+      new Promise<Response>((resolve) => {
+        setTimeout(() => resolve(new Response(new ReadableStream())), 28_000);
+      });
+    vi.stubGlobal("fetch", vi.fn(stalledAfter28s));
+    const t0 = Date.now();
+    const pending = fetchDataciteOutputs("0000-0002-1825-0097").then(() => Date.now() - t0);
+    await vi.runAllTimersAsync();
+    expect(await pending).toBe(33_000);
+  });
+
   it("gives up after 33 s in all, one retry after the first two requests", async () => {
     expect(await timedFetch(120_000)).toEqual({ found: 0, waited: 33_000, asked: 3 });
   });
@@ -536,14 +565,13 @@ describe("fetchDataciteOutputs when DataCite is slow", () => {
   describe("for a CV that keeps its entries", () => {
     const KEPT: DataciteOutput[] = [{ doi: "10.1/kept", title: "Kept", type: "Dataset" }];
     const store = (kept: DataciteOutput[] | null = null) => ({
-      take: vi.fn(async () => kept),
+      read: vi.fn(async () => kept),
       keep: vi.fn(async (_outputs: DataciteOutput[]) => undefined),
     });
 
-    it("takes an answer within 5 s, and lets go of the one kept before", async () => {
+    it("takes an answer within 5 s, and not the one kept before", async () => {
       const late = store(KEPT);
       expect(await timedFetch(4_900, 0, late)).toEqual({ found: 2, waited: 4_900, asked: 1 });
-      expect(late.take).toHaveBeenCalledTimes(1);
       expect(late.keep).not.toHaveBeenCalled();
     });
 
