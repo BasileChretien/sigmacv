@@ -89,7 +89,7 @@ describe("createCrossrefLookup", () => {
     expect(urls()[2]!.searchParams.get("rows")).toBe("11");
   });
 
-  it("asks one by one for a small CV's works too, 4 a second at most", async () => {
+  it("asks one by one for a small CV's works too, 8 a second at most", async () => {
     vi.useFakeTimers();
     const at: number[] = [];
     const { urls } = stubFetch((url) => {
@@ -100,7 +100,49 @@ describe("createCrossrefLookup", () => {
     await vi.runAllTimersAsync();
     expect((await pending).size).toBe(10);
     expect(urls().some((u) => u.searchParams.has("filter"))).toBe(false);
-    expect(at.slice(1).map((t, i) => t - at[i]!)).toEqual(Array(9).fill(250));
+    expect(at.slice(1).map((t, i) => t - at[i]!)).toEqual(Array(9).fill(125));
+  });
+
+  it("asks for 4 single records a second while a list query of the build is out", async () => {
+    vi.useFakeTimers();
+    const at: number[] = [];
+    stubFetch(() => {
+      at.push(Date.now());
+      return new Response("", { status: 404 });
+    });
+    const slots = createListSlots();
+    const byOrcid = slots(() => new Promise((r) => setTimeout(r, 5_000)));
+    const pending = createCrossrefLookup(MAILTO, slots).load(many(4));
+    await vi.runAllTimersAsync();
+    await Promise.all([pending, byOrcid]);
+    expect(at.slice(1).map((t, i) => t - at[i]!)).toEqual([250, 250, 250]);
+  });
+
+  it("asks the list route, which leaves fields out, for a record too large on its own", async () => {
+    const { urls } = stubFetch((url) =>
+      url.searchParams.has("filter")
+        ? list([{ DOI: "10.1234/big", volume: "3" }])
+        : new Response("x".repeat(2_000_001)),
+    );
+    const works = await createCrossrefLookup(MAILTO).load(["10.1234/big"]);
+    expect(workFor(works, "10.1234/big")).toMatchObject({ volume: "3" });
+    expect(urls()).toHaveLength(2);
+  });
+
+  it("requests no single record once the budget is spent, even one waiting its turn", async () => {
+    vi.useFakeTimers();
+    const start = Date.now();
+    const at: number[] = [];
+    stubFetch((_url, dois) => {
+      if (dois.length > 0) return list([]);
+      at.push(Date.now() - start);
+      return new Response("", { status: 404 });
+    });
+    const pending = load(many(300));
+    await vi.runAllTimersAsync();
+    await pending;
+    expect(at.length).toBeGreaterThan(200);
+    expect(Math.max(...at)).toBeLessThan(CROSSREF_LOAD_BUDGET_MS);
   });
 
   it("asks for 3 single records at once at most", async () => {

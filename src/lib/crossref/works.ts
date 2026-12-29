@@ -23,7 +23,7 @@ const CROSSREF_API = "https://api.crossref.org/works";
 /** A DOI is "10.<registrant>/<suffix>". Reject anything else before building a URL. */
 const DOI_RE = /^10\.\d{4,9}\/\S+$/;
 
-/** DOIs per request: 1 takes as long as 100, 3 to 5 s (measured), in a ~4 kB URL. */
+/** DOIs per request: 1 takes as long as 100, 3 to 13 s (measured), in a ~4 kB URL. */
 export const CROSSREF_BATCH_SIZE = 100;
 /**
  * Crossref allows its polite pool 3 single records at a time and 10 a second, but while
@@ -31,7 +31,8 @@ export const CROSSREF_BATCH_SIZE = 100;
  * first at 4 (measured 2026-12-29).
  */
 const SINGLE_CONCURRENCY = 3;
-const SINGLE_SPACING_MS = 250;
+const SPACING_MS = 125;
+const SPACING_BESIDE_A_LIST_MS = 250;
 /**
  * A load of this many works or fewer asks for each record on its own: one takes 0.1 to
  * 0.3 s, against the 3 to 13 s of a list query. Not more of them, because Crossref
@@ -117,13 +118,13 @@ async function requestBatch(dois: readonly string[], mailto: string): Promise<Ou
     : full;
 }
 
-/** Waits for its turn: turns are `spacingMs` apart, in the order asked. */
-function createPace(spacingMs: number): () => Promise<void> {
+/** Waits for its turn: turns are `spacing()` ms apart, in the order asked. */
+function createPace(spacing: () => number): () => Promise<void> {
   let next = 0;
   return async () => {
     const now = Date.now();
     const turn = Math.max(now, next);
-    next = turn + spacingMs;
+    next = turn + spacing();
     if (turn > now) await new Promise((resolve) => setTimeout(resolve, turn - now));
   };
 }
@@ -148,18 +149,24 @@ async function fetchWorks(
     batches.push(batchable.slice(i, i + CROSSREF_BATCH_SIZE));
   }
 
-  const loadBatch = async (batch: readonly string[]): Promise<void> => {
-    if (!inBudget()) return;
-    const answer = await requestBatch(batch, mailto);
-    // One DOI Crossref will not parse refuses the whole batch: ask one by one.
-    if (answer.status === "refused") singles.push(...batch);
-    if (answer.status !== "ok" || !Array.isArray(answer.message.items)) return;
+  /** Stores the works of a list answer; false when it is not one. */
+  const keepListed = (answer: Outcome, batch: readonly string[]): boolean => {
+    if (answer.status !== "ok" || !Array.isArray(answer.message.items)) return false;
     const asked = new Set(batch);
     for (const item of answer.message.items) {
       const work = asRecord(item);
       const key = typeof work?.DOI === "string" ? normDoi(work.DOI) : undefined;
       if (work && key && asked.has(key)) out.set(key, work);
     }
+    return true;
+  };
+
+  const loadBatch = async (batch: readonly string[]): Promise<void> => {
+    if (!inBudget()) return;
+    const answer = await requestBatch(batch, mailto);
+    // One DOI Crossref will not parse refuses the whole batch: ask one by one.
+    if (answer.status === "refused") singles.push(...batch);
+    if (!keepListed(answer, batch)) return;
     // The filter matches primary DOIs only, while /works/<doi> also answers for an
     // alias (a journal that changed publisher). Taking a left-out DOI for "none"
     // would miss that record, and with it a retraction.
@@ -173,13 +180,17 @@ async function fetchWorks(
     const answer = await request(url, MAX_SINGLE_BYTES);
     if (answer.status === "ok") out.set(doi, answer.message);
     if (answer.status === "absent" || answer.status === "refused") out.set(doi, null);
+    // Only a list query can leave fields out (thousands of authors, the references).
+    if (answer.status === "oversized" && !doi.includes(",")) {
+      keepListed(await slots(() => requestBatch([doi], mailto)), [doi]);
+    }
   };
   let cursor = 0;
   const worker = async (): Promise<void> => {
     while (cursor < singles.length && inBudget()) {
       const doi = singles[cursor++] as string;
       await pace();
-      await loadSingle(doi);
+      if (inBudget()) await loadSingle(doi);
     }
   };
   await Promise.all(Array.from({ length: Math.min(SINGLE_CONCURRENCY, singles.length) }, worker));
@@ -202,7 +213,7 @@ export function createCrossrefLookup(
   slots: ListSlots = createListSlots(),
   few: number = FEW,
 ): CrossrefLookup {
-  const pace = createPace(SINGLE_SPACING_MS);
+  const pace = createPace(() => (slots.busy() ? SPACING_BESIDE_A_LIST_MS : SPACING_MS));
   const asked = new Map<string, Promise<CrossrefWorks>>();
   return {
     async load(dois) {

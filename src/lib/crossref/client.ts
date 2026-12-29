@@ -3,6 +3,7 @@ import { logger } from "@/lib/log";
 import { stripInlineMarkup } from "@/lib/text/markup";
 import { normalizeOrcid } from "@/lib/openalex/types";
 import { normDoi } from "@/lib/canonical/duplicates";
+import { mayBeInCrossref } from "@/lib/crossref/prefixes";
 import { asRecord, findContributorByOrcid, firstString, relationDois } from "@/lib/crossref/record";
 
 /**
@@ -84,7 +85,7 @@ export async function fetchCrossrefTitleYear(
     .trim()
     .toLowerCase()
     .replace(/^https?:\/\/(dx\.)?doi\.org\//i, "");
-  if (!DOI_RE.test(bare)) return null;
+  if (!DOI_RE.test(bare) || !mayBeInCrossref(bare)) return null;
 
   const url = new URL(`${CROSSREF_API}/${encodeURIComponent(bare)}`);
   url.searchParams.set("mailto", mailto);
@@ -309,6 +310,8 @@ export async function fetchCrossrefByOrcid(
       // an exhausted result set, so the row count is the reliable stop signal.
       cursor = items.length >= BY_ORCID_ROWS && typeof next === "string" && next ? next : null;
     }
+    // Cut at the page limit: what the CV holds beyond it is not withdrawn.
+    if (cursor) onFailure?.();
   } catch (err) {
     logger.warn("crossref.by_orcid_fetch_failed", { err });
     onFailure?.();

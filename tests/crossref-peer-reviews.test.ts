@@ -160,6 +160,14 @@ describe("fetchCrossrefByOrcid: peer reviews", () => {
     expect(reviews).toHaveLength(600);
   });
 
+  it("reports an answer cut at the page limit as incomplete, so what the CV held stays", async () => {
+    const big = Array.from({ length: 200 }, (_, i) => ({ DOI: `10.5555/c${i}` }));
+    const onFailure = vi.fn();
+    mockFetch((_url, n) => page(big, `cur${n + 1}`));
+    await fetchCrossrefByOrcid(ORCID, MAILTO, onFailure);
+    expect(onFailure).toHaveBeenCalledTimes(1);
+  });
+
   it("stops after a short page even when a cursor is returned", async () => {
     const fn = mockFetch(() => page([{ DOI: "10.5555/only" }], "more"));
     expect(await reviewsOf(ORCID)).toHaveLength(1);

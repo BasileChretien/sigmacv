@@ -1193,6 +1193,8 @@ export function withRorProvenance(cv: CanonicalCv): CanonicalCv {
 // ─── Supervision records: thesis DOI gap-fill + institution ROR ───────────────
 
 const SUPERVISION_MAX_ENRICH = 20;
+/** Crossref allows its polite pool 3 single records at a time. */
+const SUPERVISION_CONCURRENCY = 3;
 
 type ThesisLookup = DoiTitleYear & { source: "crossref" | "datacite" };
 
@@ -1234,7 +1236,7 @@ export async function enrichCvWithSupervision(
     .slice(0, SUPERVISION_MAX_ENRICH);
   if (targets.length === 0) return cv;
 
-  const results = await mapBounded(targets, CONCURRENCY, async ({ it }) => ({
+  const results = await mapBounded(targets, SUPERVISION_CONCURRENCY, async ({ it }) => ({
     thesis: needsThesis(it) ? await fetchThesisTitleYear(it.meta.thesisDoi!, mailto) : null,
     ror: needsRor(it) ? await resolveInstitution(it.meta.institution!.trim()) : null,
   }));

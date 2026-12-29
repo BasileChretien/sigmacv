@@ -9,13 +9,17 @@
 
 const LIST_CONCURRENCY = 2;
 
-/** Runs `query` once a slot is free, in the order asked. */
-export type ListSlots = <T>(query: () => Promise<T>) => Promise<T>;
+export interface ListSlots {
+  /** Runs `query` once a slot is free, in the order asked. */
+  <T>(query: () => Promise<T>): Promise<T>;
+  /** Whether a list query is running. */
+  busy: () => boolean;
+}
 
 export function createListSlots(limit: number = LIST_CONCURRENCY): ListSlots {
   let free = limit;
   const waiting: Array<() => void> = [];
-  return async (query) => {
+  const run = async <T>(query: () => Promise<T>): Promise<T> => {
     if (free > 0) free -= 1;
     else await new Promise<void>((resolve) => waiting.push(resolve));
     try {
@@ -27,4 +31,5 @@ export function createListSlots(limit: number = LIST_CONCURRENCY): ListSlots {
       else free += 1;
     }
   };
+  return Object.assign(run, { busy: () => free < limit });
 }
