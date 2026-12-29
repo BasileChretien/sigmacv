@@ -135,6 +135,36 @@ describe("a deposit is listed once", () => {
       expect(again.filter((e) => !e.endsWith("m1"))).toEqual([`software ${DC}`]);
     });
 
+    it.each([
+      ["whose section is hidden", (cv: CanonicalCv) => withVisible(cv, "software", false)],
+      ["that the owner hid", (cv: CanonicalCv) => setItemIncluded(cv, "software", DC, false)],
+      [
+        "left out of the view",
+        (cv: CanonicalCv) => ({
+          ...cv,
+          display: { ...cv.display, excludedItems: { software: [DC] } },
+        }),
+      ],
+    ])("but keeps the one on show, beside another dataset, over one %s", (_, without) => {
+      const other = { ...OTHER, type: "Dataset" };
+      const datasets = section(sync({ dataciteOutputs: [other] }), "datasets");
+      const items = [...section(old, "datasets").items, ...datasets.items].map((it, order) => ({
+        ...it,
+        order,
+      }));
+      const previous = without({
+        ...shown,
+        sections: [...shown.sections, { ...datasets, items }],
+      });
+      const both = { dataciteOutputs: [datacite("Software"), other] };
+      const again = sync({ ...both, openaireOutputs: [openaire("dataset")] }, previous);
+      expect(listed(again).filter((e) => e.startsWith("datasets"))).toEqual([
+        `datasets ${OA}`,
+        `datasets ${OTHER_ID}`,
+      ]);
+      expect(listed(sync(both, again))).toEqual(listed(again));
+    });
+
     it("while DataCite is silent, under the same DOI", () => {
       const copy = sync({ openaireOutputs: [openaire("dataset", CONCEPT)] });
       const previous = { ...shown, sections: [...shown.sections, section(copy, "datasets")] };
@@ -142,6 +172,7 @@ describe("a deposit is listed once", () => {
         "datacite",
       ]);
       expect(listed(again)).toEqual([`software ${DC}`]);
+      expect(again.sections.some((s) => s.type === "datasets")).toBe(false);
     });
 
     it("but keeps the one on show while OpenAIRE is silent, if the other is not", () => {
@@ -252,6 +283,9 @@ describe("the views of a CV follow a deposit whose entry is replaced", () => {
     expect(excluded(sync(answer, withPreset(twice, neither)))?.software).toEqual([DC]);
     const hiddenThere = withPreset(twice, { software: [DC] }, { datasets: false });
     expect(excluded(sync(answer, hiddenThere))?.software).toEqual([DC]);
+    // A preset saved before the section existed shows it as the CV does.
+    const older = withPreset(withVisible(twice, "datasets", false), { software: [DC] });
+    expect(excluded(sync(answer, older))?.software).toEqual([DC]);
   });
 
   it("leaves a new entry out of the views the one it replaces was left out of", () => {

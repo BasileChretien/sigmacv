@@ -154,9 +154,9 @@ describe("a deposit that was the only entry of its section moves to another", ()
     });
 
     it("keeps the one the owner shows when they hid the other", () => {
-      expect(sync(setItemIncluded(twice, "software", NEW, false))).toEqual([
-        `software ${NEW} (hidden)`,
+      expect(sync(setItemIncluded(twice, "software", NEW, false)).sort()).toEqual([
         `datasets ${OLD}`,
+        `software ${NEW} (hidden)`,
       ]);
     });
   });

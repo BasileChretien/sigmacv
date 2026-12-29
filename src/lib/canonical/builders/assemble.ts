@@ -35,7 +35,7 @@ import {
   collectDatasetDepositDois,
   supersededBy,
 } from "./deposits";
-import { isDepositOnShow, keepOnShow } from "./depositPlace";
+import { isDepositOnShow, keepOnShow, stillOnShow } from "./depositPlace";
 import { buildConferenceSection } from "./conference";
 import { buildPositionsSection, buildOrcidEntrySection } from "./positions";
 import { buildPeerReviewSection } from "./peerReview";
@@ -249,10 +249,14 @@ export function buildCanonicalCv(args: BuildArgs): CanonicalCv {
   // the point.
   const dataciteOutputs = (args.dataciteOutputs ?? []).filter((o) => !isFigshareDoi(o.doi));
   const openaireOutputs = (args.openaireOutputs ?? []).filter((o) => !isFigshareDoi(o.doi));
-  const depositEntries = keepOnShow(
+  const listedDeposits = keepOnShow(
     buildDepositEntries(dataciteOutputs, openaireOutputs, prevItems, now, ownerOrcid),
     previous,
   );
+  const depositEntries = [
+    ...listedDeposits,
+    ...stillOnShow(listedDeposits, dataciteOutputs, previous),
+  ];
   const conferenceSection = buildConferenceSection(
     args.dblpConferencePapers ?? [],
     prevItems,

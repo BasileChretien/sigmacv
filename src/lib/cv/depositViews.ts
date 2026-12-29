@@ -71,7 +71,8 @@ function follow(
  * `cv` with what its views (the current one and the saved presets) leave out following the
  * deposits whose entry was replaced since `previous`: views name entries by id, and one
  * deposit may have had two. A view that showed the deposit, through either, still does,
- * and one it was left out of does not start to show it. Run it last, once it is settled
+ * and one that left out its entry does not start to show it. A view that hides a whole
+ * section hides what is there now. Run it last, once it is settled
  * which entries stay (`keepItemsOfFailedSources`). `cv` itself when nothing changes.
  */
 export function followDepositsInViews(
@@ -93,6 +94,6 @@ export function followDepositsInViews(
   const hidden = new Set(previous.sections.filter((s) => !s.visible).map((s) => s.id));
   return {
     ...followed(cv, (id) => !hidden.has(id)),
-    presets: cv.presets.map((p) => followed(p, (id) => p.sectionVisibility[id] !== false)),
+    presets: cv.presets.map((p) => followed(p, (id) => p.sectionVisibility[id] ?? !hidden.has(id))),
   };
 }

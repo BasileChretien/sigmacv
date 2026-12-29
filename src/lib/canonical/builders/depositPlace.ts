@@ -2,6 +2,8 @@
 
 import { isHidden, type CanonicalCv, type CvItem, type CvSection } from "../schema";
 import { isSoftwareItem } from "../softwareItem";
+import type { DataciteOutput } from "@/lib/datacite/client";
+import { depositDoisOf, supersededBy } from "./deposits";
 
 type Previous = CanonicalCv | null | undefined;
 
@@ -41,4 +43,29 @@ export function keepOnShow(entries: readonly CvItem[], previous: Previous): CvIt
     const was = from.items.find((old) => ids.has(old.id) && !isHidden(old));
     return was ? { ...it, meta: { ...it.meta, type: was.meta.type } } : it;
   });
+}
+
+/**
+ * The previous entries on show whose deposit `entries` list only out of sight: on a CV that
+ * had it twice, the owner may have hidden either. They stay, as when their section has no
+ * other entry and is carried over whole.
+ */
+export function stillOnShow(
+  entries: readonly CvItem[],
+  datacite: readonly DataciteOutput[],
+  previous: Previous,
+): CvItem[] {
+  const isOnShow = isDepositOnShow(previous);
+  const isSuperseded = supersededBy(entries, datacite, isOnShow);
+  const doisOf = depositDoisOf(datacite);
+  const listed = new Set(entries.flatMap((it) => [...doisOf(it)]));
+  return (previous?.sections ?? [])
+    .flatMap((s) => s.items)
+    .filter(
+      (it) =>
+        it.id.startsWith("dataset:") &&
+        listed.has((it.meta.doi ?? "").toLowerCase()) &&
+        isOnShow(it) &&
+        !isSuperseded(it),
+    );
 }

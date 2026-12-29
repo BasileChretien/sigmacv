@@ -224,11 +224,9 @@ export function keepItemsOfFailedSources(
     const arranged = [...own.filter(hasPlace), ...own.filter((it) => !hasPlace(it))];
     return { ...section, items: putBack(arranged, before, isMissing, replacedBy) };
   });
-  // A section made for a copy only, now left out, is not wanted either.
+  // One whose last entry was left out goes, as in the build.
   const isWanted = (s: CvSection, i: number) =>
-    s.items.length > 0 ||
-    cv.sections[i]!.items.length === 0 ||
-    previous.sections.some((old) => old.id === s.id);
+    s.items.length > 0 || cv.sections[i]!.items.length === 0;
   // A section the build left out whole is carried over by the build itself.
   return {
     ...cv,
