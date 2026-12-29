@@ -180,7 +180,8 @@ export async function sendDueDigests(
 }
 
 /** Stamp the send and drop what it announced, keeping any finding a re-sync
- *  recorded while the mail was going out. */
+ *  recorded while the mail was going out. Someone who turned the updates off in
+ *  that time had the list erased: only the stamp is written, never the list. */
 async function markDigestSent(userId: string, sentIds: string[], now: Date): Promise<void> {
   const row = await prisma.user.findUnique({
     where: { id: userId },
@@ -188,10 +189,12 @@ async function markDigestSent(userId: string, sentIds: string[], now: Date): Pro
   });
   const sent = new Set(sentIds);
   const left = (row?.digestPendingIds ?? []).filter((id) => !sent.has(id));
-  await prisma.user.updateMany({
-    where: { id: userId },
+  const { count } = await prisma.user.updateMany({
+    where: { id: userId, digestOptIn: true },
     data: { digestSentAt: now, digestPendingIds: left },
   });
+  if (count > 0) return;
+  await prisma.user.updateMany({ where: { id: userId }, data: { digestSentAt: now } });
 }
 
 /** Everything the account-controls digest UI needs (zeroed for unknown users). */
