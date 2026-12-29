@@ -15,12 +15,34 @@ const isSectionHidden = (previous: Previous, type: CvSection["type"]): boolean =
   previous?.sections.find((s) => s.type === type)?.visible === false;
 
 /**
+ * `previous` without the exclusions its views keep under Software for entries that are in
+ * Datasets: they count for nothing there, and would take the entry out of the view the day
+ * it goes back to Software.
+ */
+export function withoutLeftovers(previous: CanonicalCv): CanonicalCv {
+  const idsOf = (type: CvSection["type"]) =>
+    previous.sections.filter((s) => s.type === type).flatMap((s) => s.items.map((it) => it.id));
+  const software = new Set(idsOf("software"));
+  const elsewhere = new Set(idsOf("datasets").filter((id) => !software.has(id)));
+  const clean = <T extends { display: CanonicalCv["display"] }>(view: T): T => {
+    const { software: list = [], ...rest } = view.display.excludedItems ?? {};
+    const kept = list.filter((id) => !elsewhere.has(id));
+    if (kept.length === list.length) return view;
+    const lists = kept.length > 0 ? { ...rest, software: kept } : rest;
+    const excludedItems = Object.keys(lists).length > 0 ? lists : undefined;
+    return { ...view, display: { ...view.display, excludedItems } };
+  };
+  return { ...clean(previous), presets: previous.presets.map(clean) };
+}
+
+/**
  * Whether a deposit is on show in the section the owner has for it: neither may be hidden,
  * nor the entry left out of the current view, there or in the section it is leaving (the
  * view follows it). Left out of a section it is not in says nothing.
  */
 export function isDepositOnShow(previous: Previous): (it: CvItem) => boolean {
   const excluded = previous?.display.excludedItems ?? {};
+  const known = new Set((previous?.sections ?? []).flatMap((s) => s.items).map((it) => it.id));
   const leftOut = new Set(
     (previous?.sections ?? []).flatMap((s) => {
       const here = new Set(excluded[s.id] ?? []);
@@ -33,7 +55,7 @@ export function isDepositOnShow(previous: Previous): (it: CvItem) => boolean {
       !isHidden(it) &&
       !isSectionHidden(previous, type) &&
       !leftOut.has(it.id) &&
-      !excluded[type]?.includes(it.id)
+      (known.has(it.id) || !excluded[type]?.includes(it.id))
     );
   };
 }

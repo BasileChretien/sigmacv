@@ -538,3 +538,73 @@ describe("mergeOwnerEdits", () => {
     expect([base, edited, built]).toEqual(copies);
   });
 });
+
+describe("what a view leaves out, changed during a sync that moves entries", () => {
+  type Lists = Record<string, string[]> | undefined;
+  const make = (where: Record<string, Item[]>, out: Lists): CanonicalCv => {
+    const cv = makeCv(
+      [item("P", 0)],
+      ["datasets", "software"].map((id, i) => section(id, id, i + 1, where[id] ?? [])),
+    );
+    const display = { ...cv.display, excludedItems: out };
+    const preset = { id: "p", name: "P", display, sectionVisibility: {}, sectionOrder: [] };
+    return { ...cv, display, presets: [preset] };
+  };
+  const X = item("X", 0);
+  const Y = item("Y", 1);
+  const before = { software: [X, Y] };
+  const after = { datasets: [X], software: [Y] };
+  const outOf = (cv: CanonicalCv) => [
+    cv.display.excludedItems,
+    cv.presets[0]!.display.excludedItems,
+  ];
+
+  it.each<[string, Lists, Lists, Lists, Lists]>([
+    [
+      "an entry they show again is shown where it went",
+      { software: ["X", "Y"] },
+      { software: ["Y"] },
+      { software: ["Y"], datasets: ["X"] },
+      { software: ["Y"] },
+    ],
+    [
+      "an entry they leave out is left out where it went",
+      undefined,
+      { software: ["X"] },
+      undefined,
+      { datasets: ["X"] },
+    ],
+    [
+      "one the sync moved stays out when they leave out another",
+      { software: ["X"] },
+      { software: ["X", "Y"] },
+      { datasets: ["X"] },
+      { datasets: ["X"], software: ["Y"] },
+    ],
+    [
+      "the last one shown leaves nothing",
+      { software: ["X"] },
+      undefined,
+      { datasets: ["X"] },
+      undefined,
+    ],
+  ])("%s", (_, base, edited, built, expected) => {
+    const merged = mergeOwnerEdits(make(before, base), make(before, edited), make(after, built));
+    expect(outOf(merged)).toEqual([expected, expected]);
+  });
+
+  it("follows an entry that another one replaced", () => {
+    const other = (id: string, meta = {}) => ({ ...X, id, sourceId: id, csl: undefined, meta });
+    const next = other("dataset:b", { replaces: ["dataset:a"] });
+    const was = { datasets: [other("dataset:a")] } as unknown as Record<string, Item[]>;
+    const now = { software: [next] } as unknown as Record<string, Item[]>;
+    const left = { datasets: ["dataset:a"] };
+    const moved = { software: ["dataset:b"] };
+    expect(outOf(mergeOwnerEdits(make(was, left), make(was, undefined), make(now, moved)))).toEqual(
+      [undefined, undefined],
+    );
+    expect(
+      outOf(mergeOwnerEdits(make(was, undefined), make(was, left), make(now, undefined))),
+    ).toEqual([moved, moved]);
+  });
+});

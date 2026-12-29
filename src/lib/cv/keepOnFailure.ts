@@ -176,7 +176,13 @@ export function keepItemsOfFailedSources(
   datacite: readonly DataciteOutput[] = [],
 ): CanonicalCv {
   if (!previous || failed.size === 0) return cv;
-  const isKept = (it: CvItem) => [...failed].some((source) => isFrom(it, source));
+  const isOnShow = isDepositOnShow(previous);
+  // A deposit DataCite lists no more may still be in OpenAIRE, whose entry then takes over
+  // what the owner decided. While OpenAIRE is silent one not on show waits for it; one on
+  // show does not, as a deposit may have been withdrawn.
+  const isWaiting = (it: CvItem) =>
+    failed.has("openaire") && isFrom(it, "datacite") && !isOnShow(it);
+  const isKept = (it: CvItem) => [...failed].some((source) => isFrom(it, source)) || isWaiting(it);
   const kept = previous.sections.flatMap((s) => s.items).filter(isKept);
   if (kept.length === 0) return cv;
 
@@ -200,7 +206,7 @@ export function keepItemsOfFailedSources(
   const isDouble = doubleOf(
     [...builtItems, ...kept.filter(isUnlisted)].filter((it) => isFrom(it, "datacite")),
     datacite,
-    isDepositOnShow(previous),
+    isOnShow,
   );
   const isMissing = (it: CvItem) => isUnlisted(it) && !isDouble(it);
   // The last DataCite entry of its section, which the build carried over with it.
@@ -213,7 +219,11 @@ export function keepItemsOfFailedSources(
     const own = section.items.filter(
       (it) =>
         it.source === "manual" ||
-        (!isDouble(it) && (wasThere(it) || isKept(it) || !isCopyOfKept(it, section, keys))),
+        (!isDouble(it) &&
+          (wasThere(it) ||
+            isKept(it) ||
+            isFrom(it, "datacite") ||
+            !isCopyOfKept(it, section, keys))),
     );
     const before = previous.sections.find((s) => s.id === section.id)?.items ?? [];
     const replacedBy = (it: CvItem) =>
