@@ -70,28 +70,31 @@ function retryAfterMs(res: Response): number | null {
   return Number.isFinite(secs) ? Math.min(MAX_RETRY_AFTER_MS, secs * 1000) : null;
 }
 
-/** Whether `res` settles the matter while the other request is still under way: an
- *  answer does, and so does the first request being refused for what it asks. */
-function isFinal(res: Response, isSecond: boolean): boolean {
-  if (res.status < 400) return true;
-  return !isSecond && res.status < 500 && res.status !== 429;
+/** Whether the same request may do better later: overload or a rate limit. */
+const isTransient = (res: Response): boolean => res.status === 429 || res.status >= 500;
+
+/** A response, and when it came (epoch ms), which is when its `Retry-After` starts. */
+interface Arrived {
+  res: Response;
+  at: number;
 }
 
 /**
  * One attempt: `send`, and `send` again after `secondAfterMs` without an answer; the
- * first answer is taken. A failure only counts once no other request is under way, and
- * a wait the server asked for (`Retry-After`) is kept even when the other request fails
- * after it. The first request is never cancelled for the second: it is left to finish,
+ * first answer is taken. A failure only counts once no other request is under way, except
+ * the first request being refused for what it asks (a 4xx other than 429), which counts at
+ * once. A wait the server asked for (`Retry-After`) is kept when the other request then
+ * fails without one. The first request is never cancelled for the second: it is left to finish,
  * within `timeoutMs`, because it is the one that fills Next's data cache.
  */
 function attemptOnce(
   send: (signal: AbortSignal, isSecond: boolean) => Promise<Response>,
   timeoutMs: number,
   secondAfterMs?: number,
-): Promise<Response> {
+): Promise<Arrived> {
   return new Promise((resolve, reject) => {
     const underWay = new Set<AbortController>();
-    let refused: Response | undefined;
+    let toldToWait: Arrived | undefined;
     let settled = false;
 
     const start = async (isSecond: boolean) => {
@@ -111,23 +114,30 @@ function attemptOnce(
         void res?.body?.cancel().catch(() => undefined);
         return;
       }
-      if (underWay.size > 0 && !(res && isFinal(res, isSecond))) {
-        refused = res;
+      const at = Date.now();
+      const retryLater = !res || isTransient(res);
+      if (underWay.size > 0 && (retryLater || (isSecond && !res?.ok))) {
+        if (res && retryLater && retryAfterMs(res) !== null) toldToWait = { res, at };
         return;
       }
       settled = true;
       clearTimeout(second);
       if (!isSecond) underWay.forEach((c) => c.abort());
-      const failed = !res || !isFinal(res, isSecond);
-      const answer = failed && refused && retryAfterMs(refused) ? refused : res;
-      if (answer) resolve(answer);
+      if (retryLater && toldToWait && !(res && retryAfterMs(res) !== null)) resolve(toldToWait);
+      else if (res) resolve({ res, at });
       else reject(failure);
     };
 
-    const timeout = setTimeout(() => underWay.forEach((c) => c.abort()), timeoutMs);
+    // Whatever goes wrong in there ends the attempt: an unsettled one would hang a sync.
+    const run = (isSecond: boolean) => void start(isSecond).catch(reject);
+
+    const timeout = setTimeout(() => {
+      clearTimeout(second);
+      underWay.forEach((c) => c.abort());
+    }, timeoutMs);
     const second =
-      secondAfterMs === undefined ? undefined : setTimeout(() => void start(true), secondAfterMs);
-    void start(false);
+      secondAfterMs === undefined ? undefined : setTimeout(() => run(true), secondAfterMs);
+    run(false);
   });
 }
 
@@ -175,14 +185,15 @@ export async function resilientFetch(
   let lastErr: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
-      const res = await attemptOnce(
+      const { res, at } = await attemptOnce(
         send,
         Math.min(timeoutMs, deadline - Date.now()),
         attempt === 0 ? secondAfterMs : undefined,
       );
       // Retry transient server/rate-limit statuses (but not the last attempt).
-      if ((res.status === 429 || res.status >= 500) && attempt < retries) {
-        const wait = retryAfterMs(res) ?? backoffMs(attempt);
+      if (isTransient(res) && attempt < retries) {
+        const asked = retryAfterMs(res);
+        const wait = asked === null ? backoffMs(attempt) : Math.max(0, at + asked - Date.now());
         if (Date.now() + wait < deadline) {
           await sleep(wait);
           continue;

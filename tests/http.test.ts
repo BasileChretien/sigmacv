@@ -72,6 +72,16 @@ describe("resilientFetch", () => {
     await expect(resilientFetch("https://x.test", { retries: 0 })).rejects.toThrow("bad address");
   });
 
+  it("fails, rather than hangs, on a response it cannot read", async () => {
+    const f = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise((r) => setTimeout(() => r({ status: 503 }), 30)))
+      .mockImplementationOnce(() => new Promise((r) => setTimeout(() => r(res(500)), 60)));
+    vi.stubGlobal("fetch", f);
+    const pending = resilientFetch("https://x.test", { retries: 0, secondAfterMs: 5 });
+    await expect(pending).rejects.toThrow(TypeError);
+  });
+
   it("honors Retry-After on 429", async () => {
     let n = 0;
     const f = vi.fn(async () => (++n < 2 ? res(429, { "retry-after": "0" }) : res(200)));
@@ -214,9 +224,42 @@ describe("resilientFetch", () => {
           { after: 2_000, ...other },
           { after: 100 },
         );
-        expect(await ask()).toEqual({ status: 200, waited: 14_100 });
-        expect(sent).toEqual([0, 2_000, 14_000]);
+        expect(await ask()).toEqual({ status: 200, waited: 13_100 });
+        expect(sent).toEqual([0, 2_000, 13_000]);
       }
+    });
+
+    it("does not count that wait again after the other request timed out", async () => {
+      const { sent } = server(
+        { after: 60_000 },
+        { after: 500, status: 429, headers: { "retry-after": "15" } },
+        { after: 100 },
+      );
+      const answer = await ask({ timeoutMs: 20_000, totalMs: 33_000 });
+      expect(answer).toEqual({ status: 200, waited: 20_100 });
+      expect(sent).toEqual([0, 2_000, 20_000]);
+    });
+
+    it("takes a refusal of the request itself over an earlier overload", async () => {
+      server(
+        { after: 3_000, status: 503, headers: { "retry-after": "10" } },
+        { after: 2_000, status: 400 },
+      );
+      expect(await ask()).toEqual({ status: 400, waited: 4_000 });
+    });
+
+    it("sends no second request once the attempt has timed out", async () => {
+      // Next's cache lock makes a request deaf to its signal.
+      const f = vi.fn(
+        () =>
+          new Promise<Response>((_, reject) => setTimeout(() => reject(new Error("late")), 3_000)),
+      );
+      vi.stubGlobal("fetch", f);
+      expect(await ask({ retries: 0, timeoutMs: 1_000 })).toEqual({
+        status: "late",
+        waited: 3_000,
+      });
+      expect(f).toHaveBeenCalledTimes(1);
     });
 
     it("cancels both at the timeout", async () => {
