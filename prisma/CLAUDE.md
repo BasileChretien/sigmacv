@@ -8,7 +8,7 @@ Database schema + migrations (PostgreSQL). The Prisma **client** is generated in
 - **`Cv`** — one row per user; `document Json` holds the entire `CanonicalCv` (the single source of truth). Migrations of that JSON shape are handled in code via `schemaVersion`, not SQL.
 - **`ResearchEvent`** — append-only research log. **Nothing is written here unless `User.researchConsent` is true**, and it cascade-deletes with the user (GDPR/APPI).
 - **`ResearchConsentRecord`** — the electronic consent record of study 2026-0310: one row per grant or withdrawal (action, time, consent version, language of the text shown, checkboxes ① and ②), written in the same transaction as the `User` consent fields, never edited, kept through a withdrawal, cascade-deleted with the user. No name, email or ORCID iD in it.
-- `LateDataciteAnswer` — DataCite's answer to an owner's sync when it came after the sync had stopped waiting: one row per account at most, used and deleted by the next sync, cascade-deleted with the user, in the account export.
+- `LateDataciteAnswer` — DataCite's answer to an owner's sync when it came after the sync had stopped waiting: one row per account at most, used by the next sync and deleted once that is stored, or after 7 days by the resync cron; cascade-deleted with the user, in the account export.
 - `RateLimitWindow` — backs the Postgres rate limiter.
 
 ## Workflow

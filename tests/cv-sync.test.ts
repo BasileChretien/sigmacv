@@ -62,8 +62,13 @@ const mocks = vi.hoisted(() => ({
   applyOaiDeletions: vi.fn(),
   readSetFloor: vi.fn(),
   applySetCrossings: vi.fn(),
+  settleLateAnswer: vi.fn(),
 }));
 
+// The kept DataCite answer's reads and writes are lateDatacite.ts's (its own tests).
+vi.mock("@/lib/cv/lateDatacite", () => ({
+  lateDataciteAnswers: () => ({ read: vi.fn(), keep: vi.fn(), settle: mocks.settleLateAnswer }),
+}));
 // What a write stops serving is recorded by oaiDeletions.ts (its own tests);
 // here, only what each write hands it.
 vi.mock("@/lib/cv/oaiDeletions", () => ({ applyOaiDeletions: mocks.applyOaiDeletions }));
@@ -527,7 +532,7 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
       waits.push(options);
       return waits.length > 1 ? [deposit] : [];
     });
-    const late = { take: vi.fn(async () => null), keep: vi.fn(async () => undefined) };
+    const late = { read: vi.fn(async () => null), keep: vi.fn(async () => undefined) };
     const input = { orcid: RESOLVED.orcid, id: "cv_1", lateDatacite: late };
     const first = (await buildCvFromOrcid(input)).cv;
     const second = (await buildCvFromOrcid({ ...input, previous: first })).cv;
@@ -647,6 +652,22 @@ describe("syncCvForUser", () => {
     expect(cv.sections[0]!.type).toBe("publications");
     expect(mocks.upsert).toHaveBeenCalledTimes(1);
     expect(mocks.fetchEditorial).toHaveBeenCalled();
+  });
+
+  it("lets go of the kept DataCite answer once the CV is stored, and not before", async () => {
+    mocks.findUnique.mockResolvedValue(null);
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    mocks.upsert.mockRejectedValueOnce(new Error("db down"));
+    const sync = () => syncCvForUser({ userId: "u1", orcid: RESOLVED.orcid });
+    await expect(sync()).rejects.toThrow("db down");
+    expect(mocks.settleLateAnswer).not.toHaveBeenCalled();
+    await sync();
+    expect(mocks.settleLateAnswer).toHaveBeenCalledTimes(1);
+    // Right after the write: what follows it can take a while.
+    expect(mocks.settleLateAnswer.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.applyOaiDeletions.mock.invocationCallOrder[0]!,
+    );
   });
 
   it("stores the per-work funder ids (meta.funders) in the persisted document — create and update", async () => {

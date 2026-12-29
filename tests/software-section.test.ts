@@ -951,8 +951,8 @@ describe("software section — CV models", () => {
 
 // ─── DataCite client: version + licence ──────────────────────────────────────
 
-function res(body: unknown, ok = true, status = 200): Response {
-  return { ok, status, json: async () => body } as unknown as Response;
+function res(body: unknown): Response {
+  return new Response(JSON.stringify(body));
 }
 
 describe("software section — DataCite version + licence extraction", () => {

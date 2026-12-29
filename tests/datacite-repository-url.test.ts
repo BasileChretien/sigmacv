@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchDataciteOutputs } from "@/lib/datacite/client";
 
-function res(body: unknown, ok = true, status = 200): Response {
-  return { ok, status, json: async () => body } as unknown as Response;
+function res(body: unknown): Response {
+  return new Response(JSON.stringify(body));
 }
 
 afterEach(() => vi.unstubAllGlobals());

@@ -107,8 +107,10 @@ async function storeSyncedCv(opts: {
   previousSyncedAt: Date | null;
   built: CanonicalCv;
   report: SyncReport;
+  /** Called right after the write, before the harvest bookkeeping. Must not reject. */
+  onStored: () => Promise<void>;
 }): Promise<CanonicalCv> {
-  const { userId, id, previous, previousSyncedAt, built, report } = opts;
+  const { userId, id, previous, previousSyncedAt, built, report, onStored } = opts;
   for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
     const row = await prisma.cv.findUnique({
       where: { userId },
@@ -167,6 +169,7 @@ async function storeSyncedCv(opts: {
         update: data,
       });
     }
+    await onStored();
     // What the write stopped serving is now a deleted record (oaiDeletions.ts),
     // and a set it took across the floor moves its other members (oaiSetFloor.ts).
     await applyOaiDeletions(harvest, now);
@@ -190,12 +193,13 @@ export async function syncCvForUser(opts: SyncOptions): Promise<SyncResult> {
   const previous = previousParsed?.success ? previousParsed.data : null;
   const id = existing?.id ?? randomUUID();
 
+  const lateDatacite = lateDataciteAnswers(userId, orcid);
   const built = await buildCvFromOrcid({
     orcid,
     fallbackName,
     previous,
     id,
-    lateDatacite: lateDataciteAnswers(userId, orcid),
+    lateDatacite,
   });
   const { report } = built;
   // The worklist's self-archiving rights line: OA.Works for this owner's closed
@@ -232,6 +236,7 @@ export async function syncCvForUser(opts: SyncOptions): Promise<SyncResult> {
     previousSyncedAt: existing?.lastSyncedAt ?? null,
     built: complete,
     report,
+    onStored: lateDatacite.settle,
   });
 
   // AFTER the write: the OpenAlex funder crosswalk for the funders printed on
