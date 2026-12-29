@@ -94,3 +94,25 @@ describe("the OAI-PMH deleted records in the retention notice", () => {
     expect(privacyStrings("en-US").retention).not.toContain("nothing else");
   });
 });
+
+describe("the weekly check behind the email updates", () => {
+  // It runs for people who are away and have published nothing, so the notice
+  // says so, and says that what it stores goes when the updates are turned off.
+  const SAYS: Record<string, [weekly: string, unpublished: string, erased: string]> = {
+    "en-US": ["once a week", "not published", "erased when you turn the updates off"],
+    "zh-CN": ["每周一次", "未发布", "该列表即被清除"],
+    "es-ES": ["una vez por semana", "no esté publicado", "se borra cuando desactiva"],
+    "fr-FR": ["une fois par semaine", "n'est pas publié", "effacée lorsque vous désactivez"],
+    "de-DE": ["einmal pro Woche", "nicht veröffentlicht", "gelöscht, wenn Sie die Updates"],
+    "ja-JP": ["週 1 回", "未公開", "オフにされた時点で消去"],
+    "pt-BR": ["uma vez por semana", "não esteja publicado", "apagada quando você desativa"],
+    "it-IT": ["una volta alla settimana", "non è pubblicato", "cancellato quando disattivi"],
+    "ko-KR": ["일주일에 한 번", "게시되지 않았", "알림을 끄면 삭제"],
+    "ru-RU": ["раз в неделю", "не опубликовано", "удаляется, когда вы отключаете"],
+  };
+
+  it.each([...SUPPORTED_LOCALES])("is disclosed in %s", (loc) => {
+    const { purpose } = privacyStrings(loc);
+    for (const phrase of SAYS[loc] ?? ["missing from SAYS"]) expect(purpose).toContain(phrase);
+  });
+});
