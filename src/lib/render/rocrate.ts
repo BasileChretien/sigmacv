@@ -116,7 +116,7 @@ export function buildRoCrateMetadata(cv: CanonicalCv): Record<string, unknown> {
 }
 
 /** Build the RO-Crate ZIP for the CV (metadata descriptor + bundled files). */
-export async function renderCvRoCrate(cv: CanonicalCv): Promise<Buffer> {
+async function renderCvRoCrate(cv: CanonicalCv): Promise<Buffer> {
   const zip = new JSZip();
   zip.file("ro-crate-metadata.json", JSON.stringify(buildRoCrateMetadata(cv), null, 2));
   for (const f of crateFiles(cv)) zip.file(f.name, f.content);
