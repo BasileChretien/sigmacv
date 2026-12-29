@@ -239,4 +239,25 @@ describe("the updates SigmaCV makes while the owner is away", () => {
     const { purpose } = privacyStrings(loc);
     for (const phrase of SAYS[loc] ?? ["missing from SAYS"]) expect(purpose).toContain(phrase);
   });
+
+  // Those updates query the public sources too, so the recipients paragraph
+  // must not say it happens only when the owner signs in or syncs.
+  const AUTOMATIC: Record<string, string> = {
+    "en-US": "by you or automatically",
+    "zh-CN": "自动进行",
+    "es-ES": "por usted o automáticamente",
+    "fr-FR": "lancée par vous ou automatique",
+    "de-DE": "durch Sie oder automatisch",
+    "ja-JP": "自動のもの",
+    "pt-BR": "por você ou automaticamente",
+    "it-IT": "da te o automaticamente",
+    "ko-KR": "자동으로 실행",
+    "ru-RU": "запущенной вами или автоматической",
+  };
+
+  it.each([...SUPPORTED_LOCALES])("are named among the queries to the sources in %s", (loc) => {
+    const { sharing } = privacyStrings(loc);
+    const beforeSources = sharing.slice(0, sharing.indexOf("OpenAlex"));
+    expect(beforeSources).toContain(AUTOMATIC[loc] ?? "missing from AUTOMATIC");
+  });
 });
