@@ -3,6 +3,7 @@ import { logger } from "@/lib/log";
 import { normDoi } from "@/lib/canonical/duplicates";
 import { asRecord, type CrossrefWork } from "@/lib/crossref/record";
 import { createListSlots, type ListSlots } from "@/lib/crossref/listSlots";
+import { createPace, SPACING_MS } from "@/lib/crossref/pace";
 import { mayBeInCrossref } from "@/lib/crossref/prefixes";
 
 /**
@@ -31,7 +32,6 @@ export const CROSSREF_BATCH_SIZE = 100;
  * first at 4 (measured 2026-12-29).
  */
 const SINGLE_CONCURRENCY = 3;
-const SPACING_MS = 125;
 const SPACING_BESIDE_A_LIST_MS = 250;
 /**
  * A load of this many works or fewer asks for each record on its own: one takes 0.1 to
@@ -118,17 +118,6 @@ async function requestBatch(dois: readonly string[], mailto: string): Promise<Ou
     : full;
 }
 
-/** Waits for its turn: turns are `spacing()` ms apart, in the order asked. */
-function createPace(spacing: () => number): () => Promise<void> {
-  let next = 0;
-  return async () => {
-    const now = Date.now();
-    const turn = Math.max(now, next);
-    next = turn + spacing();
-    if (turn > now) await new Promise((resolve) => setTimeout(resolve, turn - now));
-  };
-}
-
 async function fetchWorks(
   dois: readonly string[],
   mailto: string,
@@ -143,6 +132,8 @@ async function fetchWorks(
   // A comma separates filters and cannot be escaped, so such a DOI goes alone.
   const alone = (doi: string): boolean => oneByOne || doi.includes(",");
   const singles = dois.filter(alone);
+  // What the list route answered without: it would do so again.
+  const leftOut = new Set<string>();
   const batchable = dois.filter((d) => !alone(d));
   const batches: string[][] = [];
   for (let i = 0; i < batchable.length; i += CROSSREF_BATCH_SIZE) {
@@ -170,7 +161,8 @@ async function fetchWorks(
     // The filter matches primary DOIs only, while /works/<doi> also answers for an
     // alias (a journal that changed publisher). Taking a left-out DOI for "none"
     // would miss that record, and with it a retraction.
-    singles.push(...batch.filter((doi) => !out.has(doi)));
+    for (const doi of batch) if (!out.has(doi)) leftOut.add(doi);
+    singles.push(...batch.filter((doi) => leftOut.has(doi)));
   };
   await Promise.all(batches.map((batch) => slots(() => loadBatch(batch))));
 
@@ -181,8 +173,10 @@ async function fetchWorks(
     if (answer.status === "ok") out.set(doi, answer.message);
     if (answer.status === "absent" || answer.status === "refused") out.set(doi, null);
     // Only a list query can leave fields out (thousands of authors, the references).
-    if (answer.status === "oversized" && !doi.includes(",")) {
-      keepListed(await slots(() => requestBatch([doi], mailto)), [doi]);
+    if (answer.status === "oversized" && !doi.includes(",") && !leftOut.has(doi)) {
+      await slots(async () => {
+        if (inBudget()) keepListed(await requestBatch([doi], mailto), [doi]);
+      });
     }
   };
   let cursor = 0;
@@ -202,11 +196,11 @@ async function fetchWorks(
 }
 
 /**
- * A lookup shared by the passes of ONE build. Each DOI is requested at most once,
+ * A lookup shared by the passes of ONE build. Each DOI is asked about at most once,
  * whether or not Crossref answered: during an outage the first pass pays for
  * finding out and the others go without. A DOI Crossref cannot hold is answered without a
  * request. Its list queries wait for one of the build's `slots`; a load of `few` works or
- * fewer makes none.
+ * fewer makes none, except for a record too large to be read on its own.
  */
 export function createCrossrefLookup(
   mailto: string,

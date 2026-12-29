@@ -285,6 +285,8 @@ export async function fetchCrossrefByOrcid(
   if (!bare) return found();
 
   let cursor: string | null = "*";
+  let read = 0;
+  let total = Infinity;
   const deadline = Date.now() + LIST_BUDGET_MS;
   try {
     for (let page = 0; page < BY_ORCID_MAX_PAGES && cursor; page += 1) {
@@ -296,6 +298,8 @@ export async function fetchCrossrefByOrcid(
       const body = await requestList(url, deadline, MAX_BY_ORCID_BYTES);
       const message = asRecord((JSON.parse(body) as { message?: unknown }).message);
       const items = Array.isArray(message?.items) ? message.items : [];
+      read += items.length;
+      if (typeof message?.["total-results"] === "number") total = message["total-results"];
       for (const item of items) {
         if (asRecord(item)?.type === "grant") {
           const grant = parseGrantItem(item);
@@ -311,7 +315,7 @@ export async function fetchCrossrefByOrcid(
       cursor = items.length >= BY_ORCID_ROWS && typeof next === "string" && next ? next : null;
     }
     // Cut at the page limit: what the CV holds beyond it is not withdrawn.
-    if (cursor) onFailure?.();
+    if (cursor && read < total) onFailure?.();
   } catch (err) {
     logger.warn("crossref.by_orcid_fetch_failed", { err });
     onFailure?.();

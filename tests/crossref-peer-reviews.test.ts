@@ -163,9 +163,29 @@ describe("fetchCrossrefByOrcid: peer reviews", () => {
   it("reports an answer cut at the page limit as incomplete, so what the CV held stays", async () => {
     const big = Array.from({ length: 200 }, (_, i) => ({ DOI: `10.5555/c${i}` }));
     const onFailure = vi.fn();
-    mockFetch((_url, n) => page(big, `cur${n + 1}`));
+    mockFetch(
+      (_url, n) =>
+        new Response(
+          JSON.stringify({
+            message: { "total-results": 601, items: big, "next-cursor": `cur${n + 1}` },
+          }),
+        ),
+    );
     await fetchCrossrefByOrcid(ORCID, MAILTO, onFailure);
     expect(onFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes a full last page for a complete answer when Crossref counts no more", async () => {
+    const onFailure = vi.fn();
+    mockFetch((_url, n) => {
+      const items = Array.from({ length: 200 }, (_, i) => ({ DOI: `10.5555/f${n}-${i}` }));
+      return new Response(
+        JSON.stringify({ message: { "total-results": 600, items, "next-cursor": "more" } }),
+      );
+    });
+    const { reviews } = await fetchCrossrefByOrcid(ORCID, MAILTO, onFailure);
+    expect(reviews).toHaveLength(600);
+    expect(onFailure).not.toHaveBeenCalled();
   });
 
   it("stops after a short page even when a cursor is returned", async () => {

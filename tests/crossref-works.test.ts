@@ -129,6 +129,25 @@ describe("createCrossrefLookup", () => {
     expect(urls()).toHaveLength(2);
   });
 
+  it("asks no list for a too large record past the budget, or that a list left out", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const big = (late: number) =>
+      stubFetch((url) => {
+        if (url.searchParams.has("filter")) return list([]);
+        vi.setSystemTime(Date.now() + late);
+        return new Response("x".repeat(2_000_001));
+      });
+    const lists = (s: ReturnType<typeof big>) =>
+      s.urls().filter((u) => u.searchParams.has("filter")).length;
+    const late = big(CROSSREF_LOAD_BUDGET_MS);
+    await createCrossrefLookup(MAILTO).load(["10.1234/big"]);
+    expect(lists(late)).toBe(0);
+    // The list route does not know an alias: asking it again would answer the same.
+    const alias = big(0);
+    expect(workFor(await load(["10.1234/old"]), "10.1234/old")).toBeUndefined();
+    expect(lists(alias)).toBe(1);
+  });
+
   it("requests no single record once the budget is spent, even one waiting its turn", async () => {
     vi.useFakeTimers();
     const start = Date.now();
