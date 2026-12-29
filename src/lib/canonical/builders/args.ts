@@ -60,6 +60,8 @@ export interface BuildArgs {
   peerReviews?: OrcidPeerReviewGroup[];
   /** DataCite datasets/software outputs (Datasets + Software sections, split by type). */
   dataciteOutputs?: DataciteOutput[];
+  /** Whether DataCite answered: only then is a deposit missing from its outputs gone from it. */
+  dataciteAnswered?: boolean;
   /** OpenAIRE datasets & software (ORCID-matched; merged into Datasets, dedup by DOI). */
   openaireOutputs?: OpenaireOutput[];
   /** DBLP conference papers (ORCID-matched; the Conference Presentations section). */

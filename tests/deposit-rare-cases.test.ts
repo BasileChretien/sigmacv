@@ -44,6 +44,7 @@ function sync(answers: Answers, previous?: CanonicalCv, silent: KeptSource[] = [
     works: [],
     now: new Date(Date.UTC(2026, 0, day)).toISOString(),
     previous,
+    dataciteAnswered: !silent.includes("datacite"),
     ...answers,
   });
   const datacite = answers.dataciteOutputs ?? [];
@@ -99,6 +100,38 @@ describe("a deposit is listed once", () => {
     const entries = [`datasets ${OA}`, ...others.map(() => `datasets ${OTHER_ID}`)].sort();
     expect(listed(again).sort()).toEqual(entries);
     expect(listed(sync(answer, again)).sort()).toEqual(entries);
+  });
+
+  describe("when DataCite, having answered, lists it no more and OpenAIRE does", () => {
+    const first = sync({ dataciteOutputs: [datacite("Dataset")] });
+    const asSoftware = { openaireOutputs: [openaire("software", CONCEPT)] };
+    const asDataset = { openaireOutputs: [openaire("dataset", CONCEPT)] };
+
+    it("under the other type, the last of its section", () => {
+      const again = sync(asSoftware, first);
+      expect(listed(again)).toEqual([`software ${OA}`]);
+      expect(listed(sync(asSoftware, again))).toEqual([`software ${OA}`]);
+      // And back, once DataCite lists it again.
+      expect(listed(sync({ dataciteOutputs: [datacite("Dataset")] }, again))).toEqual([
+        `datasets ${DC}`,
+      ]);
+    });
+
+    it("on a CV that already lists it twice", () => {
+      const now = sync(asSoftware);
+      const both = { ...now, sections: [...now.sections, section(first, "datasets")] };
+      expect(listed(sync(asSoftware, both))).toEqual([`software ${OA}`]);
+    });
+
+    it.each([
+      ["the same type", asDataset, "datasets"],
+      ["the other type", asSoftware, "software"],
+    ])("with what the owner decided about it, under %s", (_, answer, type) => {
+      const hidden = sync(answer, setItemIncluded(first, "datasets", DC, false));
+      expect(listed(hidden)).toEqual([`${type} ${OA} (hidden)`]);
+      const notMine = sync(answer, setItemNotMine(first, "datasets", DC, true));
+      expect(section(notMine, type).items).toMatchObject([{ id: OA, notMine: true }]);
+    });
   });
 
   describe("when DataCite's own entry changes both its DOI and its type", () => {
@@ -315,5 +348,80 @@ describe("the views of a CV follow a deposit whose entry is replaced", () => {
     expect(excluded(sync(answer, previous))).toEqual({ software: [DC] });
     // A view that already shows the entry left keeps it.
     expect(excluded(sync(answer, withPreset(twice, { datasets: [OA] })))?.software).toBeUndefined();
+  });
+});
+
+describe("the points of the third review", () => {
+  const other = { ...OTHER, type: "Dataset" };
+
+  it("a kept entry that once replaced another keeps its place", () => {
+    const oa = sync({ openaireOutputs: [openaire("dataset")] });
+    const taken = section(sync({ dataciteOutputs: [datacite("Dataset")] }, oa), "datasets").items;
+    expect(taken[0]!.meta.replaces).toEqual([OA]);
+    const cv = sync({ dataciteOutputs: [other] });
+    const items = [...taken, ...section(cv, "datasets").items].map((it, order) => ({
+      ...it,
+      order,
+    }));
+    const replaced = {
+      ...cv,
+      sections: cv.sections.map((s) => (s.type === "datasets" ? { ...s, items } : s)),
+    };
+    const software = sync({ dataciteOutputs: [datacite("Software", "10.5281/zenodo.98", [])] });
+    const previous = withVisible(
+      { ...replaced, sections: [...replaced.sections, section(software, "software")] },
+      "software",
+      false,
+    );
+    const answers = {
+      dataciteOutputs: [other],
+      openaireOutputs: [openaire("software", CONCEPT)],
+    };
+    const again = sync(answers, previous, ["datacite"]);
+    expect(listed(again).filter((e) => e.startsWith("datasets"))).toEqual([
+      `datasets ${DC}`,
+      `datasets ${OTHER_ID}`,
+    ]);
+  });
+
+  it("an entry left out of the views under Software stays out once it is a dataset", () => {
+    const first = sync({ dataciteOutputs: [datacite("Software"), OTHER] });
+    const display = { ...first.display, excludedItems: { software: [DC, OTHER_ID] } };
+    const preset = { id: "p", name: "P", display, sectionVisibility: { software: false } };
+    const previous = { ...first, display, presets: [{ ...preset, sectionOrder: [] }] };
+    const again = sync({ dataciteOutputs: [datacite("Dataset"), OTHER] }, previous);
+    expect(again.display.excludedItems).toEqual({ software: [OTHER_ID], datasets: [DC] });
+    expect(again.presets[0]!.display.excludedItems).toEqual(again.display.excludedItems);
+    // The preset hid Software: that says nothing of the other datasets.
+    expect(again.presets[0]!.sectionVisibility).toEqual({ software: false });
+  });
+
+  it("an exclusion left over in the other section does not count", () => {
+    const now = sync({ dataciteOutputs: [datacite("Dataset"), OTHER] });
+    const copy = sync({ openaireOutputs: [openaire("software")] });
+    const previous = {
+      ...now,
+      display: { ...now.display, excludedItems: { software: [DC] } },
+      sections: now.sections.map((s) =>
+        s.type === "software"
+          ? { ...s, items: [...s.items, ...section(copy, "software").items] }
+          : s,
+      ),
+    };
+    const again = sync({ dataciteOutputs: [datacite("Dataset"), OTHER] }, previous, ["openaire"]);
+    expect(listed(again)).toEqual([`datasets ${DC}`, `software ${OTHER_ID}`]);
+  });
+
+  it("a new version does not take over the hide of an older one still listed", () => {
+    const older = { ...datacite("Dataset", VERSION, []), year: 2024 };
+    const first = sync({ dataciteOutputs: [older] });
+    const id = "dataset:datacite:10-5281-zenodo-11";
+    const hidden = setItemIncluded(first, "datasets", id, false);
+    // DataCite gives the two before the one that links them: they stay two entries.
+    const newer = datacite("Dataset", NEWER, []);
+    const link = { ...datacite("Dataset", "10.5281/zenodo.13", [NEWER, VERSION]), year: 2026 };
+    const again = sync({ dataciteOutputs: [newer, older, link] }, hidden);
+    expect(listed(again)).toContain(`datasets ${id} (hidden)`);
+    expect(listed(again).filter((e) => !e.endsWith("(hidden)"))).toHaveLength(1);
   });
 });

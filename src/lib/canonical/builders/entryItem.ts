@@ -39,7 +39,9 @@ export function reindexAsBefore(
   const byId = new Map(before.map((it) => [it.id, it]));
   const byDoi = new Map(before.flatMap((it) => [...itemDois([it])].map((doi) => [doi, it.order])));
   const placeOf = (it: CvItem): number | undefined => {
-    if (it.meta.replaces?.length) return entryReplacedHere(it, before)?.order;
+    // An entry kept from the previous CV still names what it replaced at an earlier sync.
+    const isNew = !byId.has(it.id);
+    if (isNew && it.meta.replaces?.length) return entryReplacedHere(it, before)?.order;
     // By DOI when the source gave the item a new id.
     return byId.get(it.id)?.order ?? [...itemDois([it])].map((doi) => byDoi.get(doi))[0];
   };

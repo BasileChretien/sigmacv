@@ -16,13 +16,26 @@ const isSectionHidden = (previous: Previous, type: CvSection["type"]): boolean =
 
 /**
  * Whether a deposit is on show in the section the owner has for it: neither may be hidden,
- * nor the entry left out of the current view, which may still list it under the section it
- * is leaving.
+ * nor the entry left out of the current view, there or in the section it is leaving (the
+ * view follows it). Left out of a section it is not in says nothing.
  */
 export function isDepositOnShow(previous: Previous): (it: CvItem) => boolean {
-  const excluded = new Set(Object.values(previous?.display.excludedItems ?? {}).flat());
-  return (it) =>
-    !isHidden(it) && !isSectionHidden(previous, sectionTypeOf(it)) && !excluded.has(it.id);
+  const excluded = previous?.display.excludedItems ?? {};
+  const leftOut = new Set(
+    (previous?.sections ?? []).flatMap((s) => {
+      const here = new Set(excluded[s.id] ?? []);
+      return s.items.filter((it) => here.has(it.id)).map((it) => it.id);
+    }),
+  );
+  return (it) => {
+    const type = sectionTypeOf(it);
+    return (
+      !isHidden(it) &&
+      !isSectionHidden(previous, type) &&
+      !leftOut.has(it.id) &&
+      !excluded[type]?.includes(it.id)
+    );
+  };
 }
 
 /**
