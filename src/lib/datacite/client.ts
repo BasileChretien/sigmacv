@@ -313,9 +313,14 @@ function licenseOf(attr: any): string | undefined {
  * nothing.
  */
 const DATACITE_BUDGET_MS = 33_000;
-/** One attempt's share. It covers most slow answers, and leaves a second request the
- *  12 s it had before when the first hangs or takes longer still. */
+/** One attempt's share. It covers most slow answers, and leaves a retry the 12 s
+ *  it had before when the first hangs or takes longer still. */
 const DATACITE_ATTEMPT_MS = 20_000;
+/** When a second request is sent for a CV that holds no DataCite entries, which has
+ *  nothing to show until an answer comes. The slowness strikes single requests, not
+ *  whole searches: over 31 searches it took the answers within 12 s from 25 to 30 and
+ *  the longest wait from over 20 s to 13 s (measured 2026-12-29). */
+const DATACITE_SECOND_AFTER_MS = 2_000;
 /** The wait for a CV that already holds DataCite entries, which it keeps when there is
  *  no answer. The search goes on after it, for the next sync (see {@link LateAnswers}). */
 const DATACITE_BRIEF_WAIT_MS = 5_000;
@@ -334,7 +339,12 @@ export interface LateAnswers {
 }
 
 /** The first page (100 records) DataCite returns for `query`, by `deadline` (epoch ms). */
-function requestDois(query: string, deadline: number, attemptMs: number): Promise<Response> {
+function requestDois(
+  query: string,
+  deadline: number,
+  attemptMs: number,
+  secondAfterMs?: number,
+): Promise<Response> {
   const left = Math.max(0, deadline - Date.now());
   const url = new URL(DATACITE_API);
   url.searchParams.set("query", query);
@@ -348,6 +358,7 @@ function requestDois(query: string, deadline: number, attemptMs: number): Promis
     next: { revalidate: 3600 },
     timeoutMs: Math.min(attemptMs, left),
     totalMs: left,
+    secondAfterMs,
   });
 }
 
@@ -363,7 +374,14 @@ export async function fetchDataciteOutputs(
   { late }: { late?: LateAnswers } = {},
 ): Promise<DataciteOutput[]> {
   try {
-    if (!late) return await askForOutputs(orcid, DATACITE_BUDGET_MS, DATACITE_ATTEMPT_MS);
+    if (!late) {
+      return await askForOutputs(
+        orcid,
+        DATACITE_BUDGET_MS,
+        DATACITE_ATTEMPT_MS,
+        DATACITE_SECOND_AFTER_MS,
+      );
+    }
     return await answerOrLateOne(askForOutputs(orcid, DATACITE_LATE_MS, DATACITE_LATE_MS), late);
   } catch (err) {
     logger.warn("datacite.fetch_failed", { err });
@@ -406,6 +424,7 @@ async function askForOutputs(
   orcid: string,
   budgetMs: number,
   attemptMs: number,
+  secondAfterMs?: number,
 ): Promise<DataciteOutput[]> {
   const bare = normalizeOrcid(orcid);
   // Match BOTH the URL form ("https://orcid.org/X") and the BARE form ("X") of the
@@ -418,14 +437,19 @@ async function askForOutputs(
 
   const deadline = Date.now() + budgetMs;
 
-  let res = await requestDois(`${byOrcid} AND ${NOT_A_DATAVERSE_FILE}`, deadline, attemptMs);
+  let res = await requestDois(
+    `${byOrcid} AND ${NOT_A_DATAVERSE_FILE}`,
+    deadline,
+    attemptMs,
+    secondAfterMs,
+  );
   // A 400 is DataCite refusing the query, and the wildcard clause is the only
   // part it could refuse. The plain ORCID query still answers, and the files it
   // brings back are dropped record by record below — but they take up the page
   // again, so the refusal is logged rather than absorbed.
   if (res.status === 400) {
     logger.warn("datacite.file_clause_refused", { status: res.status });
-    res = await requestDois(byOrcid, deadline, attemptMs);
+    res = await requestDois(byOrcid, deadline, attemptMs, secondAfterMs);
   }
   if (!res.ok) throw new Error(`DataCite request failed (${res.status})`);
   const data = (await res.json()) as any;
