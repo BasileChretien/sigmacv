@@ -63,6 +63,9 @@ GRANT CONNECT ON DATABASE sigmacv TO metabase_ro;
 GRANT USAGE ON SCHEMA public TO metabase_ro;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO metabase_ro;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO metabase_ro;
+-- Research records stay out of the analytics console (study 2026-0310). Run this
+-- again after any new GRANT ... ON ALL TABLES.
+REVOKE SELECT ON "ResearchEvent", "ResearchConsentRecord" FROM metabase_ro;
 ```
 
 Verify it's read-only:

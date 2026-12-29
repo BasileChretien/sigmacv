@@ -78,6 +78,9 @@ services:
       SEARCH_MAX_PER_IP: ${SEARCH_MAX_PER_IP:-}
       SEARCH_MAX_GLOBAL_PER_MINUTE: ${SEARCH_MAX_GLOBAL_PER_MINUTE:-}
       SEARCH_MAX_GLOBAL_PER_HOUR: ${SEARCH_MAX_GLOBAL_PER_HOUR:-}
+      # Research study 2026-0310: "true" opens the Research participation panel.
+      # Logging still needs each person's own consent there. Blank = off.
+      RESEARCH_LOGGING_ENABLED: ${RESEARCH_LOGGING_ENABLED:-}
       NODE_ENV: "production"
     expose:
       - "3000"

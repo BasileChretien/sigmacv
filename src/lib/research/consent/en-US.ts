@@ -15,7 +15,7 @@ export const CONSENT_EN_US: ConsentText = {
     "Taking part is voluntary. If you say no, nothing changes in SigmaCV.",
     "If you agree, your “mine / not mine” decisions and your CV choices are used for research, together with the public publication data of you and your co-authors.",
     "Before analysis, your name, email and ORCID iD are replaced with a research number. Results never identify anyone.",
-    "You can stop at any time; your research data is then deleted (except results already published).",
+    "You can stop at any time; your research data is then deleted, although it may not be possible to remove it from results already aggregated or published.",
   ],
   readFullSheet: "Read the full information sheet",
   sheet: SHEET_EN_US,
