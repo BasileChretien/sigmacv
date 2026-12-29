@@ -515,20 +515,22 @@ describe("fetchDataciteOutputs when DataCite is slow", () => {
     return { ...(await pending), asked: f.mock.calls.length };
   }
 
+  it("asks once when the answer comes within 2 s", async () => {
+    expect(await timedFetch(1_900)).toEqual({ found: 2, waited: 1_900, asked: 1 });
+  });
+
+  it("asks a second time after 2 s and takes whichever answer comes first", async () => {
+    expect(await timedFetch(12_000, 500)).toEqual({ found: 2, waited: 2_500, asked: 2 });
+    vi.useRealTimers();
+    expect(await timedFetch(5_000, 9_000)).toEqual({ found: 2, waited: 5_000, asked: 2 });
+  });
+
   it("waits for a 15 s answer instead of dropping it and asking again", async () => {
-    expect(await timedFetch(15_000)).toEqual({ found: 2, waited: 15_000, asked: 1 });
+    expect(await timedFetch(15_000)).toEqual({ found: 2, waited: 15_000, asked: 2 });
   });
 
-  it("asks again when the first request hangs", async () => {
-    expect(await timedFetch(3_600_000, 1_000)).toEqual({ found: 2, waited: 21_400, asked: 2 });
-  });
-
-  it("leaves the second request the 12 s a slow answer can need", async () => {
-    expect(await timedFetch(3_600_000, 11_900)).toEqual({ found: 2, waited: 32_300, asked: 2 });
-  });
-
-  it("gives up after 33 s in all", async () => {
-    expect(await timedFetch(120_000)).toEqual({ found: 0, waited: 33_000, asked: 2 });
+  it("gives up after 33 s in all, having asked three times at most", async () => {
+    expect(await timedFetch(120_000)).toEqual({ found: 0, waited: 33_000, asked: 3 });
   });
 
   describe("for a CV that keeps its entries", () => {

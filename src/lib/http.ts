@@ -19,6 +19,13 @@ export interface ResilientFetchOptions {
    * without multiplying it by the number of attempts.
    */
   totalMs?: number;
+  /**
+   * For an upstream whose slowness strikes single requests at random: when the first
+   * attempt has not been answered after this long, the same request is sent once more
+   * and the first answer to arrive is taken (default: never). For idempotent requests
+   * only. One extra request at most, whatever the number of retries.
+   */
+  secondAfterMs?: number;
   headers?: Record<string, string>;
   /** Next.js fetch cache hint (server components / route handlers). */
   next?: { revalidate?: number };
@@ -63,6 +70,49 @@ function retryAfterMs(res: Response): number | null {
   return Number.isFinite(secs) ? Math.min(MAX_RETRY_AFTER_MS, secs * 1000) : null;
 }
 
+/**
+ * One attempt: `send`, and `send` again after `secondAfterMs` without an answer. The
+ * first answer wins and the other request is cancelled. A 5xx or a network error only
+ * counts once no other request is under way; any other answer counts at once, a 429
+ * included, so an upstream asking to slow down is not kept busy. Both are cancelled
+ * after `timeoutMs`.
+ */
+function attemptOnce(
+  send: (signal: AbortSignal, isSecond: boolean) => Promise<Response>,
+  timeoutMs: number,
+  secondAfterMs?: number,
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const underWay = new Set<AbortController>();
+    const cancelRest = () => {
+      clearTimeout(timeout);
+      clearTimeout(second);
+      underWay.forEach((c) => c.abort());
+    };
+    const start = async (isSecond: boolean) => {
+      const controller = new AbortController();
+      underWay.add(controller);
+      try {
+        const res = await send(controller.signal, isSecond);
+        // Removed before the rest is cancelled: its body is still to be read.
+        underWay.delete(controller);
+        if (res.status >= 500 && underWay.size > 0) return;
+        cancelRest();
+        resolve(res);
+      } catch (err) {
+        underWay.delete(controller);
+        if (underWay.size > 0) return;
+        cancelRest();
+        reject(err);
+      }
+    };
+    const timeout = setTimeout(() => underWay.forEach((c) => c.abort()), timeoutMs);
+    const second =
+      secondAfterMs === undefined ? undefined : setTimeout(() => void start(true), secondAfterMs);
+    void start(false);
+  });
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -78,6 +128,7 @@ export async function resilientFetch(
     timeoutMs = DEFAULT_TIMEOUT_MS,
     retries = DEFAULT_RETRIES,
     totalMs = Infinity,
+    secondAfterMs,
     headers,
     next,
     cache,
@@ -86,34 +137,41 @@ export async function resilientFetch(
     redirect,
   } = opts;
 
+  const send = (signal: AbortSignal, isSecond: boolean) => {
+    // Next's data cache makes a request wait for an identical one already under way, so
+    // the second one stays out of it.
+    const caching = isSecond
+      ? { cache: "no-store" as const }
+      : { ...(next ? { next } : {}), ...(cache ? { cache } : {}) };
+    return fetch(url, {
+      method,
+      headers,
+      body,
+      signal,
+      ...caching,
+      ...(redirect ? { redirect } : {}),
+    });
+  };
+
   const deadline = Date.now() + totalMs;
   let lastErr: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), Math.min(timeoutMs, deadline - Date.now()));
     try {
-      const res = await fetch(url, {
-        method,
-        headers,
-        body,
-        signal: controller.signal,
-        ...(next ? { next } : {}),
-        ...(cache ? { cache } : {}),
-        ...(redirect ? { redirect } : {}),
-      });
+      const res = await attemptOnce(
+        send,
+        Math.min(timeoutMs, deadline - Date.now()),
+        attempt === 0 ? secondAfterMs : undefined,
+      );
       // Retry transient server/rate-limit statuses (but not the last attempt).
       if ((res.status === 429 || res.status >= 500) && attempt < retries) {
         const wait = retryAfterMs(res) ?? backoffMs(attempt);
         if (Date.now() + wait < deadline) {
-          clearTimeout(timer);
           await sleep(wait);
           continue;
         }
       }
-      clearTimeout(timer);
       return res;
     } catch (err) {
-      clearTimeout(timer);
       lastErr = err;
       const wait = backoffMs(attempt);
       if (attempt >= retries || Date.now() + wait >= deadline) break;

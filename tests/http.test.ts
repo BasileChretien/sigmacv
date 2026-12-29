@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resilientFetch } from "@/lib/http";
 
 function res(status: number, headers: Record<string, string> = {}): Response {
@@ -97,6 +97,101 @@ describe("resilientFetch", () => {
     );
     vi.stubGlobal("fetch", f);
     await expect(resilientFetch("https://x.test", { retries: 0, timeoutMs: 30 })).rejects.toThrow();
+  });
+
+  describe("secondAfterMs", () => {
+    type Answer = { after: number; status?: number; headers?: Record<string, string> };
+
+    /** Answers the n-th request as told, and records when each was sent and cancelled. */
+    function server(...answers: Answer[]) {
+      const t0 = Date.now();
+      const sent: number[] = [];
+      const inits: RequestInit[] = [];
+      const f = vi.fn((_url: string | URL, init: RequestInit) => {
+        const { after, status = 200, headers } = answers[sent.length]!;
+        sent.push(Date.now() - t0);
+        inits.push(init);
+        return new Promise<Response>((resolve, reject) => {
+          const timer = setTimeout(
+            () => (status ? resolve(res(status, headers)) : reject(new Error("network"))),
+            after,
+          );
+          init.signal!.addEventListener("abort", () => {
+            clearTimeout(timer);
+            reject(new Error("aborted"));
+          });
+        });
+      });
+      vi.stubGlobal("fetch", f);
+      return { sent, inits };
+    }
+
+    async function ask(opts: Parameters<typeof resilientFetch>[1] = {}) {
+      const t0 = Date.now();
+      const pending = resilientFetch("https://x.test", { secondAfterMs: 2_000, ...opts }).then(
+        (r) => ({ status: r.status as number | string, waited: Date.now() - t0 }),
+        (e: Error) => ({ status: e.message, waited: Date.now() - t0 }),
+      );
+      await vi.runAllTimersAsync();
+      return pending;
+    }
+
+    beforeEach(() => vi.useFakeTimers());
+
+    it("cancels the slower request and leaves the one that answered alone", async () => {
+      const { inits } = server({ after: 9_000 }, { after: 500 });
+      expect(await ask()).toEqual({ status: 200, waited: 2_500 });
+      expect(inits.map((i) => i.signal!.aborted)).toEqual([true, false]);
+    });
+
+    it("keeps the second request out of the data cache, where it would wait for the first", async () => {
+      const { inits } = server({ after: 9_000 }, { after: 500 });
+      await ask({ next: { revalidate: 3600 } });
+      expect(inits[0]).toMatchObject({ next: { revalidate: 3600 } });
+      expect(inits[1]).toMatchObject({ cache: "no-store" });
+      expect("next" in inits[1]!).toBe(false);
+    });
+
+    it("waits for the other request when one of the two fails", async () => {
+      server({ after: 9_000 }, { after: 500, status: 500 });
+      expect(await ask()).toEqual({ status: 200, waited: 9_000 });
+      server({ after: 3_000, status: 0 }, { after: 4_000 });
+      expect(await ask()).toEqual({ status: 200, waited: 6_000 });
+    });
+
+    it("fails once both have failed", async () => {
+      server({ after: 3_000, status: 0 }, { after: 500, status: 500 });
+      expect(await ask({ retries: 0 })).toEqual({ status: "network", waited: 3_000 });
+      server({ after: 3_000, status: 503 }, { after: 500, status: 0 });
+      expect(await ask({ retries: 0 })).toEqual({ status: 503, waited: 3_000 });
+    });
+
+    it("never asks twice at once when told to slow down", async () => {
+      // Refused at once: no second request during the wait the server asked for.
+      const early = server(
+        { after: 100, status: 429, headers: { "retry-after": "5" } },
+        { after: 9_000 },
+      );
+      expect(await ask()).toEqual({ status: 200, waited: 14_100 });
+      expect(early.sent).toEqual([0, 5_100]);
+      // The second one refused: the first is dropped, and the wait is kept.
+      const late = server(
+        { after: 9_000 },
+        { after: 500, status: 429, headers: { "retry-after": "5" } },
+        { after: 100 },
+      );
+      expect(await ask()).toEqual({ status: 200, waited: 7_600 });
+      expect(late.inits[0]!.signal!.aborted).toBe(true);
+    });
+
+    it("cancels both at the timeout", async () => {
+      const { inits } = server({ after: 60_000 }, { after: 60_000 });
+      expect(await ask({ retries: 0, timeoutMs: 5_000 })).toEqual({
+        status: "aborted",
+        waited: 5_000,
+      });
+      expect(inits.map((i) => i.signal!.aborted)).toEqual([true, true]);
+    });
   });
 
   describe("totalMs", () => {
