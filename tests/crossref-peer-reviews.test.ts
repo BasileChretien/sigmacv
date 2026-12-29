@@ -147,6 +147,7 @@ describe("fetchCrossrefByOrcid: peer reviews", () => {
     const big = Array.from({ length: 200 }, (_, i) => ({ DOI: `10.5555/p${i}` }));
     const urls: string[] = [];
     mockFetch((url, n) => {
+      if (!url.includes("peer-review")) return page([]);
       urls.push(decodeURIComponent(url));
       return page(
         big.map((r) => ({ DOI: `${r.DOI}-${n}` })),
@@ -160,19 +161,64 @@ describe("fetchCrossrefByOrcid: peer reviews", () => {
     expect(reviews).toHaveLength(600);
   });
 
-  it("reports an answer cut at the page limit as incomplete, so what the CV held stays", async () => {
-    const big = Array.from({ length: 200 }, (_, i) => ({ DOI: `10.5555/c${i}` }));
-    const onFailure = vi.fn();
-    mockFetch(
-      (_url, n) =>
-        new Response(
-          JSON.stringify({
-            message: { "total-results": 601, items: big, "next-cursor": `cur${n + 1}` },
-          }),
-        ),
-    );
-    await fetchCrossrefByOrcid(ORCID, MAILTO, onFailure);
-    expect(onFailure).toHaveBeenCalledTimes(1);
+  describe("when there are more records than are read", () => {
+    const GRANT = {
+      DOI: "10.35802/1",
+      type: "grant",
+      project: [{ "project-title": [{ title: "A grant" }] }],
+    };
+    const isGrantsOnly = (url: string) => !decodeURIComponent(url).includes("type:peer-review");
+    const answer = (items: unknown[], total: number, next = "more") =>
+      new Response(
+        JSON.stringify({ message: { "total-results": total, items, "next-cursor": next } }),
+      );
+    const reviewPage = (n: number) =>
+      Array.from({ length: 200 }, (_, i) => ({ DOI: `10.5555/c${n}-${i}`, type: "peer-review" }));
+    /** The kinds reported as incomplete, and what was found. */
+    const run = async (impl: (url: string, n: number) => Response) => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const fn = mockFetch(impl);
+      const missed: string[] = [];
+      const found = await fetchCrossrefByOrcid(ORCID, MAILTO, (kind) => missed.push(kind));
+      return { ...found, missed, urls: fn.mock.calls.map(([url]) => String(url)) };
+    };
+
+    it("asks for the grants alone when a later page fails", async () => {
+      const { grants, reviews, missed } = await run((url, n) => {
+        if (isGrantsOnly(url)) return answer([GRANT], 1);
+        return n === 0 ? answer(reviewPage(0), 201) : new Response("", { status: 404 });
+      });
+      expect(grants.map((g) => g.doi)).toEqual(["10.35802/1"]);
+      expect(reviews).toHaveLength(200);
+      expect(missed).toEqual(["reviews"]);
+    });
+
+    it("asks for the grants alone past the page limit: only the reviews are incomplete", async () => {
+      const { grants, reviews, missed, urls } = await run((url, n) =>
+        isGrantsOnly(url) ? answer([GRANT], 1) : answer(reviewPage(n), 601),
+      );
+      expect(grants).toHaveLength(1);
+      expect(reviews).toHaveLength(600);
+      expect(missed).toEqual(["reviews"]);
+      expect(urls.map(isGrantsOnly)).toEqual([false, false, false, true]);
+    });
+
+    it("reports the grants too when that query fails, and keeps those already read", async () => {
+      const { grants, missed } = await run((url, n) => {
+        if (isGrantsOnly(url)) return new Response("", { status: 404 });
+        return n === 0
+          ? answer([GRANT, ...reviewPage(0).slice(1)], 201)
+          : new Response("", { status: 404 });
+      });
+      expect(grants).toHaveLength(1);
+      expect(missed).toEqual(["reviews", "grants"]);
+    });
+
+    it("does not ask again when the first page fails", async () => {
+      const { missed, urls } = await run(() => new Response("", { status: 404 }));
+      expect(urls).toHaveLength(1);
+      expect(missed).toEqual(["reviews", "grants"]);
+    });
   });
 
   it("takes a full last page for a complete answer when Crossref counts no more", async () => {

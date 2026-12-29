@@ -112,6 +112,24 @@ describe("Crossref list queries", () => {
     expect(reported).toBe(false);
   });
 
+  it("wait for an answer that takes 14 s, as Crossref does on a slow day", async () => {
+    const f = vi.fn(
+      (_url: string | URL, init: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          init.signal!.addEventListener("abort", () => reject(new Error("aborted")));
+          setTimeout(
+            () => resolve(new Response('{"message":{"items":[{"DOI":"10.7/r"}]}}')),
+            14_000,
+          );
+        }),
+    );
+    vi.stubGlobal("fetch", f);
+    const { value, reported } = await run(CLIENTS.crossref!);
+    expect(value).toHaveLength(1);
+    expect(reported).toBe(false);
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
   it("hold a sync for 20 s at most", async () => {
     vi.stubGlobal(
       "fetch",
