@@ -1,4 +1,4 @@
-import { resilientFetch } from "@/lib/http";
+import { readBodyWithin, resilientFetch } from "@/lib/http";
 import { logger } from "@/lib/log";
 import { normalizeOrcid } from "@/lib/openalex/types";
 import { isRepositoryUrl } from "@/lib/softwareheritage/client";
@@ -327,14 +327,18 @@ const DATACITE_BRIEF_WAIT_MS = 5_000;
 /** How long that search may go on. The slowest of 88 took 32 s (measured from the
  *  production server, 2026-12-28); asking again from the start would only add load. */
 const DATACITE_LATE_MS = 45_000;
+/** How long an answer may take to come in once it has begun: the waits above end there. */
+const DATACITE_BODY_MS = 10_000;
+/** Far above any page of 100 records. */
+const DATACITE_MAX_BYTES = 50_000_000;
 
 /**
  * Where an answer that came after its sync had stopped waiting is kept for the next one.
  * Neither function rejects: without a store a sync is what it was, one answer poorer.
  */
 export interface LateAnswers {
-  /** The answer kept by an earlier sync, or null. It is removed: it serves once. */
-  take(): Promise<DataciteOutput[] | null>;
+  /** The answer kept by an earlier sync, or null. */
+  read(): Promise<DataciteOutput[] | null>;
   keep(outputs: DataciteOutput[]): Promise<void>;
 }
 
@@ -407,14 +411,13 @@ async function answerOrLateOne(
       return null;
     })
     .finally(() => clearTimeout(timer));
-  // Taken in every case: an answer that came in time makes the kept one out of date.
-  const kept = await late.take();
   if (answer) return answer;
   if (!failure) {
     search
       .then((outputs) => late.keep(outputs))
       .catch((err: unknown) => logger.warn("datacite.late_answer_failed", { err }));
   }
+  const kept = await late.read();
   if (kept) return kept;
   throw failure ?? new Error(`DataCite did not answer within ${DATACITE_BRIEF_WAIT_MS} ms`);
 }
@@ -452,7 +455,9 @@ async function askForOutputs(
     res = await requestDois(byOrcid, deadline, attemptMs, secondAfterMs);
   }
   if (!res.ok) throw new Error(`DataCite request failed (${res.status})`);
-  const data = (await res.json()) as any;
+  const body = await readBodyWithin(res, Date.now() + DATACITE_BODY_MS, DATACITE_MAX_BYTES);
+  if (body === undefined) throw new Error("DataCite's answer did not come in whole");
+  const data = JSON.parse(body) as any;
   const out: DataciteOutput[] = [];
   const seen = new Set<string>();
   for (const rec of Array.isArray(data?.data) ? data.data : []) {

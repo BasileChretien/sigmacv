@@ -190,12 +190,13 @@ export async function syncCvForUser(opts: SyncOptions): Promise<SyncResult> {
   const previous = previousParsed?.success ? previousParsed.data : null;
   const id = existing?.id ?? randomUUID();
 
+  const lateDatacite = lateDataciteAnswers(userId, orcid);
   const built = await buildCvFromOrcid({
     orcid,
     fallbackName,
     previous,
     id,
-    lateDatacite: lateDataciteAnswers(userId, orcid),
+    lateDatacite,
   });
   const { report } = built;
   // The worklist's self-archiving rights line: OA.Works for this owner's closed
@@ -233,6 +234,7 @@ export async function syncCvForUser(opts: SyncOptions): Promise<SyncResult> {
     built: complete,
     report,
   });
+  await lateDatacite.settle();
 
   // AFTER the write: the OpenAlex funder crosswalk for the funders printed on
   // the owner's works (the owner worklist's funder join reads it). Reference
