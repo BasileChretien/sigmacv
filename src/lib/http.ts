@@ -97,13 +97,15 @@ function attemptOnce(
     const start = async (isSecond: boolean) => {
       const controller = new AbortController();
       underWay.add(controller);
-      const result = await send(controller.signal, isSecond).then(
-        (res) => ({ res }),
-        (err: unknown) => ({ err }),
-      );
+      let res: Response | undefined;
+      let failure: unknown;
+      try {
+        res = await send(controller.signal, isSecond);
+      } catch (err) {
+        failure = err;
+      }
       underWay.delete(controller);
       if (underWay.size === 0) clearTimeout(timeout);
-      const res = "res" in result ? result.res : undefined;
       if (settled) {
         // Too late to be used. The data cache reads its own copy.
         void res?.body?.cancel().catch(() => undefined);
@@ -119,7 +121,7 @@ function attemptOnce(
       const failed = !res || !isFinal(res, isSecond);
       const answer = failed && refused && retryAfterMs(refused) ? refused : res;
       if (answer) resolve(answer);
-      else reject((result as { err: unknown }).err);
+      else reject(failure);
     };
 
     const timeout = setTimeout(() => underWay.forEach((c) => c.abort()), timeoutMs);

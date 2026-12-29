@@ -65,6 +65,13 @@ describe("resilientFetch", () => {
     expect(f).toHaveBeenCalledTimes(2);
   });
 
+  it("fails, rather than hangs, when fetch throws before returning a promise", async () => {
+    vi.stubGlobal("fetch", () => {
+      throw new Error("bad address");
+    });
+    await expect(resilientFetch("https://x.test", { retries: 0 })).rejects.toThrow("bad address");
+  });
+
   it("honors Retry-After on 429", async () => {
     let n = 0;
     const f = vi.fn(async () => (++n < 2 ? res(429, { "retry-after": "0" }) : res(200)));
