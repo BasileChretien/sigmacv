@@ -46,6 +46,10 @@ export function holdsItemsFrom(cv: CanonicalCv | null | undefined, source: KeptS
   return !!cv?.sections.some((s) => s.items.some((it) => isFrom(it, source)));
 }
 
+/** How long a deposit waits for OpenAIRE. It counts as silent at every sync for an author
+ *  with more records than one answer holds. */
+const MAX_WAIT_MS = 30 * 24 * 60 * 60 * 1000;
+
 /** A shorter title is too common to say that two records are the same output. */
 const MIN_TITLE_LENGTH = 15;
 
@@ -180,16 +184,23 @@ export function keepItemsOfFailedSources(
   if (!previous || failed.size === 0) return cv;
   const isOnShow = isDepositOnShow(previous);
   // A deposit DataCite lists no more may still be in OpenAIRE, whose entry then takes over
-  // what the owner decided. While OpenAIRE is silent one not on show waits for it; one on
-  // show does not, as a deposit may have been withdrawn.
+  // what the owner decided. While OpenAIRE is silent one that is not on show in the current
+  // view waits for it, a month at most. One on show does not, as it may have been withdrawn
+  // (but the build carries over the last entry of a section). Nor does one that DataCite
+  // lists as a version or a file of another: OpenAIRE's copy would not come in.
   const listedDois = new Set(
-    datacite.flatMap((o) => [o.doi, ...(o.relatedDois ?? [])]).map((doi) => doi.toLowerCase()),
+    datacite
+      .flatMap((o) => [o.doi, ...(o.relatedDois ?? []), ...(o.fileDois ?? [])])
+      .map((doi) => doi.toLowerCase()),
   );
+  const lastSeen = (it: CvItem) => Date.parse(it.meta.lastVerifiedAt ?? "") || 0;
+  const now = Date.parse(cv.provenance.lastSyncedAt ?? "") || 0;
   const isWaiting = (it: CvItem) =>
     failed.has("openaire") &&
     !failed.has("datacite") &&
     isFrom(it, "datacite") &&
     !listedDois.has(doiOf(it)) &&
+    now - lastSeen(it) <= MAX_WAIT_MS &&
     !isOnShow(it);
   const isKept = (it: CvItem) => [...failed].some((source) => isFrom(it, source)) || isWaiting(it);
   const kept = previous.sections.flatMap((s) => s.items).filter(isKept);

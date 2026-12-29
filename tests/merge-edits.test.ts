@@ -538,3 +538,195 @@ describe("mergeOwnerEdits", () => {
     expect([base, edited, built]).toEqual(copies);
   });
 });
+
+describe("what a view leaves out, changed during a sync that moves entries", () => {
+  type Lists = Record<string, string[]> | undefined;
+  const make = (where: Record<string, Item[]>, out: Lists): CanonicalCv => {
+    const cv = makeCv(
+      [item("P", 0)],
+      ["datasets", "software"].map((id, i) => section(id, id, i + 1, where[id] ?? [])),
+    );
+    const display = { ...cv.display, excludedItems: out };
+    const preset = { id: "p", name: "P", display, sectionVisibility: {}, sectionOrder: [] };
+    return { ...cv, display, presets: [preset] };
+  };
+  const X = item("X", 0);
+  const Y = item("Y", 1);
+  const before = { software: [X, Y] };
+  const after = { datasets: [X], software: [Y] };
+  const outOf = (cv: CanonicalCv) => [
+    cv.display.excludedItems,
+    cv.presets[0]!.display.excludedItems,
+  ];
+
+  it.each<[string, Lists, Lists, Lists, Lists]>([
+    [
+      "an entry they show again is shown where it went",
+      { software: ["X", "Y"] },
+      { software: ["Y"] },
+      { software: ["Y"], datasets: ["X"] },
+      { software: ["Y"] },
+    ],
+    [
+      "an entry they leave out is left out where it went",
+      undefined,
+      { software: ["X"] },
+      undefined,
+      { datasets: ["X"] },
+    ],
+    [
+      "one the sync moved stays out when they leave out another",
+      { software: ["X"] },
+      { software: ["X", "Y"] },
+      { datasets: ["X"] },
+      { datasets: ["X"], software: ["Y"] },
+    ],
+    [
+      "the last one shown leaves nothing",
+      { software: ["X"] },
+      undefined,
+      { datasets: ["X"] },
+      undefined,
+    ],
+  ])("%s", (_, base, edited, built, expected) => {
+    const merged = mergeOwnerEdits(make(before, base), make(before, edited), make(after, built));
+    expect(outOf(merged)).toEqual([expected, expected]);
+  });
+
+  it("counts an exclusion only in the section the entry is in", () => {
+    const [stale, both] = [{ software: ["X"] }, { software: ["X"], datasets: ["X"] }];
+    const merge = (base: Lists, edited: Lists, built: Lists) =>
+      mergeOwnerEdits(make(after, base), make(after, edited), make(after, built));
+    const isOut = (cv: CanonicalCv) => outOf(cv).map((lists) => !!lists?.datasets?.includes("X"));
+    expect(isOut(merge(stale, both, stale))).toEqual([true, true]);
+    expect(isOut(merge(both, stale, both))).toEqual([false, false]);
+    // One that did nothing in the owner's CV does nothing now.
+    expect(isOut(merge(undefined, stale, undefined))).toEqual([false, false]);
+    expect(isOut(mergeOwnerEdits(null, make(after, stale), make(after, undefined)))).toEqual([
+      false,
+      false,
+    ]);
+  });
+
+  it("takes a preset added meanwhile as the owner made it, where the entries now are", () => {
+    const base = { ...make(before, undefined), presets: [] };
+    const built = { ...make(after, undefined), presets: [] };
+    const edited = make(before, { software: ["X"] });
+    expect(outOf(mergeOwnerEdits(base, edited, built))[1]).toEqual({ datasets: ["X"] });
+    // And leaves alone one it only finds in the sync's answer.
+    const fromSync = make(after, { datasets: ["X"] });
+    const touched = { ...base, sections: base.sections.map((s) => ({ ...s, title: "New" })) };
+    expect(outOf(mergeOwnerEdits(base, touched, fromSync))[1]).toEqual({ datasets: ["X"] });
+  });
+
+  it("keeps out an entry that stays where it was, its new section having been removed", () => {
+    const renamed = { ...X, id: "X2", sourceId: "X2" };
+    const edited = make({ software: [X] }, { software: ["X"] });
+    const merged = mergeOwnerEdits(
+      make({ software: [X] }, { software: ["X"] }),
+      { ...edited, sections: edited.sections.filter((s) => s.id !== "datasets") },
+      make({ datasets: [renamed] }, { datasets: ["X2"] }),
+    );
+    expect(merged.sections.flatMap((s) => s.items).map((it) => it.id)).toContain("X");
+    expect(outOf(merged)[0]?.software).toEqual(["X"]);
+  });
+
+  it("clears the exclusion of an entry the sync brings back", () => {
+    const merged = mergeOwnerEdits(
+      make({ software: [Y] }, { software: ["X"] }),
+      make({ software: [Y] }, undefined),
+      make({ software: [X, Y] }, { software: ["X"] }),
+    );
+    expect(outOf(merged)).toEqual([undefined, undefined]);
+  });
+
+  it("shows an entry that replaced two while the owner shows either", () => {
+    const deposit = (id: string, meta = {}) => ({ ...X, id, sourceId: id, csl: undefined, meta });
+    const two = { datasets: [deposit("dataset:a"), deposit("dataset:b")] };
+    const one = { datasets: [deposit("dataset:c", { replaces: ["dataset:a", "dataset:b"] })] };
+    const merge = (base: Lists, edited: Lists, built: Lists) =>
+      mergeOwnerEdits(
+        make(two as unknown as Record<string, Item[]>, base),
+        make(two as unknown as Record<string, Item[]>, edited),
+        make(one as unknown as Record<string, Item[]>, built),
+      );
+    const [a, ab, c] = [["dataset:a"], ["dataset:a", "dataset:b"], ["dataset:c"]];
+    expect(outOf(merge(undefined, { datasets: a }, undefined))[0]).toBeUndefined();
+    expect(outOf(merge({ datasets: ab }, { datasets: a }, { datasets: c }))[0]).toBeUndefined();
+    expect(outOf(merge(undefined, { datasets: ab }, undefined))[0]).toEqual({ datasets: c });
+  });
+
+  it("follows an entry that another one replaced", () => {
+    const other = (id: string, meta = {}) => ({ ...X, id, sourceId: id, csl: undefined, meta });
+    const next = other("dataset:b", { replaces: ["dataset:a"] });
+    const was = { datasets: [other("dataset:a")] } as unknown as Record<string, Item[]>;
+    const now = { software: [next] } as unknown as Record<string, Item[]>;
+    const left = { datasets: ["dataset:a"] };
+    const moved = { software: ["dataset:b"] };
+    expect(outOf(mergeOwnerEdits(make(was, left), make(was, undefined), make(now, moved)))).toEqual(
+      [undefined, undefined],
+    );
+    expect(
+      outOf(mergeOwnerEdits(make(was, undefined), make(was, left), make(now, undefined))),
+    ).toEqual([moved, moved]);
+  });
+
+  describe("on a CV that lists a deposit twice, once the sync made it one", () => {
+    const deposit = (id: string, over = {}) =>
+      ({
+        ...X,
+        id,
+        sourceId: id,
+        csl: undefined,
+        meta: { doi: "10.5/d" },
+        ...over,
+      }) as unknown as Item;
+    const [DC, OA] = ["dataset:datacite:d", "dataset:openaire:d"];
+    const twice = { software: [deposit(DC)], datasets: [deposit(OA)] };
+    const once = { software: [deposit(DC)] };
+    const both = { software: [DC], datasets: [OA] };
+
+    it.each<[string, Lists, Lists, Lists, Lists]>([
+      ["both left out meanwhile", { software: [DC] }, both, undefined, { software: [DC] }],
+      ["only one left out meanwhile", undefined, { software: [DC] }, undefined, undefined],
+      ["one shown again meanwhile", both, { software: [DC] }, { software: [DC] }, undefined],
+    ])("%s", (_, base, edited, built, expected) => {
+      const merged = mergeOwnerEdits(make(twice, base), make(twice, edited), make(once, built));
+      expect(outOf(merged)).toEqual([expected, expected]);
+    });
+
+    it("does not count one in a hidden section as shown", () => {
+      const hide = (cv: CanonicalCv): CanonicalCv => ({
+        ...cv,
+        sections: cv.sections.map((s) => (s.id === "software" ? { ...s, visible: false } : s)),
+      });
+      const next = { datasets: [deposit("dataset:c", { meta: { replaces: [DC, OA] } })] };
+      const merged = mergeOwnerEdits(
+        hide(make(twice, undefined)),
+        hide(make(twice, { datasets: [OA] })),
+        hide(make(next, undefined)),
+      );
+      expect(outOf(merged)[0]).toEqual({ datasets: ["dataset:c"] });
+    });
+
+    it("follows one whose source gave it a new id, beside another left out meanwhile", () => {
+      const was = { datasets: [deposit(OA), Y] };
+      const now = { datasets: [deposit("dataset:openaire:d2"), Y] };
+      const merged = mergeOwnerEdits(
+        make(was, { datasets: [OA] }),
+        make(was, { datasets: [OA, "Y"] }),
+        make(now, { datasets: ["dataset:openaire:d2"] }),
+      );
+      expect(outOf(merged)[0]?.datasets?.toSorted()).toEqual(["Y", "dataset:openaire:d2"]);
+    });
+  });
+
+  it("leaves a view the owner did not change as the sync made it", () => {
+    const merged = mergeOwnerEdits(
+      make(before, { software: ["X"] }),
+      setItemFeatured(make(before, { software: ["X"] }), "publications", "P", true),
+      make(after, { datasets: ["X"] }),
+    );
+    expect(outOf(merged)).toEqual([{ datasets: ["X"] }, { datasets: ["X"] }]);
+  });
+});

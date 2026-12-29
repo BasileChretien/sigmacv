@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildCanonicalCv } from "@/lib/canonical/build";
 import { addManualEntry, setItemIncluded, setItemNotMine } from "@/lib/canonical/curate";
 import { parseCanonicalCv, type CanonicalCv } from "@/lib/canonical/schema";
-import { followDepositsInViews } from "@/lib/cv/depositViews";
+import { followDepositsInViews } from "@/lib/canonical/depositViews";
 import { keepItemsOfFailedSources, type KeptSource } from "@/lib/cv/keepOnFailure";
 import type { DataciteOutput } from "@/lib/datacite/client";
 import type { OpenaireOutput } from "@/lib/openaire/client";
@@ -36,15 +36,15 @@ interface Answers {
   openaireOutputs?: OpenaireOutput[];
 }
 
-let day = 0;
-/** One sync, each on a later day, as `buildFromOrcid` runs it. */
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** One sync, a day after the previous one, as `buildFromOrcid` runs it. */
 function sync(answers: Answers, previous?: CanonicalCv, silent: KeptSource[] = []): CanonicalCv {
-  day += 1;
+  const last = Date.parse(previous?.provenance.lastSyncedAt ?? "2026-01-01T00:00:00.000Z");
   const built = buildCanonicalCv({
     id: "cv",
     resolved: { orcid: "0000-0002-7483-2489", authorIds: ["A1"], displayName: "Basile Chrétien" },
     works: [],
-    now: new Date(Date.UTC(2026, 0, day)).toISOString(),
+    now: new Date(last + DAY_MS).toISOString(),
     previous,
     dataciteAnswered: !silent.includes("datacite"),
     ...answers,
@@ -523,6 +523,21 @@ describe("what the reviews of the corrections left", () => {
       expect(listed(previous)).toHaveLength(2);
       const again = sync({ dataciteOutputs: [datacite("Dataset")] }, previous, ["openaire"]);
       expect(listed(again)).toEqual([`datasets ${DC}`]);
+    });
+
+    it("one DataCite now lists as a file of another does not wait", () => {
+      const hidden = setItemIncluded(first, "datasets", DC, false);
+      const answer = { dataciteOutputs: [{ ...other, fileDois: [CONCEPT] }] };
+      expect(listed(sync(answer, hidden, ["openaire"]))).toEqual([`datasets ${OTHER_ID}`]);
+    });
+
+    it("it waits a month at most: OpenAIRE may never answer in full", () => {
+      const hidden = setItemIncluded(first, "datasets", DC, false);
+      let cv = hidden;
+      for (let i = 0; i < 20; i += 1) cv = sync(only, cv, ["openaire"]);
+      expect(listed(cv)).toHaveLength(2);
+      for (let i = 0; i < 20; i += 1) cv = sync(only, cv, ["openaire"]);
+      expect(listed(cv)).toEqual([`datasets ${OTHER_ID}`]);
     });
 
     it("one on show goes, as when both answer", () => {
