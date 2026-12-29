@@ -692,6 +692,54 @@ describe("what a view leaves out, changed during a sync that moves entries", () 
     },
   );
 
+  it("keeps what another tab left out when the owner removed the section it moved to", () => {
+    const base = make({ software: [X], datasets: [Y] }, undefined);
+    const merged = mergeOwnerEdits(
+      base,
+      { ...base, sections: base.sections.filter((s) => s.id !== "datasets") },
+      make({ datasets: [X, Y] }, { datasets: ["X"] }),
+    );
+    expect(outOf(merged)[0]).toEqual({ software: ["X"] });
+  });
+
+  it("leaves an entry in two sections out of the one the owner chose", () => {
+    const where = { datasets: [X], software: [X] };
+    const merged = mergeOwnerEdits(
+      make(where, undefined),
+      make(where, { software: ["X"] }),
+      make(where, undefined),
+    );
+    expect(outOf(merged)[0]).toEqual({ software: ["X"] });
+  });
+
+  it("follows a section the owner hides in a preset, for a deposit that was in it", () => {
+    const deposit = (id: string, meta = {}) =>
+      ({ ...X, id, sourceId: id, csl: undefined, meta }) as unknown as Item;
+    const [DC, OA] = ["dataset:datacite:d", "dataset:openaire:d"];
+    const see = (cv: CanonicalCv, software: boolean): CanonicalCv => ({
+      ...cv,
+      presets: cv.presets.map((p) => ({ ...p, sectionVisibility: { software } })),
+    });
+    const base = make({ software: [deposit(DC)], datasets: [deposit(OA)] }, { datasets: [OA] });
+    const built = make({ datasets: [deposit("dataset:c", { replaces: [DC, OA] })] }, undefined);
+    const merged = mergeOwnerEdits(see(base, true), see(base, false), see(built, true));
+    expect(outOf(merged)).toEqual([undefined, { datasets: ["dataset:c"] }]);
+  });
+
+  it("keeps the exclusion of a publication that is in another section for one sync", () => {
+    const out = { publications: ["P"] };
+    const base = make({ datasets: [X] }, out);
+    const [P] = base.sections.find((s) => s.id === "publications")!.items;
+    const built: CanonicalCv = {
+      ...base,
+      sections: base.sections.map((s) =>
+        s.id === "publications" ? { ...s, id: "preprints", type: "preprints", items: [P!] } : s,
+      ),
+    };
+    const merged = mergeOwnerEdits(base, setItemFeatured(base, "datasets", "X", true), built);
+    expect(outOf(merged)).toEqual([out, out]);
+  });
+
   it("clears the exclusion of an entry the sync brings back", () => {
     const merged = mergeOwnerEdits(
       make({ software: [Y] }, { software: ["X"] }),
