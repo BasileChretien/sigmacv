@@ -22,13 +22,16 @@ const MAX_BYTES = 200_000;
 
 /**
  * How long a sync waits for the ORCID list query below, retries and further pages
- * included. It answers in 2 to 7 s (measured 2026-12-26). A 12 s
- * timeout with two retries could hold a sync for 37 s; what a query past this budget
- * would have brought is kept from the previous sync (`cv/keepOnFailure.ts`).
+ * included. It mostly answers in 3 to 13 s, and took up to 24 s on a slow day (measured
+ * 2026-12-26 to 29). What a query past this budget would have brought is kept from the
+ * previous sync (`cv/keepOnFailure.ts`).
  */
 const LIST_BUDGET_MS = 20_000;
-/** One attempt's share, so a request that hangs is asked again. */
-const LIST_ATTEMPT_MS = 12_000;
+/**
+ * One attempt's share, so a request that hangs is asked again. Above the usual 13 s:
+ * giving up on an answer that is on its way means waiting for it all over again.
+ */
+const LIST_ATTEMPT_MS = 15_000;
 /** Crossref refuses a list query while single records are asked for: 2.8 s of patience. */
 const LIST_RETRIES = 3;
 
@@ -180,19 +183,15 @@ function parseGrantItem(raw: unknown): CrossrefGrant | null {
 // ── Open peer reviews registered against a researcher's ORCID ────────────────
 
 /**
- * ASSUMED response shape (the dev machine has no outbound internet, so this
- * was written against the public Crossref REST API docs, not a live call).
- * TODO(verify-live): confirm against
- *   GET https://api.crossref.org/works?filter=orcid:<iD>,type:peer-review&rows=200&cursor=*
- * that each `message.items[]` peer-review work carries:
- *   DOI, title[] (string[]), container-title[] (string[]), URL,
- *   issued / created { "date-parts": [[YYYY, M, D]] },
- *   author[] with `ORCID` ("http://orcid.org/…") + given/family,
- *   review { type, stage, recommendation, "competing-interest-statement", … },
- *   relation { "is-review-of": [{ id, "id-type": "doi" }] },
- * and that `message["next-cursor"]` is present for deep paging. Every field is
- * read defensively: a missing/odd one is simply left undefined; only the DOI
- * is required.
+ * The answer to
+ *   GET https://api.crossref.org/works?filter=orcid:<iD>,type:grant,type:peer-review&rows=200&cursor=*
+ * read live on 2026-12-29: `message["total-results"]`, `message["next-cursor"]`, and
+ * `message.items[]`, where `type` ("grant" or "peer-review") tells the two kinds apart.
+ * A review carries DOI, title[], URL, issued / created { "date-parts": [[YYYY, M, D]] },
+ * review { type, stage } and relation { "is-review-of": [{ id, "id-type": "doi" }] }.
+ * `author[]` and `container-title[]` can be absent. `review.recommendation` is in
+ * Crossref's documentation and was not in the records read. Every field is read
+ * defensively: a missing or odd one is left undefined, and only the DOI is required.
  */
 
 /** Rows per page; Crossref caps `rows` at 1000, 200 keeps each body small. */
@@ -261,6 +260,48 @@ export interface CrossrefByOrcid {
 }
 
 /**
+ * Hands `take` the records of these types registered against the iD, page by page.
+ * "partial" when a page after the first fails or `maxPages` leaves records unread.
+ */
+async function readByOrcid(
+  bareOrcid: string,
+  mailto: string,
+  types: readonly string[],
+  maxPages: number,
+  take: (item: unknown) => void,
+): Promise<"complete" | "partial" | "none"> {
+  let cursor: string | null = "*";
+  let read = 0;
+  let total = Infinity;
+  let page = 0;
+  const deadline = Date.now() + LIST_BUDGET_MS;
+  try {
+    for (; page < maxPages && cursor; page += 1) {
+      const url = new URL(CROSSREF_API);
+      const filters = [`orcid:${bareOrcid}`, ...types.map((type) => `type:${type}`)];
+      url.searchParams.set("filter", filters.join(","));
+      url.searchParams.set("rows", String(BY_ORCID_ROWS));
+      url.searchParams.set("cursor", cursor);
+      url.searchParams.set("mailto", mailto);
+      const body = await requestList(url, deadline, MAX_BY_ORCID_BYTES);
+      const message = asRecord((JSON.parse(body) as { message?: unknown }).message);
+      const items = Array.isArray(message?.items) ? message.items : [];
+      read += items.length;
+      if (typeof message?.["total-results"] === "number") total = message["total-results"];
+      items.forEach(take);
+      const next = message?.["next-cursor"];
+      // A short page is the last one; Crossref also keeps returning a cursor on
+      // an exhausted result set, so the row count is the reliable stop signal.
+      cursor = items.length >= BY_ORCID_ROWS && typeof next === "string" && next ? next : null;
+    }
+    return cursor && read < total ? "partial" : "complete";
+  } catch (err) {
+    logger.warn("crossref.by_orcid_fetch_failed", { err });
+    return page > 0 ? "partial" : "none";
+  }
+}
+
+/**
  * The grants (`type:grant`, from the Grant Linking System) and the DOI-bearing open peer
  * reviews (`type:peer-review`: eLife, PeerJ, F1000, BMC, MDPI …) registered against the
  * person's ORCID, in ONE query: Crossref reads two filters of the same name as "either",
@@ -270,58 +311,38 @@ export interface CrossrefByOrcid {
  * Coverage is small on both sides (few funders and publishers register them), so they
  * SUPPLEMENT the ORCID fundings, the OpenAlex grant fields and the ORCID per-venue
  * counts, and never replace them. Cursor-paginated (≤3 pages of 200), de-duplicated by
- * DOI. Fails soft → the pages read so far, and `onFailure` tells that from a complete
- * answer: then neither list is known to be complete.
+ * DOI.
+ *
+ * Fails soft → the pages read so far, and `onFailure` names each kind that may be
+ * incomplete. When only part of the records was read (more than 200 of them), the grants
+ * are asked for alone, so that a long list of reviews does not hide them. That query
+ * comes after the others: Crossref often refuses a third list query at a time.
  */
 export async function fetchCrossrefByOrcid(
   orcid: string,
   mailto: string,
-  onFailure?: () => void,
+  onFailure?: (kind: keyof CrossrefByOrcid) => void,
 ): Promise<CrossrefByOrcid> {
+  const bare = normalizeOrcid(orcid);
+  if (!bare) return { grants: [], reviews: [] };
+
   const grants = new Map<string, CrossrefGrant>();
   const reviews = new Map<string, CrossrefPeerReview>();
-  const found = (): CrossrefByOrcid => ({
-    grants: [...grants.values()],
-    reviews: [...reviews.values()],
-  });
-  const bare = normalizeOrcid(orcid);
-  if (!bare) return found();
-
-  let cursor: string | null = "*";
-  let read = 0;
-  let total = Infinity;
-  const deadline = Date.now() + LIST_BUDGET_MS;
-  try {
-    for (let page = 0; page < BY_ORCID_MAX_PAGES && cursor; page += 1) {
-      const url = new URL(CROSSREF_API);
-      url.searchParams.set("filter", `orcid:${bare},type:grant,type:peer-review`);
-      url.searchParams.set("rows", String(BY_ORCID_ROWS));
-      url.searchParams.set("cursor", cursor);
-      url.searchParams.set("mailto", mailto);
-      const body = await requestList(url, deadline, MAX_BY_ORCID_BYTES);
-      const message = asRecord((JSON.parse(body) as { message?: unknown }).message);
-      const items = Array.isArray(message?.items) ? message.items : [];
-      read += items.length;
-      if (typeof message?.["total-results"] === "number") total = message["total-results"];
-      for (const item of items) {
-        if (asRecord(item)?.type === "grant") {
-          const grant = parseGrantItem(item);
-          if (grant && !grants.has(grant.doi)) grants.set(grant.doi, grant);
-        } else {
-          const review = parsePeerReviewItem(item, bare);
-          if (review && !reviews.has(review.doi)) reviews.set(review.doi, review);
-        }
-      }
-      const next = message?.["next-cursor"];
-      // A short page is the last one; Crossref also keeps returning a cursor on
-      // an exhausted result set, so the row count is the reliable stop signal.
-      cursor = items.length >= BY_ORCID_ROWS && typeof next === "string" && next ? next : null;
+  const take = (item: unknown): void => {
+    if (asRecord(item)?.type === "grant") {
+      const grant = parseGrantItem(item);
+      if (grant && !grants.has(grant.doi)) grants.set(grant.doi, grant);
+    } else {
+      const review = parsePeerReviewItem(item, bare);
+      if (review && !reviews.has(review.doi)) reviews.set(review.doi, review);
     }
-    // Cut at the page limit: what the CV holds beyond it is not withdrawn.
-    if (cursor && read < total) onFailure?.();
-  } catch (err) {
-    logger.warn("crossref.by_orcid_fetch_failed", { err });
-    onFailure?.();
+  };
+
+  const both = await readByOrcid(bare, mailto, ["grant", "peer-review"], BY_ORCID_MAX_PAGES, take);
+  if (both !== "complete") {
+    onFailure?.("reviews");
+    const alone = both === "partial" && (await readByOrcid(bare, mailto, ["grant"], 1, take));
+    if (alone !== "complete") onFailure?.("grants");
   }
-  return found();
+  return { grants: [...grants.values()], reviews: [...reviews.values()] };
 }
