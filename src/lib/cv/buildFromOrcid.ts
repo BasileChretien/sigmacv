@@ -50,8 +50,7 @@ import { fetchDblpConferencePapers } from "@/lib/dblp/client";
 import { relationCandidateDois } from "@/lib/canonical/duplicates";
 import { createCrossrefLookup } from "@/lib/crossref/works";
 import { createListSlots } from "@/lib/crossref/listSlots";
-import { fetchCrossrefByOrcid, type CrossrefByOrcid } from "@/lib/crossref/client";
-import { CROSSREF_UPDATE_WAIT_MS, waitAtMost } from "@/lib/crossref/wait";
+import { fetchCrossrefByOrcid } from "@/lib/crossref/client";
 import { fetchWikidataIdentity } from "@/lib/wikidata/client";
 import { fetchUkriGrants } from "@/lib/ukri/client";
 import { fetchNihGrants } from "@/lib/nih/client";
@@ -204,21 +203,9 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
 
   // What Crossref holds against the iD takes seconds and names none of the works, so what
   // is asked about the works does not wait for it. One query brings both kinds.
-  // An update keeps what Crossref said before, so it waits less for either. The query holds
-  // its slot until it is answered, waited for or not.
-  const crossrefWaitMs = previous ? CROSSREF_UPDATE_WAIT_MS : undefined;
   const crossrefSlots = createListSlots();
-  const noCrossrefLists = (): void => {
-    didNotAnswer("crossref.grants")();
-    didNotAnswer("crossref.reviews")();
-  };
-  const crossrefByOrcid = waitAtMost<CrossrefByOrcid>(
-    crossrefSlots(() => fetchCrossrefByOrcid(orcid, mailto, noCrossrefLists)),
-    crossrefWaitMs,
-    () => {
-      noCrossrefLists();
-      return { grants: [], reviews: [] };
-    },
+  const crossrefByOrcid = crossrefSlots(() =>
+    fetchCrossrefByOrcid(orcid, mailto, (kind) => didNotAnswer(`crossref.${kind}`)()),
   );
   const crossrefLists = Promise.all([
     timed(
@@ -319,7 +306,7 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
 
   // Every per-work question the Crossref passes below ask is put to Crossref once for
   // all of them, through this lookup, which requests no DOI twice.
-  const crossref = createCrossrefLookup(mailto, crossrefSlots, { waitMs: crossrefWaitMs });
+  const crossref = createCrossrefLookup(mailto, crossrefSlots);
   const openCitations = createOpenCitationsCounts();
   const europePmc = createEuropePmcLookup();
   // All three are asked as soon as the works are known, for a draft whose only use is to name

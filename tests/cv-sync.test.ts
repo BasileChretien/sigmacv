@@ -135,14 +135,16 @@ vi.mock("@/lib/dblp/client", () => ({ fetchDblpConferencePapers: mocks.fetchDblp
 vi.mock("@/lib/crossref/client", () => ({
   fetchCrossrefByOrcid: mocks.fetchCrossrefByOrcid,
 }));
+const annotateDuplicates = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/cv/duplicateRelations", async (original) => {
+  const real = await original<typeof import("@/lib/cv/duplicateRelations")>();
+  annotateDuplicates.mockImplementation(real.annotateDuplicatesWithRelations);
+  return { annotateDuplicatesWithRelations: annotateDuplicates };
+});
 const crossrefLoad = vi.hoisted(() => vi.fn(async (_dois: readonly string[]) => new Map()));
-const crossrefLookupOptions = vi.hoisted((): Array<{ waitMs?: number } | undefined> => []);
 vi.mock("@/lib/crossref/works", async (original) => ({
   ...(await original<object>()),
-  createCrossrefLookup: (_mailto: string, _slots: unknown, options?: { waitMs?: number }) => {
-    crossrefLookupOptions.push(options);
-    return { load: crossrefLoad };
-  },
+  createCrossrefLookup: () => ({ load: crossrefLoad }),
 }));
 vi.mock("@/lib/wikidata/client", () => ({ fetchWikidataIdentity: mocks.fetchWikidata }));
 vi.mock("@/lib/ukri/client", () => ({ fetchUkriGrants: mocks.fetchUkri }));
@@ -439,44 +441,13 @@ describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
     expect(mocks.enrichCvWithCreditRoles.mock.calls[0]![2]).toBe(lookup);
   });
 
-  it("stops waiting for Crossref on an update, not on a first import", async () => {
-    vi.useFakeTimers();
-    try {
-      mocks.resolveAuthor.mockResolvedValue(RESOLVED);
-      mocks.fetchWorks.mockResolvedValue(works);
-      const review = { doi: "10.1234/r1", venue: "A Journal", year: 2024 };
-      mocks.fetchCrossrefByOrcid.mockImplementation(async () => {
-        await new Promise((r) => setTimeout(r, 18_000));
-        return { grants: [], reviews: [review] };
-      });
-      crossrefLookupOptions.length = 0;
-      const build = async (previous?: CanonicalCv) => {
-        const start = Date.now();
-        const pending = buildCvFromOrcid({ orcid: RESOLVED.orcid, previous }).then(({ cv }) => ({
-          cv,
-          took: Date.now() - start,
-        }));
-        await vi.advanceTimersByTimeAsync(20_000);
-        return pending;
-      };
-      const reviewsIn = (cv: CanonicalCv) =>
-        cv.sections
-          .flatMap((s) => s.items)
-          .filter((it) => it.id.startsWith("peer-review:crossref:"));
-
-      const first = await build();
-      expect(first.took).toBe(18_000);
-      expect(reviewsIn(first.cv)).toHaveLength(1);
-
-      const update = await build(first.cv);
-      expect(update.took).toBe(10_000);
-      expect(reviewsIn(update.cv)).toHaveLength(1);
-      expect(crossrefLookupOptions.map((o) => o?.waitMs)).toEqual([undefined, 10_000]);
-      // What Crossref said before is there for the pass to keep.
-      expect(mocks.enrichCvWithCrossref.mock.calls.at(-1)![2]).toBe(first.cv);
-    } finally {
-      vi.useRealTimers();
-    }
+  it("gives the Crossref passes the previous CV, whose details they keep without an answer", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    const { cv: previous } = await buildCvFromOrcid({ orcid: RESOLVED.orcid });
+    await buildCvFromOrcid({ orcid: RESOLVED.orcid, previous });
+    expect(mocks.enrichCvWithCrossref.mock.calls.at(-1)![2]).toBe(previous);
+    expect(annotateDuplicates.mock.calls.at(-1)![2]).toBe(previous);
   });
 
   it("asks for the works' records while Crossref's own lists are still out", async () => {
