@@ -27,6 +27,7 @@ import {
 import { CvNotFoundError } from "@/lib/cv/cvErrors";
 import { CvTooLargeError, MAX_TOTAL_CV_ITEMS, capCvItems, cvItemCount } from "@/lib/cv/cvSize";
 import { buildCvFromOrcid, type SyncResult } from "@/lib/cv/buildFromOrcid";
+import { lateDataciteAnswers } from "@/lib/cv/lateDatacite";
 
 // The CV's other operations live in the modules below; this one stays the single
 // import path for all of them.
@@ -189,7 +190,13 @@ export async function syncCvForUser(opts: SyncOptions): Promise<SyncResult> {
   const previous = previousParsed?.success ? previousParsed.data : null;
   const id = existing?.id ?? randomUUID();
 
-  const built = await buildCvFromOrcid({ orcid, fallbackName, previous, id });
+  const built = await buildCvFromOrcid({
+    orcid,
+    fallbackName,
+    previous,
+    id,
+    lateDatacite: lateDataciteAnswers(userId, orcid),
+  });
   const { report } = built;
   // The worklist's self-archiving rights line: OA.Works for this owner's closed
   // articles. HERE, never in `buildCvFromOrcid` — the anonymous preview shares

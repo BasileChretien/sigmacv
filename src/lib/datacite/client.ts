@@ -316,13 +316,25 @@ const DATACITE_BUDGET_MS = 33_000;
 /** One attempt's share. It covers most slow answers, and leaves a second request the
  *  12 s it had before when the first hangs or takes longer still. */
 const DATACITE_ATTEMPT_MS = 20_000;
-/** The wait in all for a CV that already holds DataCite entries, which it keeps when
- *  there is no answer. On a bad day the full wait is most of a sync, and can still end
- *  with nothing (measured in production 2026-12-26: 33 s of 43 s). */
-const DATACITE_BRIEF_BUDGET_MS = 12_000;
+/** The wait for a CV that already holds DataCite entries, which it keeps when there is
+ *  no answer. The search goes on after it, for the next sync (see {@link LateAnswers}). */
+const DATACITE_BRIEF_WAIT_MS = 5_000;
+/** How long that search may go on. The slowest of 88 took 32 s (measured from the
+ *  production server, 2026-12-28); asking again from the start would only add load. */
+const DATACITE_LATE_MS = 45_000;
+
+/**
+ * Where an answer that came after its sync had stopped waiting is kept for the next one.
+ * Neither function rejects: without a store a sync is what it was, one answer poorer.
+ */
+export interface LateAnswers {
+  /** The answer kept by an earlier sync, or null. It is removed: it serves once. */
+  take(): Promise<DataciteOutput[] | null>;
+  keep(outputs: DataciteOutput[]): Promise<void>;
+}
 
 /** The first page (100 records) DataCite returns for `query`, by `deadline` (epoch ms). */
-function requestDois(query: string, deadline: number): Promise<Response> {
+function requestDois(query: string, deadline: number, attemptMs: number): Promise<Response> {
   const left = Math.max(0, deadline - Date.now());
   const url = new URL(DATACITE_API);
   url.searchParams.set("query", query);
@@ -334,7 +346,7 @@ function requestDois(query: string, deadline: number): Promise<Response> {
       "User-Agent": "SigmaCV (+https://github.com/BasileChretien/sigmacv)",
     },
     next: { revalidate: 3600 },
-    timeoutMs: Math.min(DATACITE_ATTEMPT_MS, left),
+    timeoutMs: Math.min(attemptMs, left),
     totalMs: left,
   });
 }
@@ -342,12 +354,58 @@ function requestDois(query: string, deadline: number): Promise<Response> {
 /**
  * The owner's datasets, software and other deposits, by ORCID iD. Fails soft → [];
  * `onFailure` tells a source that did not answer from one with nothing to list.
- * `briefly` is for a CV that keeps its entries when no answer comes.
+ * `late` is for a CV that keeps its entries when no answer comes: it waits briefly,
+ * then takes what an earlier search brought too late, and leaves this one running.
  */
 export async function fetchDataciteOutputs(
   orcid: string,
   onFailure?: () => void,
-  { briefly = false }: { briefly?: boolean } = {},
+  { late }: { late?: LateAnswers } = {},
+): Promise<DataciteOutput[]> {
+  try {
+    if (!late) return await askForOutputs(orcid, DATACITE_BUDGET_MS, DATACITE_ATTEMPT_MS);
+    return await answerOrLateOne(askForOutputs(orcid, DATACITE_LATE_MS, DATACITE_LATE_MS), late);
+  } catch (err) {
+    logger.warn("datacite.fetch_failed", { err });
+    onFailure?.();
+    return [];
+  }
+}
+
+/** `search`'s answer if it comes soon, else the one kept from an earlier sync. Rejects
+ *  when there is neither. A search still running then keeps its answer for the next sync. */
+async function answerOrLateOne(
+  search: Promise<DataciteOutput[]>,
+  late: LateAnswers,
+): Promise<DataciteOutput[]> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tooLate = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), DATACITE_BRIEF_WAIT_MS);
+  });
+  let failure: unknown;
+  const answer = await Promise.race([search, tooLate])
+    .catch((err: unknown) => {
+      failure = err;
+      return null;
+    })
+    .finally(() => clearTimeout(timer));
+  // Taken in every case: an answer that came in time makes the kept one out of date.
+  const kept = await late.take();
+  if (answer) return answer;
+  if (!failure) {
+    search
+      .then((outputs) => late.keep(outputs))
+      .catch((err: unknown) => logger.warn("datacite.late_answer_failed", { err }));
+  }
+  if (kept) return kept;
+  throw failure ?? new Error(`DataCite did not answer within ${DATACITE_BRIEF_WAIT_MS} ms`);
+}
+
+/** The search itself. Rejects when DataCite does not answer or answers with an error. */
+async function askForOutputs(
+  orcid: string,
+  budgetMs: number,
+  attemptMs: number,
 ): Promise<DataciteOutput[]> {
   const bare = normalizeOrcid(orcid);
   // Match BOTH the URL form ("https://orcid.org/X") and the BARE form ("X") of the
@@ -358,66 +416,60 @@ export async function fetchDataciteOutputs(
   const field = "creators.nameIdentifiers.nameIdentifier";
   const byOrcid = `(${field}:"https://orcid.org/${bare}" OR ${field}:"${bare}")`;
 
-  const deadline = Date.now() + (briefly ? DATACITE_BRIEF_BUDGET_MS : DATACITE_BUDGET_MS);
+  const deadline = Date.now() + budgetMs;
 
-  try {
-    let res = await requestDois(`${byOrcid} AND ${NOT_A_DATAVERSE_FILE}`, deadline);
-    // A 400 is DataCite refusing the query, and the wildcard clause is the only
-    // part it could refuse. The plain ORCID query still answers, and the files it
-    // brings back are dropped record by record below — but they take up the page
-    // again, so the refusal is logged rather than absorbed.
-    if (res.status === 400) {
-      logger.warn("datacite.file_clause_refused", { status: res.status });
-      res = await requestDois(byOrcid, deadline);
-    }
-    if (!res.ok) throw new Error(`DataCite request failed (${res.status})`);
-    const data = (await res.json()) as any;
-    const out: DataciteOutput[] = [];
-    const seen = new Set<string>();
-    for (const rec of Array.isArray(data?.data) ? data.data : []) {
-      const attr = rec?.attributes ?? {};
-      const type = nonEmpty(attr?.types?.resourceTypeGeneral);
-      const doi = nonEmpty(attr?.doi)?.toLowerCase();
-      if (!type || !doi || !INCLUDE_TYPES.has(type) || seen.has(doi)) continue;
-      // One file of a deposit is not an output of its own — the deposit is.
-      if (isDepositFile(attr, doi)) continue;
-      const title = nonEmpty(Array.isArray(attr?.titles) ? attr.titles[0]?.title : undefined);
-      if (!title) continue;
-      const publisher = publisherName(attr?.publisher);
-      // Skip journal-minted supplementary material — it belongs to a publication,
-      // not the Datasets / Software sections.
-      if (isJournalSupplement(title, type, doi, publisher)) continue;
-      seen.add(doi);
-      const yearRaw = attr?.publicationYear;
-      const year = Number.isFinite(Number(yearRaw)) ? Number(yearRaw) : undefined;
-      const relatedDois = relatedDoisOf(attr);
-      const linkedDois = linkedDoisOf(attr);
-      const creators = creatorsOf(attr);
-      const repositoryUrl = repositoryUrlOf(attr);
-      const version = versionOf(attr);
-      const license = licenseOf(attr);
-      const fileDois = fileDoisOf(attr, doi);
-      out.push({
-        doi,
-        title,
-        type,
-        year,
-        publisher,
-        ...(relatedDois.length ? { relatedDois } : {}),
-        ...(linkedDois.length ? { linkedDois } : {}),
-        ...(creators.length ? { creators } : {}),
-        ...(repositoryUrl ? { repositoryUrl } : {}),
-        ...(version ? { version } : {}),
-        ...(license ? { license } : {}),
-        ...(fileDois.length ? { fileDois } : {}),
-      });
-    }
-    return out;
-  } catch (err) {
-    logger.warn("datacite.fetch_failed", { err });
-    onFailure?.();
-    return [];
+  let res = await requestDois(`${byOrcid} AND ${NOT_A_DATAVERSE_FILE}`, deadline, attemptMs);
+  // A 400 is DataCite refusing the query, and the wildcard clause is the only
+  // part it could refuse. The plain ORCID query still answers, and the files it
+  // brings back are dropped record by record below — but they take up the page
+  // again, so the refusal is logged rather than absorbed.
+  if (res.status === 400) {
+    logger.warn("datacite.file_clause_refused", { status: res.status });
+    res = await requestDois(byOrcid, deadline, attemptMs);
   }
+  if (!res.ok) throw new Error(`DataCite request failed (${res.status})`);
+  const data = (await res.json()) as any;
+  const out: DataciteOutput[] = [];
+  const seen = new Set<string>();
+  for (const rec of Array.isArray(data?.data) ? data.data : []) {
+    const attr = rec?.attributes ?? {};
+    const type = nonEmpty(attr?.types?.resourceTypeGeneral);
+    const doi = nonEmpty(attr?.doi)?.toLowerCase();
+    if (!type || !doi || !INCLUDE_TYPES.has(type) || seen.has(doi)) continue;
+    // One file of a deposit is not an output of its own — the deposit is.
+    if (isDepositFile(attr, doi)) continue;
+    const title = nonEmpty(Array.isArray(attr?.titles) ? attr.titles[0]?.title : undefined);
+    if (!title) continue;
+    const publisher = publisherName(attr?.publisher);
+    // Skip journal-minted supplementary material — it belongs to a publication,
+    // not the Datasets / Software sections.
+    if (isJournalSupplement(title, type, doi, publisher)) continue;
+    seen.add(doi);
+    const yearRaw = attr?.publicationYear;
+    const year = Number.isFinite(Number(yearRaw)) ? Number(yearRaw) : undefined;
+    const relatedDois = relatedDoisOf(attr);
+    const linkedDois = linkedDoisOf(attr);
+    const creators = creatorsOf(attr);
+    const repositoryUrl = repositoryUrlOf(attr);
+    const version = versionOf(attr);
+    const license = licenseOf(attr);
+    const fileDois = fileDoisOf(attr, doi);
+    out.push({
+      doi,
+      title,
+      type,
+      year,
+      publisher,
+      ...(relatedDois.length ? { relatedDois } : {}),
+      ...(linkedDois.length ? { linkedDois } : {}),
+      ...(creators.length ? { creators } : {}),
+      ...(repositoryUrl ? { repositoryUrl } : {}),
+      ...(version ? { version } : {}),
+      ...(license ? { license } : {}),
+      ...(fileDois.length ? { fileDois } : {}),
+    });
+  }
+  return out;
 }
 
 // ── Title/year by DOI (supervision-record thesis gap-fill) ───────────────────

@@ -43,7 +43,7 @@ import {
   fetchOrcidWorks,
   fetchOrcidWorkTypes,
 } from "@/lib/orcid/client";
-import { fetchDataciteOutputs, type DataciteOutput } from "@/lib/datacite/client";
+import { fetchDataciteOutputs, type DataciteOutput, type LateAnswers } from "@/lib/datacite/client";
 import { fetchEditorialRoleCandidates, fetchEditorialRoles } from "@/lib/oep/client";
 import { fetchOpenaireOutputs } from "@/lib/openaire/client";
 import { fetchDblpConferencePapers } from "@/lib/dblp/client";
@@ -91,6 +91,9 @@ interface BuildCvInput {
    *  Fires for the counted array sources only, never the author-resolve /
    *  Wikidata-identity prerequisites. */
   onProgress?: (event: SourceProgress) => void;
+  /** Where a DataCite answer that comes too late is kept for the next sync. The owner's
+   *  sync gives one; the preview stores nothing and gives none. */
+  lateDatacite?: LateAnswers;
 }
 
 /** Every DOI the Crossref passes of a build will ask about. */
@@ -107,7 +110,14 @@ function crossrefDoisOf(cv: CanonicalCv): string[] {
  * persists). Every client fails soft, so a build never throws on an upstream hiccup.
  */
 export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult> {
-  const { orcid, fallbackName, previous = null, id = randomUUID(), onProgress } = input;
+  const {
+    orcid,
+    fallbackName,
+    previous = null,
+    id = randomUUID(),
+    onProgress,
+    lateDatacite,
+  } = input;
   const now = new Date().toISOString();
   const startedAt = Date.now();
 
@@ -181,12 +191,13 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
 
   // DataCite is awaited on its own: its search can take half a minute when every
   // other source takes a few seconds, and what does not need it goes ahead meanwhile.
-  // A CV that holds entries from it keeps them without an answer, so it waits less.
+  // A CV that holds entries from it keeps them without an answer, so it waits less, and
+  // what comes after that serves the next sync.
   let dataciteSoFar: DataciteOutput[] = [];
   const dataciteOutputsPromise = timed(
     "datacite",
     fetchDataciteOutputs(orcid, didNotAnswer("datacite"), {
-      briefly: holdsItemsFrom(previous, "datacite"),
+      late: holdsItemsFrom(previous, "datacite") ? lateDatacite : undefined,
     }),
   ).then((outputs) => (dataciteSoFar = outputs));
 
