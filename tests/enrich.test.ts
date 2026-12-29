@@ -227,6 +227,41 @@ describe("enrichCvWithCrossref", () => {
     expect(out.provenance.sources).not.toContain("crossref");
   });
 
+  it("keeps what Crossref filled in before when it does not answer this time", async () => {
+    const doi = "10.1234/needs";
+    const filled = csl({
+      DOI: doi.toUpperCase(),
+      "container-title": "Filled Journal",
+      volume: "7",
+    });
+    const before = pub("W1", filled);
+    const previous = makeCv([{ ...before, meta: { ...before.meta, enriched: true } }]);
+    // OpenAlex gave the work a new id: its DOI still names it.
+    const cv = makeCv([pub("W9", csl({ DOI: doi }))]);
+
+    const silent = await enrichCvWithCrossref(cv, crossref({}, [doi]), previous);
+    expect(silent.sections[0]!.items[0]!.csl).toMatchObject({
+      "container-title": "Filled Journal",
+      volume: "7",
+    });
+    expect(silent.sections[0]!.items[0]!.meta.enriched).toBe(true);
+    expect(silent.provenance.sources).toContain("crossref");
+    // An answer counts, even an empty one; so does a journal that never came from Crossref.
+    expect(await enrichCvWithCrossref(cv, crossref(), previous)).toBe(cv);
+    const notFromCrossref = makeCv([before]);
+    const none = crossref({}, [doi]);
+    expect(await enrichCvWithCrossref(cv, none, notFromCrossref)).toBe(cv);
+  });
+
+  it("keeps a publisher and volume Crossref filled in for a work without a journal", async () => {
+    const doi = "10.1234/book";
+    const before = pub("W1", csl({ DOI: doi, publisher: "A Press", volume: "3" }));
+    const previous = makeCv([{ ...before, meta: { ...before.meta, enriched: true } }]);
+    const cv = makeCv([pub("W1", csl({ DOI: doi }))]);
+    const silent = await enrichCvWithCrossref(cv, crossref({}, [doi]), previous);
+    expect(silent.sections[0]!.items[0]!.csl).toMatchObject({ publisher: "A Press", volume: "3" });
+  });
+
   it("caps the number of Crossref lookups per call", async () => {
     // 60 gap-having works, but only the first 50 should be looked up.
     const items = Array.from({ length: 60 }, (_, n) =>

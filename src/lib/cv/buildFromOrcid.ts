@@ -483,7 +483,7 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
 
   // Crossref: fill bibliographic gaps (journal, volume/issue, pages) on works
   // that have a DOI but incomplete OpenAlex metadata. Bounded + fails soft.
-  cv = await timed("enrich.crossref", enrichCvWithCrossref(cv, crossref));
+  cv = await timed("enrich.crossref", enrichCvWithCrossref(cv, crossref, previous));
 
   // Crossref: fill MISSING abstracts (OpenAlex carries none for many works), so the
   // public page's expandable abstract appears on more entries. Bounded + fails soft;
@@ -518,7 +518,7 @@ export async function buildCvFromOrcid(input: BuildCvInput): Promise<SyncResult>
   // Upgrade duplicate hints with Crossref's publisher-asserted preprint↔published
   // relationships (the build already ran the identifier + heuristic tiers). The
   // lookup is targeted at ambiguous pairs only and fails soft.
-  cv = await timed("enrich.duplicates", annotateDuplicatesWithRelations(cv, crossref));
+  cv = await timed("enrich.duplicates", annotateDuplicatesWithRelations(cv, crossref, previous));
 
   // Wikidata is an OWNER-LEVEL identity enrichment (sameAs links for the public
   // page's schema.org graph), not a CV item — store it on the owner and record
