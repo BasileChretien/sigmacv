@@ -6,7 +6,7 @@
 # ordered so it cannot be applied, or missing the tables that matter. The only
 # proof is restoring it.
 #
-# Restores the newest `clickhouse-*.tar.gz` into a THROWAWAY database, compares row
+# Restores the newest `clickhouse-*.tar.gz.age` into a THROWAWAY database, compares row
 # counts against the manifest recorded at dump time, then drops the scratch copy.
 # The live database is never written to — only read, and only for the count of
 # tables. Run it from cron on the server:
@@ -17,9 +17,14 @@
 # stale/undersized. HEARTBEAT_URL is pinged only on success, so a failing check and
 # a check that has stopped running both alert.
 set -euo pipefail
+export PATH="${BACKUP_PATH:-$PATH}"
+
+# shellcheck source=scripts/lib/backup-crypt.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/backup-crypt.sh"
+limit_run "$@"
 
 BACKUP_DIR="${BACKUP_DIR:-/root/sigmacv-backups}"
-BACKUP_GLOB="${BACKUP_GLOB:-clickhouse-*.tar.gz}"
+BACKUP_GLOB="${BACKUP_GLOB:-clickhouse-*.tar.gz.age}"
 MAX_AGE_HOURS="${MAX_AGE_HOURS:-36}"
 MIN_SIZE_BYTES="${MIN_SIZE_BYTES:-50000}"
 CH_SERVICE="${CH_SERVICE:-plausible_events_db}"
@@ -43,7 +48,11 @@ cleanup() {
   [ -n "$WORK" ] && rm -rf "$WORK"
   return 0
 }
+# Before the trap: a run that gives up waiting must not drop the scratch database
+# of the check it was waiting for.
+crypt_lock
 trap cleanup EXIT
+
 
 ch() { docker compose exec -T "$CH_SERVICE" clickhouse-client -q "$1"; }
 
@@ -64,8 +73,13 @@ note "size: $size bytes"
 [ "$size" -ge "$MIN_SIZE_BYTES" ] || fail "artefact is only $size bytes — almost certainly truncated"
 
 # --- 2. Unpack ----------------------------------------------------------------
-WORK="$(mktemp -d)"
-tar -xzf "$LATEST" -C "$WORK" || fail "could not unpack $LATEST"
+# The stored file is encrypted to the maintainer, whose private key is not on this
+# server. What opens it here is the one-time key its dump left in RAM.
+KEY="$(crypt_key_path "$LATEST")"
+[ -s "$KEY" ] || fail "no one-time key for $LATEST: it has already been verified, or the server restarted since the dump. Make a new one with ./scripts/clickhouse-backup.sh, then run this again"
+# In RAM too: this is the traffic history in the clear.
+WORK="$(mktemp -d "$BACKUP_RUN_DIR/verify.XXXXXX")"
+age -d -i "$KEY" "$LATEST" | tar -xz -C "$WORK" || fail "could not unpack $LATEST"
 [ -s "$WORK/schema.sql" ] || fail "artefact has no schema.sql"
 [ -s "$WORK/manifest.tsv" ] || fail "artefact has no manifest.tsv"
 note "unpacked: $(wc -l <"$WORK/manifest.tsv") table(s) in the manifest, $(find "$WORK/data" -name '*.native' | wc -l) data file(s)"
@@ -129,6 +143,8 @@ manifest_tables="$(wc -l <"$WORK/manifest.tsv" | tr -d '[:space:]')"
 note "tables: live=$live_tables manifest=$manifest_tables"
 [ "$manifest_tables" -eq "$live_tables" ] || fail "manifest covers $manifest_tables tables but production has $live_tables — the dump is incomplete"
 
+# Nothing on this server opens the file from here on.
+rm -f "${KEY:?}"
 echo "OK: $LATEST restores cleanly and matches the manifest."
 
 if [ -n "$HEARTBEAT_URL" ]; then
