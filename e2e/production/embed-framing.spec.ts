@@ -23,10 +23,16 @@ const APP = "https://app.e2e.test";
 const HTTPS_HOST = "https://lab.e2e.test";
 const HTTP_HOST = "http://plain.e2e.test";
 
-/** Open a page at `host` that frames `path` of the app; collect what the console says. */
+/**
+ * Open a page at `host` that frames `path` of the app; collect the framed addresses
+ * the browser refused to show. (Its console message says so too, but Chromium has
+ * already reworded that once.)
+ */
 async function frame(page: Page, host: string, path: string): Promise<string[]> {
-  const messages: string[] = [];
-  page.on("console", (m) => messages.push(m.text()));
+  const blocked: string[] = [];
+  page.on("requestfailed", (r) => {
+    if (r.failure()?.errorText === "net::ERR_BLOCKED_BY_RESPONSE") blocked.push(r.url());
+  });
   await page.route(`${APP}/**`, async (route) => {
     const url = new URL(route.request().url());
     const response = await route.fetch({ url: `${BASE_URL}${url.pathname}${url.search}` });
@@ -39,32 +45,30 @@ async function frame(page: Page, host: string, path: string): Promise<string[]> 
     }),
   );
   await page.goto(`${host}/`);
-  return messages;
+  return blocked;
 }
 
-const refused = (messages: string[]) => messages.some((m) => /Refused to (display|frame)/.test(m));
-
 test("an https site can show the embed route", async ({ page }) => {
-  const messages = await frame(page, HTTPS_HOST, "/p/x/embed");
+  const blocked = await frame(page, HTTPS_HOST, "/p/x/embed");
   await expect(page.frameLocator("#f").locator("body")).toContainText(
     "This content is not available.",
   );
-  expect(refused(messages)).toBe(false);
+  expect(blocked).toEqual([]);
 });
 
 test("an http page cannot show the embed route", async ({ page }) => {
-  const messages = await frame(page, HTTP_HOST, "/p/x/embed");
-  await expect.poll(() => refused(messages)).toBe(true);
+  const blocked = await frame(page, HTTP_HOST, "/p/x/embed");
+  await expect.poll(() => blocked).toEqual([`${APP}/p/x/embed`]);
 });
 
 test("no other site can show a public CV page", async ({ page }) => {
-  const messages = await frame(page, HTTPS_HOST, "/p/Not_A_Slug");
-  await expect.poll(() => refused(messages)).toBe(true);
+  const blocked = await frame(page, HTTPS_HOST, "/p/Not_A_Slug");
+  await expect.poll(() => blocked).toEqual([`${APP}/p/Not_A_Slug`]);
 });
 
 test("no other site can show the rest of SigmaCV", async ({ page }) => {
-  const messages = await frame(page, HTTPS_HOST, "/about");
-  await expect.poll(() => refused(messages)).toBe(true);
+  const blocked = await frame(page, HTTPS_HOST, "/about");
+  await expect.poll(() => blocked).toEqual([`${APP}/about`]);
 });
 
 test("the headers that decide it", async ({ request }) => {
