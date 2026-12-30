@@ -3,7 +3,7 @@
 # Chromium), so there is no separate render-worker service yet.
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-sigmacv}
@@ -64,6 +64,7 @@ services:
       ORCID_CLIENT_SECRET: ${ORCID_CLIENT_SECRET}
       ORCID_ENVIRONMENT: ${ORCID_ENVIRONMENT:-sandbox}
       OPENALEX_MAILTO: ${OPENALEX_MAILTO}
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
       RESYNC_SECRET: ${RESYNC_SECRET:-}
       # SMTP for the opt-in re-sync digest emails (and, only with the explicit
       # flag below, magic-link sign-in). Leave blank to keep mail dormant.
@@ -95,6 +96,9 @@ services:
       SEARCH_MAX_PER_IP: ${SEARCH_MAX_PER_IP:-}
       SEARCH_MAX_GLOBAL_PER_MINUTE: ${SEARCH_MAX_GLOBAL_PER_MINUTE:-}
       SEARCH_MAX_GLOBAL_PER_HOUR: ${SEARCH_MAX_GLOBAL_PER_HOUR:-}
+      # Research study 2026-0310: "true" opens the Research participation panel.
+      # Logging still needs each person's own consent there. Blank = off.
+      RESEARCH_LOGGING_ENABLED: ${RESEARCH_LOGGING_ENABLED:-}
       NODE_ENV: "production"
     expose:
       - "3000"
@@ -116,7 +120,7 @@ services:
   # secret-guarded endpoint. Disabled gracefully if RESYNC_SECRET is unset
   # (the endpoint returns 503 and curl's failure is swallowed).
   resync-cron:
-    image: curlimages/curl:8.22.0
+    image: curlimages/curl:8.24.0
     restart: unless-stopped
     depends_on:
       - app
@@ -132,7 +136,7 @@ services:
   # digestSentAt — so a container restart can never starve the schedule. No-op
   # when RESYNC_SECRET or SMTP (EMAIL_SERVER/EMAIL_FROM) is unset.
   digest-cron:
-    image: curlimages/curl:8.22.0
+    image: curlimages/curl:8.24.0
     restart: unless-stopped
     depends_on:
       - app
@@ -152,7 +156,7 @@ services:
 
   # Plausible's own config DB (separate from the SigmaCV Postgres).
   plausible_db:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine
     restart: unless-stopped
     profiles: ["analytics"]
     environment:
@@ -200,7 +204,7 @@ services:
   # the app's own DATABASE_URL. Dashboard guarded by Plausible's own login; the
   # tracking endpoints (/js/script.js, /api/event) are intentionally public.
   plausible:
-    image: ghcr.io/plausible/community-edition:v3.2.1
+    image: ghcr.io/plausible/community-edition:v3.2.2
     restart: unless-stopped
     profiles: ["analytics"]
     command: sh -c "/entrypoint.sh db createdb && /entrypoint.sh db migrate && /entrypoint.sh run"
@@ -236,7 +240,7 @@ services:
 
   # Metabase's own config DB (dashboards/questions live here — NOT analytics data).
   metabase_db:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine
     restart: unless-stopped
     profiles: ["analytics"]
     environment:
@@ -260,7 +264,7 @@ services:
   # Metabase BI. Connect it (in its UI) to the SigmaCV DB using the READ-ONLY
   # role `metabase_ro` (host: postgres, db: sigmacv) — see docs/ANALYTICS.md.
   metabase:
-    image: metabase/metabase:v0.63.19.1
+    image: metabase/metabase:v0.66.3.1
     restart: unless-stopped
     profiles: ["analytics"]
     depends_on:
@@ -291,7 +295,7 @@ services:
       - "3000"
 
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine
     restart: unless-stopped
     depends_on:
       - app
@@ -302,6 +306,9 @@ services:
       # Set SITE_ADDRESS to your domain (e.g. cv.example.org) for automatic TLS,
       # or leave as :80 for local/plain HTTP.
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+      # Optional: www.<your domain>, redirected to SITE_ADDRESS, which must then be a
+      # plain domain. Internal-only port (dormant) until set.
+      WWW_ADDRESS: ${WWW_ADDRESS:-:8084}
       # Analytics subdomains — the Caddyfile reads these from the container env.
       # Default to internal-only ports so the blocks stay dormant until you set
       # real hostnames in .env (then Caddy auto-issues their TLS certs).

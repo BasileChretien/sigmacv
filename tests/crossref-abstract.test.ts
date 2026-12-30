@@ -1,22 +1,9 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { crossrefAbstractText, fetchCrossrefAbstract } from "@/lib/crossref/client";
+import { describe, expect, it } from "vitest";
+import { abstractOf, crossrefAbstractText } from "@/lib/crossref/record";
 import { buildCanonicalCv } from "@/lib/canonical/build";
 import type { CanonicalCv } from "@/lib/canonical/schema";
 import type { ResolvedAuthor } from "@/lib/openalex/resolveAuthor";
 import type { OpenAlexWork } from "@/lib/openalex/types";
-
-function res(body: string, init?: { status?: number }): Response {
-  const status = init?.status ?? 200;
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    headers: new Headers(),
-    text: async () => body,
-  } as unknown as Response;
-}
-
-const MAILTO = "ci@example.org";
-afterEach(() => vi.unstubAllGlobals());
 
 describe("crossrefAbstractText", () => {
   it("strips JATS tags and a leading Abstract heading", () => {
@@ -42,39 +29,15 @@ describe("crossrefAbstractText", () => {
   });
 });
 
-describe("fetchCrossrefAbstract", () => {
-  it("fetches and reduces the JATS abstract via select=abstract", async () => {
-    const fetchMock = vi.fn(async (_url: URL | string) =>
-      res(JSON.stringify({ message: { abstract: "<jats:p>Hi there.</jats:p>" } })),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    expect(await fetchCrossrefAbstract("10.1000/abc", MAILTO)).toBe("Hi there.");
-    const url = String(fetchMock.mock.calls[0]?.[0]);
-    expect(url).toContain("select=abstract");
-    expect(url).toContain("mailto=ci%40example.org");
+describe("abstractOf", () => {
+  it("reduces the record's JATS abstract", () => {
+    expect(abstractOf({ abstract: "<jats:p>Hi there.</jats:p>" })).toBe("Hi there.");
   });
 
-  it("returns null when there is no abstract", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => res(JSON.stringify({ message: {} }))),
-    );
-    expect(await fetchCrossrefAbstract("10.1000/abc", MAILTO)).toBeNull();
-  });
-
-  it("returns null for a malformed DOI without fetching", async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
-    expect(await fetchCrossrefAbstract("not-a-doi", MAILTO)).toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("fails soft on a non-OK response", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => res("", { status: 500 })),
-    );
-    expect(await fetchCrossrefAbstract("10.1000/abc", MAILTO)).toBeNull();
+  it("is null when there is no usable abstract", () => {
+    for (const work of [{}, { abstract: 4 }, { abstract: "<jats:p> </jats:p>" }]) {
+      expect(abstractOf(work)).toBeNull();
+    }
   });
 });
 

@@ -90,6 +90,33 @@ describe("publicPageCache", () => {
       await dedupePublicRender("dup2", render);
       expect(calls).toBe(2);
     });
+
+    it("tells a render that the page was unpublished meanwhile", async () => {
+      let finish = () => {};
+      const waiting = new Promise<void>((r) => (finish = r));
+      const seen: boolean[] = [];
+      const old = dedupePublicRender("gone", async (isCurrent) => {
+        seen.push(isCurrent());
+        await waiting;
+        seen.push(isCurrent());
+        return { html: "old", indexable: false };
+      });
+      await Promise.resolve();
+      invalidatePublicPage("gone");
+      // A later request gets its own render, which the old one must not disturb.
+      let finishNew = () => {};
+      const waitingNew = new Promise<void>((r) => (finishNew = r));
+      const fresh = dedupePublicRender("gone", async (isCurrent) => {
+        await waitingNew;
+        seen.push(isCurrent());
+        return { html: "new", indexable: false };
+      });
+      finish();
+      expect((await old).html).toBe("old");
+      finishNew();
+      expect((await fresh).html).toBe("new");
+      expect(seen).toEqual([true, false, true]);
+    });
   });
 
   describe("OG image cache", () => {

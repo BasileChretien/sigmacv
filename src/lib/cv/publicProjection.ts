@@ -126,6 +126,7 @@ export function stripInternalItemSignals(it: CvItem, hideSuperviseeName = false)
       topic: undefined,
       workInstitutions: undefined,
       matchBasis: undefined,
+      replaces: undefined,
       claimed: undefined,
       refCount: undefined,
       selfRefs: undefined,
@@ -270,6 +271,7 @@ export function projectCvForPreview(cv: CanonicalCv): CanonicalCv {
         ...it,
         meta: {
           ...it.meta,
+          replaces: undefined,
           coauthorOrcids: undefined,
           refCount: undefined,
           selfRefs: undefined,

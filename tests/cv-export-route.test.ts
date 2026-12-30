@@ -28,6 +28,7 @@ vi.mock("@/lib/render", () => ({ getRenderer: mocks.getRenderer }));
 
 import { GET } from "@/app/api/cv/export/[format]/route";
 import { buildCanonicalCv } from "@/lib/canonical/build";
+import { CitationsBusyError } from "@/lib/citeproc/warm";
 import type { CanonicalCv } from "@/lib/canonical/schema";
 import type { OpenAlexWork } from "@/lib/openalex/types";
 import worksFixture from "./fixtures/openalex-works.json";
@@ -138,5 +139,17 @@ describe("GET /api/cv/export/json (the owner's own canonical document)", () => {
   it("404s when the account has no CV yet", async () => {
     mocks.getCvForUser.mockResolvedValue(null);
     expect((await get("json")).status).toBe(404);
+  });
+});
+
+describe("GET /api/cv/export/[format] when a render fails", () => {
+  it("asks to try again when too many citations are waiting, and only then", async () => {
+    const render = vi.fn().mockRejectedValueOnce(new CitationsBusyError());
+    mocks.getRenderer.mockResolvedValue({ render });
+    const busy = await get("docx");
+    expect(busy.status).toBe(503);
+    expect(busy.headers.get("Retry-After")).toBe("30");
+    render.mockRejectedValueOnce(new Error("boom"));
+    expect((await get("docx")).status).toBe(500);
   });
 });

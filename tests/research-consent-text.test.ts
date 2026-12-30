@@ -90,7 +90,7 @@ describe("the consent text", () => {
       "Taking part is voluntary. If you say no, nothing changes in SigmaCV.",
       "If you agree, your “mine / not mine” decisions and your CV choices are used for research, together with the public publication data of you and your co-authors.",
       "Before analysis, your name, email and ORCID iD are replaced with a research number. Results never identify anyone.",
-      "You can stop at any time; your research data is then deleted (except results already published).",
+      "You can stop at any time; your research data is then deleted, although it may not be possible to remove it from results already aggregated or published.",
     ]);
     expect(en.agreeSecondary).toBe(
       "(Optional) I also agree to future related research, subject to separate ethics approval.",
@@ -107,7 +107,7 @@ describe("the consent text", () => {
       "参加は任意です。参加しなくても SigmaCV の利用は何も変わりません。",
       "ご同意いただくと、「自分のもの／自分のものでない」の判定とCVの構成の選択が、あなた及び共著者の公開書誌情報とともに研究に用いられます。",
       "解析前に、氏名・メール・ORCID は研究番号に置き換えます。研究結果で個人が特定されることはありません。",
-      "いつでも参加をやめることができ、その場合は研究用データを削除します（既に公表した結果を除く）。",
+      "いつでも参加をやめることができ、その場合は研究用データを削除します。ただし、既に集計・公表された結果からは取り除けない場合があります。",
     ]);
     expect(ja.agreeRequired).toBe(
       "私は18歳以上であり、説明を読み理解しました。私の業績判定・CV作成の記録を本研究（研究A・研究B）に用いることに同意します。",

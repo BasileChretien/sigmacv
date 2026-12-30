@@ -108,10 +108,10 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "One source is not live. Editorial roles come from Open Editors Plus, a dataset read from the journals' own websites; the edition SigmaCV uses was collected around {date}, and a new one is loaded about once a year. An editorial role that began since then will not show, and one that ended will still show, until the next edition. You can add or hide a role yourself at any time.",
     logHeading: "What we log",
     logBody:
-      "By default, nothing about how you use the app. Optional, consent-gated research logging (for studies on author disambiguation and CV composition) stays switched off until an ethics/IRB protocol is in place, and only records anything after you explicitly opt in. Site analytics are cookieless, first-party and aggregate-only — they never profile individuals.",
+      "By default, nothing about how you use the app. Research logging is optional: it serves a study on author disambiguation and CV composition approved by an ethics board (IRB), and it only records anything after you explicitly opt in. Site analytics are cookieless, first-party and aggregate-only — they never profile individuals.",
     controlHeading: "Your control",
     controlBody:
-      "You choose what is published, field by field. You can export all your data at any time, and deleting your account removes it. Display choices (what to show, what to hide as “not mine”) are yours and stay local to your CV.",
+      "You choose what is published, field by field. You can export all your data at any time, and deleting your account removes it. Display choices (what to show, what to hide as “not mine”) are yours and stay local to your CV, unless you take part in the research study: they are then also recorded for it.",
     more: "Read the full privacy policy and the standards we follow, or inspect the source on GitHub:",
     navLabel: "Transparency",
     backLink: "← Back to SigmaCV",
@@ -159,10 +159,10 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "有一个来源不是实时的。编辑角色来自 Open Editors Plus，这是一个从各期刊网站采集的数据集；SigmaCV 目前使用的版本采集于{date}前后，大约每年载入一次新版本。此后开始的编辑角色要到下一版才会出现，此后结束的则会继续显示到下一版。你随时可以自行添加或隐藏某个角色。",
     logHeading: "我们记录什么",
     logBody:
-      "默认情况下，关于你如何使用应用的内容一概不记录。可选的、需经同意的研究记录（用于作者消歧和简历构成的研究）在伦理／IRB 方案到位之前一直处于关闭状态，并且只有在你明确选择加入之后才会记录任何内容。站点分析是无 Cookie 的、第一方的，且仅为聚合数据——它们绝不会对个人进行画像。",
+      "默认情况下，关于你如何使用应用的内容一概不记录。研究记录是可选的：它用于一项已获伦理委员会（IRB）批准的作者消歧和简历构成研究，并且只有在你明确选择加入之后才会记录任何内容。站点分析是无 Cookie 的、第一方的，且仅为聚合数据——它们绝不会对个人进行画像。",
     controlHeading: "你的掌控",
     controlBody:
-      "你逐字段地选择发布哪些内容。你可以随时导出你的全部数据，删除账户即可移除它。显示选择（显示什么、将什么隐藏为“非我所有”）由你决定，并仅保留在你的简历本地。",
+      "你逐字段地选择发布哪些内容。你可以随时导出你的全部数据，删除账户即可移除它。显示选择（显示什么、将什么隐藏为“非我所有”）由你决定，并仅保留在你的简历本地；如果你参与研究，它们也会为该研究被记录。",
     more: "阅读完整的隐私政策和我们所遵循的标准，或在 GitHub 上查看源代码：",
     navLabel: "透明度",
     backLink: "← 返回 SigmaCV",
@@ -217,10 +217,10 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "Una fuente no es en tiempo real. Las funciones editoriales proceden de Open Editors Plus, un conjunto de datos recogido de los sitios web de las propias revistas; la edición que usa SigmaCV se recogió hacia {date}, y se carga una nueva aproximadamente una vez al año. Una función editorial que haya empezado desde entonces no aparecerá, y una que haya terminado seguirá apareciendo, hasta la siguiente edición. Puedes añadir u ocultar una función tú mismo en cualquier momento.",
     logHeading: "Qué registramos",
     logBody:
-      "Por defecto, nada sobre cómo usas la aplicación. El registro de investigación opcional y sujeto a consentimiento (para estudios sobre desambiguación de autores y composición de CV) permanece desactivado hasta que exista un protocolo ético/IRB, y solo registra algo después de que lo aceptes explícitamente. La analítica del sitio es sin cookies, de origen propio y solo agregada: nunca perfila a personas.",
+      "Por defecto, nada sobre cómo usas la aplicación. El registro de investigación es opcional: sirve a un estudio sobre desambiguación de autores y composición de CV aprobado por un comité de ética (IRB), y solo registra algo después de que lo aceptes explícitamente. La analítica del sitio es sin cookies, de origen propio y solo agregada: nunca perfila a personas.",
     controlHeading: "Tu control",
     controlBody:
-      "Tú eliges qué se publica, campo por campo. Puedes exportar todos tus datos en cualquier momento, y eliminar tu cuenta los borra. Las opciones de visualización (qué mostrar, qué ocultar como «no es mío») son tuyas y permanecen locales en tu CV.",
+      "Tú eliges qué se publica, campo por campo. Puedes exportar todos tus datos en cualquier momento, y eliminar tu cuenta los borra. Las opciones de visualización (qué mostrar, qué ocultar como «no es mío») son tuyas y permanecen locales en tu CV, salvo que participes en el estudio de investigación: en ese caso también se registran para él.",
     more: "Lee la política de privacidad completa y las normas que seguimos, o inspecciona el código fuente en GitHub:",
     navLabel: "Transparencia",
     backLink: "← Volver a SigmaCV",
@@ -274,10 +274,10 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "Une source n'est pas en temps réel. Les rôles éditoriaux proviennent d'Open Editors Plus, un jeu de données relevé sur les sites des revues elles-mêmes ; l'édition utilisée par SigmaCV a été collectée vers {date}, et une nouvelle est chargée environ une fois par an. Un rôle éditorial commencé depuis n'apparaîtra pas, et un rôle terminé restera affiché, jusqu'à l'édition suivante. Vous pouvez à tout moment ajouter ou masquer un rôle vous-même.",
     logHeading: "Ce que nous enregistrons",
     logBody:
-      "Par défaut, rien sur la façon dont vous utilisez l'application. La journalisation de recherche facultative et soumise au consentement (pour des études sur la désambiguïsation des auteurs et la composition des CV) reste désactivée tant qu'un protocole éthique/IRB n'est pas en place, et n'enregistre quoi que ce soit qu'après votre accord explicite. Les statistiques du site sont sans cookies, propriétaires et uniquement agrégées — elles ne profilent jamais les individus.",
+      "Par défaut, rien sur la façon dont vous utilisez l'application. La journalisation de recherche est facultative : elle sert à une étude sur la désambiguïsation des auteurs et la composition des CV, approuvée par un comité d'éthique (IRB), et n'enregistre quoi que ce soit qu'après votre accord explicite. Les statistiques du site sont sans cookies, propriétaires et uniquement agrégées — elles ne profilent jamais les individus.",
     controlHeading: "Votre contrôle",
     controlBody:
-      "Vous choisissez ce qui est publié, champ par champ. Vous pouvez exporter toutes vos données à tout moment, et supprimer votre compte les efface. Les choix d'affichage (ce qu'il faut montrer, ce qu'il faut masquer comme « pas à moi ») vous appartiennent et restent locaux à votre CV.",
+      "Vous choisissez ce qui est publié, champ par champ. Vous pouvez exporter toutes vos données à tout moment, et supprimer votre compte les efface. Les choix d'affichage (ce qu'il faut montrer, ce qu'il faut masquer comme « pas à moi ») vous appartiennent et restent locaux à votre CV, sauf si vous participez à l'étude de recherche : ils sont alors aussi enregistrés pour elle.",
     more: "Lisez la politique de confidentialité complète et les normes que nous suivons, ou inspectez le code source sur GitHub :",
     navLabel: "Transparence",
     backLink: "← Retour à SigmaCV",
@@ -331,10 +331,10 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "Eine Quelle ist nicht live. Redaktionelle Rollen stammen aus Open Editors Plus, einem Datensatz, der direkt den Websites der Zeitschriften entnommen wird; die von SigmaCV verwendete Fassung wurde etwa im {date} erhoben, und ungefähr einmal im Jahr wird eine neue geladen. Eine redaktionelle Rolle, die seither begonnen hat, erscheint erst mit der nächsten Fassung, und eine, die geendet hat, wird bis dahin weiter angezeigt. Du kannst eine Rolle jederzeit selbst hinzufügen oder ausblenden.",
     logHeading: "Was wir protokollieren",
     logBody:
-      "Standardmäßig nichts darüber, wie du die App nutzt. Die optionale, einwilligungsgebundene Forschungsprotokollierung (für Studien zur Autoren-Disambiguierung und zur Zusammenstellung von Lebensläufen) bleibt ausgeschaltet, bis ein Ethik-/IRB-Protokoll vorliegt, und zeichnet erst nach deiner ausdrücklichen Zustimmung etwas auf. Die Website-Analyse ist cookielos, eigenbetrieben und ausschließlich aggregiert – sie erstellt nie Profile von Einzelpersonen.",
+      "Standardmäßig nichts darüber, wie du die App nutzt. Die Forschungsprotokollierung ist optional: Sie dient einer von einer Ethikkommission (IRB) genehmigten Studie zur Autoren-Disambiguierung und zur Zusammenstellung von Lebensläufen und zeichnet erst nach deiner ausdrücklichen Zustimmung etwas auf. Die Website-Analyse ist cookielos, eigenbetrieben und ausschließlich aggregiert – sie erstellt nie Profile von Einzelpersonen.",
     controlHeading: "Deine Kontrolle",
     controlBody:
-      "Du entscheidest Feld für Feld, was veröffentlicht wird. Du kannst all deine Daten jederzeit exportieren, und das Löschen deines Kontos entfernt sie. Anzeige-Entscheidungen (was angezeigt wird, was als „nicht von mir“ verborgen wird) gehören dir und bleiben lokal in deinem Lebenslauf.",
+      "Du entscheidest Feld für Feld, was veröffentlicht wird. Du kannst all deine Daten jederzeit exportieren, und das Löschen deines Kontos entfernt sie. Anzeige-Entscheidungen (was angezeigt wird, was als „nicht von mir“ verborgen wird) gehören dir und bleiben lokal in deinem Lebenslauf, es sei denn, du nimmst an der Forschungsstudie teil: Dann werden sie auch dafür aufgezeichnet.",
     more: "Lies die vollständige Datenschutzerklärung und die Standards, die wir befolgen, oder sieh dir den Quellcode auf GitHub an:",
     navLabel: "Transparenz",
     backLink: "← Zurück zu SigmaCV",
@@ -385,10 +385,10 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "情報源のうち1つはリアルタイムではありません。編集者としての役割は Open Editors Plus に基づいています。これは各ジャーナルのウェブサイトから収集されたデータセットです。SigmaCV が現在使っている版は{date}頃に収集されたもので、およそ年1回、新しい版に入れ替えます。それ以降に始まった役割は、次の版まで表示されません。終了した役割は、次の版まで表示されたままになります。役割はいつでも自分で追加したり非表示にしたりできます。",
     logHeading: "私たちが記録するもの",
     logBody:
-      "既定では、あなたのアプリの使い方については何も記録しません。任意で同意が必要な研究ログ（著者の名寄せと CV 構成に関する研究のため）は、倫理／IRB の手続きが整うまでオフのままであり、あなたが明示的に同意した後にのみ記録します。サイトの分析は Cookie を使わず、ファーストパーティで集計のみ——個人をプロファイリングすることは決してありません。",
+      "既定では、あなたのアプリの使い方については何も記録しません。研究ログは任意です。倫理審査委員会（IRB）の承認を受けた、著者の名寄せと CV 構成に関する研究のためのもので、あなたが明示的に同意した後にのみ記録します。サイトの分析は Cookie を使わず、ファーストパーティで集計のみ——個人をプロファイリングすることは決してありません。",
     controlHeading: "あなたの管理",
     controlBody:
-      "何を公開するかをフィールドごとに選べます。いつでも全データをエクスポートでき、アカウントを削除すればデータも削除されます。表示の選択（何を表示し、何を「自分のものではない」として非表示にするか）はあなたのもので、あなたの CV 内にローカルに保持されます。",
+      "何を公開するかをフィールドごとに選べます。いつでも全データをエクスポートでき、アカウントを削除すればデータも削除されます。表示の選択（何を表示し、何を「自分のものではない」として非表示にするか）はあなたのもので、あなたの CV 内にローカルに保持されます。ただし、研究に参加した場合は、研究のためにも記録されます。",
     more: "完全なプライバシーポリシーと私たちが従う基準をお読みいただくか、GitHub でソースコードをご確認ください：",
     navLabel: "透明性",
     backLink: "← SigmaCV に戻る",
@@ -443,10 +443,10 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "Uma fonte não é em tempo real. As funções editoriais vêm do Open Editors Plus, um conjunto de dados coletado nos sites dos próprios periódicos; a edição usada pelo SigmaCV foi coletada por volta de {date}, e uma nova é carregada cerca de uma vez por ano. Uma função editorial iniciada desde então não aparecerá, e uma encerrada continuará aparecendo, até a edição seguinte. Você pode adicionar ou ocultar uma função por conta própria a qualquer momento.",
     logHeading: "O que registramos",
     logBody:
-      "Por padrão, nada sobre como você usa o aplicativo. O registro de pesquisa opcional e sujeito a consentimento (para estudos sobre desambiguação de autores e composição de currículos) permanece desligado até que exista um protocolo ético/IRB e só registra algo depois que você optar explicitamente por participar. A análise do site é sem cookies, de origem própria e apenas agregada — nunca cria perfis de indivíduos.",
+      "Por padrão, nada sobre como você usa o aplicativo. O registro de pesquisa é opcional: serve a um estudo sobre desambiguação de autores e composição de currículos aprovado por um comitê de ética (IRB) e só registra algo depois que você optar explicitamente por participar. A análise do site é sem cookies, de origem própria e apenas agregada — nunca cria perfis de indivíduos.",
     controlHeading: "Seu controle",
     controlBody:
-      "Você escolhe o que é publicado, campo por campo. Pode exportar todos os seus dados a qualquer momento, e excluir sua conta os remove. As escolhas de exibição (o que mostrar, o que ocultar como «não é meu») são suas e permanecem locais ao seu currículo.",
+      "Você escolhe o que é publicado, campo por campo. Pode exportar todos os seus dados a qualquer momento, e excluir sua conta os remove. As escolhas de exibição (o que mostrar, o que ocultar como «não é meu») são suas e permanecem locais ao seu currículo, a menos que você participe do estudo de pesquisa: nesse caso, também são registradas para ele.",
     more: "Leia a política de privacidade completa e os padrões que seguimos, ou inspecione o código-fonte no GitHub:",
     navLabel: "Transparência",
     backLink: "← Voltar ao SigmaCV",
@@ -499,10 +499,10 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "Una fonte non è in tempo reale. I ruoli editoriali provengono da Open Editors Plus, un dataset ricavato dai siti delle riviste stesse; l'edizione usata da SigmaCV è stata raccolta intorno al mese di {date}, e ne viene caricata una nuova circa una volta all'anno. Un ruolo editoriale iniziato da allora non comparirà, e uno concluso continuerà a comparire, fino all'edizione successiva. Puoi aggiungere o nascondere un ruolo tu stesso in qualsiasi momento.",
     logHeading: "Cosa registriamo",
     logBody:
-      "Per impostazione predefinita, nulla su come usi l'applicazione. La registrazione a fini di ricerca, facoltativa e soggetta a consenso (per studi sulla disambiguazione degli autori e sulla composizione dei CV), resta disattivata finché non esiste un protocollo etico/IRB e registra qualcosa solo dopo che hai aderito esplicitamente. Le statistiche del sito sono senza cookie, di prima parte e solo aggregate — non profilano mai le persone.",
+      "Per impostazione predefinita, nulla su come usi l'applicazione. La registrazione a fini di ricerca è facoltativa: serve a uno studio sulla disambiguazione degli autori e sulla composizione dei CV approvato da un comitato etico (IRB) e registra qualcosa solo dopo che hai aderito esplicitamente. Le statistiche del sito sono senza cookie, di prima parte e solo aggregate — non profilano mai le persone.",
     controlHeading: "Il tuo controllo",
     controlBody:
-      "Scegli cosa viene pubblicato, campo per campo. Puoi esportare tutti i tuoi dati in qualsiasi momento, e l'eliminazione del tuo account li rimuove. Le scelte di visualizzazione (cosa mostrare, cosa nascondere come «non è mio») sono tue e restano locali al tuo CV.",
+      "Scegli cosa viene pubblicato, campo per campo. Puoi esportare tutti i tuoi dati in qualsiasi momento, e l'eliminazione del tuo account li rimuove. Le scelte di visualizzazione (cosa mostrare, cosa nascondere come «non è mio») sono tue e restano locali al tuo CV, a meno che tu non partecipi allo studio di ricerca: in tal caso sono registrate anche per lo studio.",
     more: "Leggi l'informativa sulla privacy completa e gli standard che seguiamo, oppure ispeziona il codice sorgente su GitHub:",
     navLabel: "Trasparenza",
     backLink: "← Torna a SigmaCV",
@@ -553,10 +553,10 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "실시간이 아닌 출처가 하나 있습니다. 편집 역할은 각 학술지 웹사이트에서 수집한 데이터셋인 Open Editors Plus에서 가져옵니다. SigmaCV가 사용하는 판은 {date} 무렵에 수집되었으며, 약 1년에 한 번 새 판으로 교체됩니다. 그 이후에 시작된 편집 역할은 다음 판까지 표시되지 않고, 종료된 역할은 다음 판까지 그대로 표시됩니다. 역할은 언제든지 직접 추가하거나 숨길 수 있습니다.",
     logHeading: "우리가 기록하는 것",
     logBody:
-      "기본적으로, 당신이 앱을 어떻게 사용하는지에 대해서는 아무것도 기록하지 않습니다. 선택적이고 동의가 필요한 연구 기록(저자 식별 모호성 해소 및 CV 구성에 관한 연구를 위한)은 윤리/IRB 프로토콜이 마련될 때까지 꺼져 있으며, 당신이 명시적으로 동의한 후에만 무언가를 기록합니다. 사이트 분석은 쿠키를 사용하지 않고, 자체적이며, 집계 전용입니다 — 결코 개인을 프로파일링하지 않습니다.",
+      "기본적으로, 당신이 앱을 어떻게 사용하는지에 대해서는 아무것도 기록하지 않습니다. 연구 기록은 선택 사항입니다. 윤리위원회(IRB)의 승인을 받은 저자 식별 모호성 해소 및 CV 구성에 관한 연구를 위한 것이며, 당신이 명시적으로 동의한 후에만 무언가를 기록합니다. 사이트 분석은 쿠키를 사용하지 않고, 자체적이며, 집계 전용입니다 — 결코 개인을 프로파일링하지 않습니다.",
     controlHeading: "당신의 통제권",
     controlBody:
-      "무엇을 게시할지 항목별로 선택합니다. 언제든지 모든 데이터를 내보낼 수 있으며, 계정을 삭제하면 데이터도 제거됩니다. 표시 선택(무엇을 보이고, 무엇을 '내 것이 아님'으로 숨길지)은 당신의 것이며 당신의 CV에 로컬로 유지됩니다.",
+      "무엇을 게시할지 항목별로 선택합니다. 언제든지 모든 데이터를 내보낼 수 있으며, 계정을 삭제하면 데이터도 제거됩니다. 표시 선택(무엇을 보이고, 무엇을 '내 것이 아님'으로 숨길지)은 당신의 것이며 당신의 CV에 로컬로 유지됩니다. 다만 연구에 참여하면 연구를 위해서도 기록됩니다.",
     more: "전체 개인정보 처리방침과 우리가 따르는 표준을 읽어 보거나, GitHub에서 소스 코드를 확인하세요:",
     navLabel: "투명성",
     backLink: "← SigmaCV로 돌아가기",
@@ -611,10 +611,10 @@ const TRANSPARENCY_I18N: Record<Locale, TransparencyStrings> = {
       "Один источник не обновляется в реальном времени. Редакционные роли берутся из Open Editors Plus — набора данных, собранного с сайтов самих журналов; примерная дата сбора версии, которую использует SigmaCV, — {date}, а новая загружается примерно раз в год. Редакционная роль, начавшаяся позже, появится только в следующей версии, а завершившаяся будет отображаться до её выхода. Вы можете в любой момент самостоятельно добавить или скрыть роль.",
     logHeading: "Что мы регистрируем",
     logBody:
-      "По умолчанию — ничего о том, как вы пользуетесь приложением. Необязательная регистрация для исследований, требующая согласия (для исследований по разрешению неоднозначности авторов и составу резюме), остаётся отключённой до тех пор, пока не появится этический протокол/IRB, и записывает что-либо только после вашего явного согласия. Аналитика сайта не использует cookie, является собственной и только агрегированной — она никогда не профилирует отдельных людей.",
+      "По умолчанию — ничего о том, как вы пользуетесь приложением. Регистрация для исследований необязательна: она служит исследованию по разрешению неоднозначности авторов и составу резюме, одобренному этическим комитетом (IRB), и записывает что-либо только после вашего явного согласия. Аналитика сайта не использует cookie, является собственной и только агрегированной — она никогда не профилирует отдельных людей.",
     controlHeading: "Ваш контроль",
     controlBody:
-      "Вы выбираете, что публикуется, поле за полем. Вы можете в любой момент экспортировать все свои данные, а удаление учётной записи их стирает. Выбор отображения (что показывать, что скрыть как «не моё») принадлежит вам и остаётся локальным для вашего резюме.",
+      "Вы выбираете, что публикуется, поле за полем. Вы можете в любой момент экспортировать все свои данные, а удаление учётной записи их стирает. Выбор отображения (что показывать, что скрыть как «не моё») принадлежит вам и остаётся локальным для вашего резюме; если вы участвуете в исследовании, он также записывается для него.",
     more: "Прочитайте полную политику конфиденциальности и стандарты, которым мы следуем, или изучите исходный код на GitHub:",
     navLabel: "Прозрачность",
     backLink: "← Назад к SigmaCV",

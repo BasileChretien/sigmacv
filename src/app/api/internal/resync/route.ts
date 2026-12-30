@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { drainPendingDoiWithdrawals } from "@/lib/cv/doiWithdrawals";
+import { purgeExpiredLateAnswers } from "@/lib/cv/lateDatacite";
 import { purgeExpiredOaiDeletions } from "@/lib/cv/oaiDeletions";
 import { resyncDueCvs } from "@/lib/cv/resync";
 import { getEnv } from "@/lib/env";
@@ -87,18 +88,22 @@ export async function POST(req: Request) {
     const institutionProfiles = await refreshInstitutionProfilesGuarded();
     // OAI deleted records past their 30 days (fail-soft, never throws).
     const oaiDeletionsPurged = await purgeExpiredOaiDeletions(new Date());
+    // DataCite answers kept for a sync that did not come within a week (same).
+    const lateAnswersPurged = await purgeExpiredLateAnswers(new Date());
     return NextResponse.json({
       ok: true,
       ...summary,
       doiWithdrawals,
       institutionProfiles,
       oaiDeletionsPurged,
+      lateAnswersPurged,
     });
   } catch (err) {
     logger.error("api.internal_resync_failed", { err });
     await drainPendingDoiWithdrawals();
     await refreshInstitutionProfilesGuarded();
     await purgeExpiredOaiDeletions(new Date());
+    await purgeExpiredLateAnswers(new Date());
     return NextResponse.json({ error: "Resync failed" }, { status: 500 });
   }
 }

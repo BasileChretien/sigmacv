@@ -1,7 +1,7 @@
 import { safeParseCanonicalCv } from "../../src/lib/canonical/schema";
 import { db } from "../fixtures/db";
 import { expect, test } from "../fixtures/auth";
-import { openEditorPart } from "../fixtures/editor";
+import { openEditorPart, saveCv } from "../fixtures/editor";
 
 test("curate → save → persist → export", async ({ page, authedUserId }) => {
   await page.goto("/cv");
@@ -15,8 +15,7 @@ test("curate → save → persist → export", async ({ page, authedUserId }) =>
   await firstRow.getByRole("button", { name: "Hide" }).first().click();
 
   // Save and confirm.
-  await page.getByRole("button", { name: /^Save$/ }).click();
-  await expect(page.getByText("Saved.")).toBeVisible();
+  await saveCv(page);
 
   // The change is persisted to the canonical document.
   const row = await db.cv.findUnique({ where: { userId: authedUserId } });

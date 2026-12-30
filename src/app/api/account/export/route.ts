@@ -35,6 +35,7 @@ export async function GET() {
     researchEvents,
     researchEventsTotal,
     researchConsentRecords,
+    lateDataciteAnswer,
   ] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
@@ -51,6 +52,8 @@ export async function GET() {
         researchConsentVersion: true,
         digestOptIn: true,
         digestSentAt: true,
+        digestPendingIds: true,
+        digestKnownIds: true,
         contactEmail: true,
         contactEmailVerifiedAt: true,
         createdAt: true,
@@ -88,6 +91,12 @@ export async function GET() {
         agreeRequired: true,
         secondaryUse: true,
       },
+    }),
+    // DataCite's list of the owner's deposits, when it came too late for the last
+    // sync and waits for the next one (null otherwise).
+    prisma.lateDataciteAnswer.findUnique({
+      where: { userId },
+      select: { orcid: true, outputs: true, answeredAt: true },
     }),
   ]);
 
@@ -178,6 +187,7 @@ export async function GET() {
     // the export is partial rather than leaving them to assume it is complete.
     researchEventsTruncated: researchEventsTotal > researchEvents.length,
     researchConsentRecords,
+    lateDataciteAnswer,
   };
 
   return new NextResponse(JSON.stringify(payload, null, 2), {

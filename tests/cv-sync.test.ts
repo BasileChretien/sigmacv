@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   count: vi.fn(),
   groupBy: vi.fn(),
   upsert: vi.fn(),
+  updateMany: vi.fn(),
   update: vi.fn(),
   institutionUpsert: vi.fn(),
   recordWorkFunders: vi.fn(),
@@ -33,16 +34,18 @@ const mocks = vi.hoisted(() => ({
   enrichCvWithRetractions: vi.fn(),
   enrichCvWithCreditRoles: vi.fn(),
   enrichCvWithDataLinks: vi.fn(),
+  askEuropePmc: vi.fn(),
+  askOpenCitations: vi.fn(),
   enrichCvWithForrtReplications: vi.fn(),
   enrichCvWithOpenCitations: vi.fn(),
   enrichCvWithSoftwareHeritage: vi.fn(),
   enrichCvWithSciety: vi.fn(),
   fetchPeerReviews: vi.fn(),
-  fetchCrossrefPeerReviews: vi.fn(),
+  fetchCrossrefByOrcid: vi.fn(),
   fetchJournalNames: vi.fn(),
+  fetchDatacite: vi.fn(),
   fetchOpenaire: vi.fn(),
   fetchDblp: vi.fn(),
-  fetchCrossrefGrants: vi.fn(),
   fetchWikidata: vi.fn(),
   fetchUkri: vi.fn(),
   fetchNih: vi.fn(),
@@ -58,8 +61,13 @@ const mocks = vi.hoisted(() => ({
   applyOaiDeletions: vi.fn(),
   readSetFloor: vi.fn(),
   applySetCrossings: vi.fn(),
+  settleLateAnswer: vi.fn(),
 }));
 
+// The kept DataCite answer's reads and writes are lateDatacite.ts's (its own tests).
+vi.mock("@/lib/cv/lateDatacite", () => ({
+  lateDataciteAnswers: () => ({ read: vi.fn(), keep: vi.fn(), settle: mocks.settleLateAnswer }),
+}));
 // What a write stops serving is recorded by oaiDeletions.ts (its own tests);
 // here, only what each write hands it.
 vi.mock("@/lib/cv/oaiDeletions", () => ({ applyOaiDeletions: mocks.applyOaiDeletions }));
@@ -93,6 +101,7 @@ vi.mock("@/lib/db", () => ({
       groupBy: mocks.groupBy,
       upsert: mocks.upsert,
       update: mocks.update,
+      updateMany: mocks.updateMany,
     },
     institution: {
       upsert: mocks.institutionUpsert,
@@ -125,14 +134,24 @@ vi.mock("@/lib/orcid/client", () => ({
   fetchOrcidPeerReviews: mocks.fetchPeerReviews,
   fetchOrcidWorkTypes: mocks.fetchOrcidWorkTypes,
 }));
-vi.mock("@/lib/datacite/client", () => ({ fetchDataciteOutputs: vi.fn(async () => []) }));
+vi.mock("@/lib/datacite/client", () => ({ fetchDataciteOutputs: mocks.fetchDatacite }));
 // New external-source clients have their own tests; stub them here so this
 // orchestration test makes no network calls. Controllable via the hoisted mocks.
 vi.mock("@/lib/openaire/client", () => ({ fetchOpenaireOutputs: mocks.fetchOpenaire }));
 vi.mock("@/lib/dblp/client", () => ({ fetchDblpConferencePapers: mocks.fetchDblp }));
 vi.mock("@/lib/crossref/client", () => ({
-  fetchCrossrefGrantsByOrcid: mocks.fetchCrossrefGrants,
-  fetchCrossrefPeerReviewsByOrcid: mocks.fetchCrossrefPeerReviews,
+  fetchCrossrefByOrcid: mocks.fetchCrossrefByOrcid,
+}));
+const annotateDuplicates = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/cv/duplicateRelations", async (original) => {
+  const real = await original<typeof import("@/lib/cv/duplicateRelations")>();
+  annotateDuplicates.mockImplementation(real.annotateDuplicatesWithRelations);
+  return { annotateDuplicatesWithRelations: annotateDuplicates };
+});
+const crossrefLoad = vi.hoisted(() => vi.fn(async (_dois: readonly string[]) => new Map()));
+vi.mock("@/lib/crossref/works", async (original) => ({
+  ...(await original<object>()),
+  createCrossrefLookup: () => ({ load: crossrefLoad }),
 }));
 vi.mock("@/lib/wikidata/client", () => ({ fetchWikidataIdentity: mocks.fetchWikidata }));
 vi.mock("@/lib/ukri/client", () => ({ fetchUkriGrants: mocks.fetchUkri }));
@@ -148,6 +167,7 @@ vi.mock("@/lib/cv/orcidDiscovery", () => ({ discoverOrcidOnlyWorks: mocks.discov
 // Enrichment (ROR + Crossref) is covered by enrich.test.ts; keep it a no-op here.
 vi.mock("@/lib/canonical/enrich", () => ({
   canonicalizeInstitutions: mocks.canonicalizeInstitutions,
+  crossrefTargetDois: () => ["10.1/target"],
   enrichCvWithCrossref: mocks.enrichCvWithCrossref,
   enrichCvWithAbstracts: mocks.enrichCvWithAbstracts,
   enrichCvWithIcite: mocks.enrichCvWithIcite,
@@ -155,6 +175,9 @@ vi.mock("@/lib/canonical/enrich", () => ({
   enrichCvWithCreditRoles: mocks.enrichCvWithCreditRoles,
   enrichCvWithSupervision: async (cv: unknown) => cv,
   enrichCvWithDataLinks: mocks.enrichCvWithDataLinks,
+  createEuropePmcLookup: () => ({ ask: mocks.askEuropePmc }),
+  openCitationsDois: () => ["10.1/target"],
+  createOpenCitationsCounts: () => ({ ask: mocks.askOpenCitations }),
   enrichCvWithForrtReplications: mocks.enrichCvWithForrtReplications,
   enrichCvWithOpenCitations: mocks.enrichCvWithOpenCitations,
   enrichCvWithSoftwareHeritage: mocks.enrichCvWithSoftwareHeritage,
@@ -228,10 +251,13 @@ import {
   setCachedInstitutionPage,
 } from "@/lib/cv/publicPageCache";
 import { fetchOrcidPositions } from "@/lib/orcid/client";
+import type { CrossrefByOrcid } from "@/lib/crossref/client";
 import type { CanonicalCv, CvItem } from "@/lib/canonical/schema";
 import type { OpenAlexWork } from "@/lib/openalex/types";
 import worksFixture from "./fixtures/openalex-works.json";
 
+/** Crossref answered, and holds nothing against the iD. */
+const NO_CROSSREF_LISTS: CrossrefByOrcid = { grants: [], reviews: [] };
 const works = worksFixture as unknown as OpenAlexWork[];
 const RESOLVED = {
   orcid: "0000-0002-7483-2489",
@@ -280,6 +306,7 @@ beforeEach(() => {
   mocks.readSetFloor.mockResolvedValue(OPEN_FLOOR);
   mocks.update.mockResolvedValue({});
   mocks.upsert.mockResolvedValue({});
+  mocks.updateMany.mockResolvedValue({ count: 1 });
   mocks.logCvSave.mockResolvedValue(undefined);
   mocks.fetchEditorial.mockResolvedValue([]);
   mocks.fetchEditorialCandidates.mockResolvedValue([]);
@@ -298,16 +325,18 @@ beforeEach(() => {
   mocks.enrichCvWithRetractions.mockImplementation(async (cv) => cv);
   mocks.enrichCvWithCreditRoles.mockImplementation(async (cv) => cv);
   mocks.enrichCvWithDataLinks.mockImplementation(async (cv) => cv);
+  mocks.askOpenCitations.mockImplementation(async () => new Map());
+  mocks.askEuropePmc.mockImplementation(async () => ({ examined: [], answers: [] }));
   mocks.enrichCvWithForrtReplications.mockImplementation(async (cv) => cv);
   mocks.enrichCvWithOpenCitations.mockImplementation(async (cv) => cv);
   mocks.enrichCvWithSoftwareHeritage.mockImplementation(async (cv) => cv);
   mocks.enrichCvWithSciety.mockImplementation(async (cv) => cv);
   mocks.fetchPeerReviews.mockResolvedValue([]);
-  mocks.fetchCrossrefPeerReviews.mockResolvedValue([]);
+  mocks.fetchCrossrefByOrcid.mockResolvedValue(NO_CROSSREF_LISTS);
   mocks.fetchJournalNames.mockResolvedValue(new Map<string, string>());
+  mocks.fetchDatacite.mockResolvedValue([]);
   mocks.fetchOpenaire.mockResolvedValue([]);
   mocks.fetchDblp.mockResolvedValue([]);
-  mocks.fetchCrossrefGrants.mockResolvedValue([]);
   mocks.fetchWikidata.mockResolvedValue(null);
   mocks.fetchUkri.mockResolvedValue([]);
   mocks.fetchNih.mockResolvedValue([]);
@@ -366,6 +395,7 @@ describe("isStaleSince / getLastSyncedAt", () => {
 });
 
 describe("buildCvFromOrcid onProgress", () => {
+  beforeEach(() => mocks.fetchCrossrefByOrcid.mockClear());
   it("emits a live tick per source as it settles (array sources only)", async () => {
     mocks.resolveAuthor.mockResolvedValue(RESOLVED);
     mocks.fetchWorks.mockResolvedValue(works);
@@ -377,10 +407,266 @@ describe("buildCvFromOrcid onProgress", () => {
     expect(events.some((e) => e.source === "datacite")).toBe(true);
     expect(events.some((e) => e.source === "nih")).toBe(true);
     expect(events.find((e) => e.source === "crossref.reviews")?.count).toBe(0);
+    expect(events.find((e) => e.source === "crossref.grants")?.count).toBe(0);
+    expect(mocks.fetchCrossrefByOrcid).toHaveBeenCalledTimes(1);
     // Non-array prerequisites / owner identity never surface as sources.
     expect(events.some((e) => e.source === "openalex.resolveAuthor")).toBe(false);
     expect(events.some((e) => e.source === "wikidata")).toBe(false);
     expect(events.some((e) => e.source === "orcid.workTypes")).toBe(false);
+  });
+});
+
+describe("buildCvFromOrcid ordering (what makes a large preview fast)", () => {
+  it("starts the name-matched registries without waiting for the slowest first source", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    let release: (v: never[]) => void = () => {};
+    mocks.fetchOpenaire.mockReturnValue(new Promise((resolve) => (release = resolve)));
+    const building = buildCvFromOrcid({ orcid: RESOLVED.orcid });
+    await vi.waitFor(() => expect(mocks.fetchNih).toHaveBeenCalled());
+    release([]);
+    expect((await building).cv.sections.length).toBeGreaterThan(0);
+  });
+
+  it("loads every Crossref record in one call, while the passes that need none run", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    let release: () => void = () => {};
+    crossrefLoad.mockClear();
+    crossrefLoad.mockReturnValueOnce(
+      new Promise((resolve) => (release = () => resolve(new Map()))),
+    );
+    const building = buildCvFromOrcid({ orcid: RESOLVED.orcid });
+    await vi.waitFor(() => expect(mocks.enrichCvWithSciety).toHaveBeenCalled());
+    expect(crossrefLoad.mock.calls[0]![0]).toContain("10.1/target");
+    expect(mocks.enrichCvWithCrossref).not.toHaveBeenCalled();
+    release();
+    await building;
+    // Every Crossref pass reads from that same lookup.
+    const lookup = mocks.enrichCvWithCrossref.mock.calls[0]![1];
+    expect(mocks.enrichCvWithAbstracts.mock.calls[0]![1]).toBe(lookup);
+    expect(mocks.enrichCvWithDataLinks.mock.calls[0]![1]).toBe(lookup);
+    expect(mocks.enrichCvWithRetractions.mock.calls[0]![1]).toBe(lookup);
+    expect(mocks.enrichCvWithCreditRoles.mock.calls[0]![2]).toBe(lookup);
+  });
+
+  it("gives the Crossref passes the previous CV, whose details they keep without an answer", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    const { cv: previous } = await buildCvFromOrcid({ orcid: RESOLVED.orcid });
+    await buildCvFromOrcid({ orcid: RESOLVED.orcid, previous });
+    expect(mocks.enrichCvWithCrossref.mock.calls.at(-1)![2]).toBe(previous);
+    expect(annotateDuplicates.mock.calls.at(-1)![2]).toBe(previous);
+  });
+
+  it("asks for the works' records while Crossref's own lists are still out", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    let release: (v: CrossrefByOrcid) => void = () => {};
+    mocks.fetchCrossrefByOrcid.mockReturnValue(new Promise((resolve) => (release = resolve)));
+    crossrefLoad.mockClear();
+    const building = buildCvFromOrcid({ orcid: RESOLVED.orcid });
+    await vi.waitFor(() => expect(crossrefLoad).toHaveBeenCalledTimes(1));
+    expect(crossrefLoad.mock.calls[0]![0]).toContain("10.1/target");
+    // The citation counts are asked for as well, through the ones the document then reads.
+    expect(mocks.askOpenCitations).toHaveBeenCalledWith(["10.1/target"]);
+    expect(mocks.enrichCvWithForrtReplications).not.toHaveBeenCalled();
+    release(NO_CROSSREF_LISTS);
+    await building;
+    expect(mocks.enrichCvWithOpenCitations.mock.calls[0]![2]).toEqual({
+      ask: mocks.askOpenCitations,
+    });
+  });
+
+  it("asks Europe PMC for data links without waiting for the Crossref records", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    let release: () => void = () => {};
+    crossrefLoad.mockReturnValueOnce(
+      new Promise((resolve) => (release = () => resolve(new Map()))),
+    );
+    mocks.askEuropePmc.mockClear();
+    const building = buildCvFromOrcid({ orcid: RESOLVED.orcid });
+    await vi.waitFor(() => expect(mocks.askEuropePmc).toHaveBeenCalledTimes(2));
+    expect(mocks.enrichCvWithDataLinks).not.toHaveBeenCalled();
+    release();
+    await building;
+  });
+
+  it("asks Europe PMC as soon as the works are known, then about the document, one after the other", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    let releaseList: (v: CrossrefByOrcid) => void = () => {};
+    mocks.fetchCrossrefByOrcid.mockReturnValue(new Promise((resolve) => (releaseList = resolve)));
+    const none = { examined: [], answers: [] };
+    let finishEarly: () => void = () => {};
+    mocks.askEuropePmc.mockClear();
+    mocks.askEuropePmc.mockReturnValueOnce(
+      new Promise((resolve) => (finishEarly = () => resolve(none))),
+    );
+    mocks.enrichCvWithDataLinks.mockClear();
+    mocks.enrichCvWithSciety.mockClear();
+    const building = buildCvFromOrcid({ orcid: RESOLVED.orcid });
+    await vi.waitFor(() => expect(mocks.askEuropePmc).toHaveBeenCalledTimes(1));
+    expect(mocks.enrichCvWithForrtReplications).not.toHaveBeenCalled();
+    releaseList(NO_CROSSREF_LISTS);
+    await vi.waitFor(() => expect(mocks.enrichCvWithSciety).toHaveBeenCalled());
+    expect(mocks.askEuropePmc).toHaveBeenCalledTimes(1);
+    finishEarly();
+    await building;
+    // The pass reads the answers given for the document, whose positions they carry.
+    const read = await mocks.enrichCvWithDataLinks.mock.calls[0]![3];
+    expect(mocks.askEuropePmc).toHaveBeenCalledTimes(2);
+    expect(read).toBe(await mocks.askEuropePmc.mock.results[1]!.value);
+  });
+
+  it("reads the works' records without waiting for Wikidata, and still stores its answer", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    // The CV prints its sources in this order, so a late answer must not move Wikidata.
+    mocks.enrichCvWithSciety.mockImplementation(async (cv: CanonicalCv) => ({
+      ...cv,
+      provenance: { ...cv.provenance, sources: [...cv.provenance.sources, "sciety"] },
+    }));
+    const uri = "http://www.wikidata.org/entity/Q1";
+    let release: () => void = () => {};
+    mocks.fetchWikidata.mockReturnValue(
+      new Promise((resolve) => {
+        release = () => resolve({ wikidataUri: uri, sameAs: [uri], awards: [] });
+      }),
+    );
+    mocks.enrichCvWithIcite.mockClear();
+    const building = buildCvFromOrcid({ orcid: RESOLVED.orcid });
+    await vi.waitFor(() => expect(mocks.enrichCvWithIcite).toHaveBeenCalled());
+    release();
+    const { cv } = await building;
+    expect(cv.owner.wikidataUri).toBe(uri);
+    expect(cv.provenance.sources.slice(-2)).toEqual(["wikidata", "sciety"]);
+  });
+
+  it("fails as before, and only once, when the works cannot be read", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockRejectedValue(new Error("OpenAlex down"));
+    await expect(buildCvFromOrcid({ orcid: RESOLVED.orcid })).rejects.toThrow("OpenAlex down");
+  });
+
+  it("waits long for DataCite until the CV holds an entry from it, then for what comes late", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    const deposit = { doi: "10.5281/zenodo.7", title: "Kiln log", type: "Dataset", year: 2024 };
+    const waits: unknown[] = [];
+    mocks.fetchDatacite.mockImplementation(async (_orcid, _onFailure, options) => {
+      waits.push(options);
+      return waits.length > 1 ? [deposit] : [];
+    });
+    const late = { read: vi.fn(async () => null), keep: vi.fn(async () => undefined) };
+    const input = { orcid: RESOLVED.orcid, id: "cv_1", lateDatacite: late };
+    const first = (await buildCvFromOrcid(input)).cv;
+    const second = (await buildCvFromOrcid({ ...input, previous: first })).cv;
+    await buildCvFromOrcid({ ...input, previous: second });
+    // The second build still waits long: the first may have found nothing for want of an answer.
+    expect(waits).toEqual([{ late: undefined }, { late: undefined }, { late }]);
+  });
+
+  it("keeps what a source had brought when it does not answer", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    const other = { openaireId: "oa1", title: "Other", type: "dataset", doi: "10.9/o", year: 2023 };
+    mocks.fetchOpenaire.mockResolvedValue([other]);
+    const deposit = { doi: "10.5281/zenodo.1", title: "Data", type: "Dataset", year: 2024 };
+    mocks.fetchDatacite.mockResolvedValue([deposit]);
+    const { cv: previous } = await buildCvFromOrcid({ orcid: RESOLVED.orcid, id: "cv_1" });
+    mocks.fetchDatacite.mockImplementation(async (_orcid: string, onFailure: () => void) => {
+      onFailure();
+      return [];
+    });
+    const { cv, report } = await buildCvFromOrcid({ orcid: RESOLVED.orcid, id: "cv_1", previous });
+    const datasets = (doc: CanonicalCv) =>
+      doc.sections.filter((s) => s.type === "datasets").flatMap((s) => s.items.map((it) => it.id));
+    expect(datasets(previous)).toHaveLength(2);
+    expect(datasets(cv)).toEqual(datasets(previous));
+    expect(report.removedTotal).toBe(0);
+  });
+
+  it("keeps a hidden deposit hidden once DataCite answers without it and OpenAIRE has it", async () => {
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    const deposit = { doi: "10.5281/zenodo.1", title: "Data", type: "Dataset", year: 2024 };
+    mocks.fetchDatacite.mockResolvedValue([deposit]);
+    mocks.fetchOpenaire.mockResolvedValue([]);
+    const { cv: first } = await buildCvFromOrcid({ orcid: RESOLVED.orcid, id: "cv_1" });
+    const previous = {
+      ...first,
+      sections: first.sections.map((s) =>
+        s.type === "datasets"
+          ? { ...s, items: s.items.map((it) => ({ ...it, included: false })) }
+          : s,
+      ),
+    };
+    mocks.fetchDatacite.mockResolvedValue([]);
+    mocks.fetchOpenaire.mockResolvedValue([{ ...deposit, openaireId: "oa1", type: "software" }]);
+    const { cv } = await buildCvFromOrcid({ orcid: RESOLVED.orcid, id: "cv_1", previous });
+    const deposits = cv.sections
+      .flatMap((s) => s.items)
+      .filter((it) => it.id.startsWith("dataset:"))
+      .map(({ id, included }) => ({ id, included }));
+    expect(deposits).toEqual([{ id: "dataset:openaire:oa1", included: false }]);
+  });
+
+  describe("while DataCite is slow", () => {
+    const DEPOSIT = { doi: "10.5281/zenodo.1", title: "Data", type: "Dataset", year: 2024 };
+
+    /** A build whose DataCite answer is held until `release`. */
+    function heldBuild() {
+      mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+      mocks.fetchWorks.mockResolvedValue(works);
+      let release: () => void = () => {};
+      mocks.fetchDatacite.mockImplementation(
+        () => new Promise((resolve) => (release = () => resolve([DEPOSIT]))),
+      );
+      crossrefLoad.mockClear();
+      const building = buildCvFromOrcid({ orcid: RESOLVED.orcid, id: "cv_1" });
+      return { building, release: () => release() };
+    }
+
+    it("asks Crossref about the works already known, without waiting for it", async () => {
+      const { building, release } = heldBuild();
+      await vi.waitFor(() => expect(crossrefLoad).toHaveBeenCalledTimes(1));
+      expect(crossrefLoad.mock.calls[0]![0]).toContain("10.1/target");
+      expect(mocks.enrichCvWithForrtReplications).not.toHaveBeenCalled();
+      release();
+      await building;
+    });
+
+    it("never runs two Crossref loads at once", async () => {
+      const { building, release } = heldBuild();
+      let finishEarly: () => void = () => {};
+      crossrefLoad.mockImplementationOnce(
+        () => new Promise((resolve) => (finishEarly = () => resolve(new Map()))),
+      );
+      await vi.waitFor(() => expect(crossrefLoad).toHaveBeenCalledTimes(1));
+      release();
+      await vi.waitFor(() => expect(mocks.enrichCvWithSciety).toHaveBeenCalled());
+      expect(crossrefLoad).toHaveBeenCalledTimes(1);
+      finishEarly();
+      await building;
+      expect(crossrefLoad).toHaveBeenCalledTimes(2);
+    });
+
+    it("builds the same CV as when DataCite answers first", async () => {
+      const { building, release } = heldBuild();
+      await vi.waitFor(() => expect(crossrefLoad).toHaveBeenCalled());
+      release();
+      const late = await building;
+      mocks.fetchDatacite.mockResolvedValue([DEPOSIT]);
+      const early = await buildCvFromOrcid({ orcid: RESOLVED.orcid, id: "cv_1" });
+      expect(late.cv.sections.some((s) => s.type === "datasets")).toBe(true);
+      expect(late.cv.sections).toEqual(
+        JSON.parse(
+          JSON.stringify(early.cv.sections).replaceAll(early.report.syncedAt, late.report.syncedAt),
+        ),
+      );
+    });
   });
 });
 
@@ -393,6 +679,22 @@ describe("syncCvForUser", () => {
     expect(cv.sections[0]!.type).toBe("publications");
     expect(mocks.upsert).toHaveBeenCalledTimes(1);
     expect(mocks.fetchEditorial).toHaveBeenCalled();
+  });
+
+  it("lets go of the kept DataCite answer once the CV is stored, and not before", async () => {
+    mocks.findUnique.mockResolvedValue(null);
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockResolvedValue(works);
+    mocks.upsert.mockRejectedValueOnce(new Error("db down"));
+    const sync = () => syncCvForUser({ userId: "u1", orcid: RESOLVED.orcid });
+    await expect(sync()).rejects.toThrow("db down");
+    expect(mocks.settleLateAnswer).not.toHaveBeenCalled();
+    await sync();
+    expect(mocks.settleLateAnswer).toHaveBeenCalledTimes(1);
+    // Right after the write: what follows it can take a while.
+    expect(mocks.settleLateAnswer.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.applyOaiDeletions.mock.invocationCallOrder[0]!,
+    );
   });
 
   it("stores the per-work funder ids (meta.funders) in the persisted document — create and update", async () => {
@@ -1963,20 +2265,139 @@ describe("the OAI datestamp (publicChangedAt) moves only when what is harvested 
         currentRorId: true,
         oaiFingerprint: true,
         oaiExposure: true,
+        id: true,
+        document: true,
+        updatedAt: true,
+        lastSyncedAt: true,
       },
     });
-    const arg = mocks.upsert.mock.calls[0]![0];
-    expect(arg.update.oaiFingerprint).toBe(NOT_SERVED_FINGERPRINT);
-    expect(arg.update.publicChangedAt).toBeInstanceOf(Date);
+    const { data } = mocks.updateMany.mock.calls[0]![0];
+    expect(data.oaiFingerprint).toBe(NOT_SERVED_FINGERPRINT);
+    expect(data.publicChangedAt).toBeInstanceOf(Date);
   });
 
-  it("a first sync creates a row that serves nothing and reads no flags", async () => {
+  it("a first sync creates a row that serves nothing", async () => {
     mocks.findUnique.mockResolvedValue(null);
     mocks.resolveAuthor.mockResolvedValue(RESOLVED);
     mocks.fetchWorks.mockResolvedValue(works);
     await syncCvForUser({ userId: "u1", orcid: RESOLVED.orcid });
-    expect(mocks.findUnique).toHaveBeenCalledTimes(1);
     expect(mocks.upsert.mock.calls[0]![0].create.oaiFingerprint).toBe(NOT_SERVED_FINGERPRINT);
+  });
+});
+
+describe("syncCvForUser — edits saved while it runs", () => {
+  const WORK_ID = DOC.sections[0]!.items[0]!.id;
+  const hidden = setItemIncluded(DOC, DOC.sections[0]!.id, WORK_ID, false);
+  const at = (second: number) => new Date(Date.UTC(2026, 11, 27, 0, 0, second));
+  const included = (doc: unknown) =>
+    (doc as CanonicalCv).sections[0]!.items.find((it) => it.id === WORK_ID)!.included;
+
+  /** One stored row, written the way PostgreSQL would: only if its version still matches. */
+  let row: { id: string; document: CanonicalCv; updatedAt: Date; lastSyncedAt?: Date } | null;
+  /** The owner saves `hidden` while the sources are being asked. */
+  let duringFetch: () => void;
+
+  beforeEach(() => {
+    row = { id: "cv_1", document: DOC, updatedAt: at(0) };
+    duringFetch = () => {
+      row = { id: "cv_1", document: hidden, updatedAt: at(1) };
+    };
+    mocks.findUnique.mockImplementation(async () => row);
+    mocks.updateMany.mockImplementation(async ({ where, data }) => {
+      if (row?.updatedAt.getTime() !== where.updatedAt.getTime()) return { count: 0 };
+      row = { ...row!, document: data.document, updatedAt: at(30) };
+      return { count: 1 };
+    });
+    mocks.resolveAuthor.mockResolvedValue(RESOLVED);
+    mocks.fetchWorks.mockImplementation(async () => {
+      duringFetch();
+      return works;
+    });
+  });
+  const sync = () => syncCvForUser({ userId: "u1", orcid: RESOLVED.orcid });
+
+  it("keeps an edit saved while the sources were being asked", async () => {
+    const { cv } = await sync();
+    expect(included(row!.document)).toBe(false);
+    expect(included(cv)).toBe(false);
+  });
+
+  it("keeps an edit saved between its last read and its write", async () => {
+    const save = duringFetch;
+    duringFetch = () => {};
+    mocks.readSetFloor.mockImplementationOnce(async () => {
+      save();
+      return OPEN_FLOOR;
+    });
+    const { cv } = await sync();
+    expect(mocks.updateMany).toHaveBeenCalledTimes(2);
+    expect(included(row!.document)).toBe(false);
+    expect(included(cv)).toBe(false);
+    // What the refused write would have changed elsewhere was left alone.
+    expect(mocks.applyOaiDeletions).toHaveBeenCalledTimes(1);
+    expect(mocks.applySetCrossings).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps what is stored when another first sync created the CV meanwhile", async () => {
+    const save = duringFetch;
+    row = null;
+    duringFetch = save;
+    await sync();
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(included(row!.document)).toBe(false);
+  });
+
+  describe("when an entry with the DOI of a work it finds is gone", () => {
+    const [first, ...others] = DOC.sections;
+    const work = first!.items.find((it) => it.id === WORK_ID)!;
+    const holding = (items: CanonicalCv["sections"][number]["items"]): CanonicalCv => ({
+      ...DOC,
+      sections: [{ ...first!, items }, ...others],
+    });
+    const found = () => row!.document.sections[0]!.items.map((it) => it.id).includes(WORK_ID);
+
+    beforeEach(() => {
+      const old = { ...work, id: "OLD", sourceId: "OLD", csl: { ...work.csl!, DOI: "10.1/x" } };
+      mocks.fetchWorks.mockImplementation(async () => {
+        duringFetch();
+        return works.map((w) => ({ ...w, doi: "https://doi.org/10.1/x" }));
+      });
+      row = { id: "cv_1", document: holding([old]), updatedAt: at(0), lastSyncedAt: at(0) };
+    });
+
+    it("leaves the work out when the owner removed the entry", async () => {
+      duringFetch = () => {
+        row = { ...row!, document: holding([]), updatedAt: at(1) };
+      };
+      await sync();
+      expect(found()).toBe(false);
+    });
+
+    it("keeps the work when another sync dropped the entry", async () => {
+      duringFetch = () => {
+        row = { ...row!, document: holding([]), updatedAt: at(1), lastSyncedAt: at(1) };
+      };
+      await sync();
+      expect(found()).toBe(true);
+    });
+
+    it("keeps the owner's decision on the work when another sync dropped the entry", async () => {
+      const [old] = row!.document.sections[0]!.items;
+      row!.document = holding([{ ...old!, included: false, notMine: true }]);
+      duringFetch = () => {
+        row = { ...row!, document: holding([]), updatedAt: at(1), lastSyncedAt: at(1) };
+      };
+      await sync();
+      const stored = row!.document.sections[0]!.items.find((it) => it.id === WORK_ID);
+      expect(stored).toMatchObject({ included: false, notMine: true });
+    });
+  });
+
+  it("writes nothing and fails when the row never stops changing", async () => {
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    await expect(sync()).rejects.toThrow(/kept changing/);
+    expect(mocks.applyOaiDeletions).not.toHaveBeenCalled();
+    expect(mocks.recordWorkFunders).not.toHaveBeenCalled();
   });
 });
 

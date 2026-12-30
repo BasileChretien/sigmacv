@@ -1,4 +1,4 @@
-import { resilientFetch } from "@/lib/http";
+import { readBodyWithin, resilientFetch } from "@/lib/http";
 import { logger } from "@/lib/log";
 import { validOrcidOrNull } from "@/lib/orcid/validate";
 
@@ -14,6 +14,9 @@ const SPARQL = "https://query.wikidata.org/sparql";
 const USER_AGENT =
   "SigmaCV/0.1 (https://github.com/BasileChretien/sigmacv) academic-CV identity enrichment";
 const MAX_BYTES = 4_000_000;
+/** All a lookup may take, retries and body included: it usually answers within 2 s, and
+ *  a sync that gets no answer keeps the links of the one before. */
+const BUDGET_MS = 12_000;
 
 export interface WikidataIdentity {
   /** Wikidata entity URI (e.g. "http://www.wikidata.org/entity/Q6832241"). */
@@ -54,6 +57,7 @@ export async function fetchWikidataIdentity(orcid: string): Promise<WikidataIden
   url.searchParams.set("query", query);
   url.searchParams.set("format", "json");
 
+  const deadline = Date.now() + BUDGET_MS;
   try {
     const res = await resilientFetch(url, {
       headers: {
@@ -61,12 +65,12 @@ export async function fetchWikidataIdentity(orcid: string): Promise<WikidataIden
         "User-Agent": USER_AGENT,
       },
       next: { revalidate: 86_400 },
-      timeoutMs: 12_000,
+      timeoutMs: BUDGET_MS,
+      totalMs: BUDGET_MS,
     });
     if (!res.ok) return null;
-    const text = await res.text();
-    /* v8 ignore next -- defensive cap on a pathological response */
-    if (text.length > MAX_BYTES) return null;
+    const text = await readBodyWithin(res, deadline, MAX_BYTES);
+    if (text === undefined) throw new Error("Wikidata answer incomplete or too large");
     const data = JSON.parse(text) as { results?: { bindings?: unknown[] } };
     const bindings = Array.isArray(data.results?.bindings) ? data.results.bindings : [];
     if (bindings.length === 0) return null;

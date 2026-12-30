@@ -15,7 +15,7 @@ const DOCUMENT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src dat
  * When the owner allowed indexing, its content may still be indexed as part of
  * the page that shows it (`indexifembedded`); when they did not, it may not.
  */
-export function embedRobotsTag(indexable: boolean): string {
+function embedRobotsTag(indexable: boolean): string {
   return indexable ? "noindex, indexifembedded" : "noindex, nofollow";
 }
 
@@ -40,18 +40,19 @@ const NOTICE_CSS =
 
 /**
  * What a framing page shows when there is no embed to serve (no such CV, not
- * published, embedding off, no such section) or the limit was hit: one neutral
+ * published, embedding off, no such section), the limit was hit, or too many
+ * citations are waiting to be formatted: one neutral
  * line instead of a browser error. It names no one and links nowhere, so it may
  * be framed by any https site.
  */
 export function embedNoticeResponse(
-  status: 404 | 429,
+  status: 404 | 429 | 503,
   extraHeaders: Record<string, string> = {},
 ): Response {
   const text =
-    status === 429
-      ? "Too many requests. Please try again in a moment."
-      : "This content is not available.";
+    status === 404
+      ? "This content is not available."
+      : "Too many requests. Please try again in a moment.";
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>SigmaCV</title><style>${NOTICE_CSS}</style></head><body><p>${text}</p></body></html>`;
   return new Response(html, {
     status,

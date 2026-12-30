@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { CITATIONS_RETRY_AFTER_SEC, CitationsBusyError } from "@/lib/citeproc/warm";
 import { z } from "zod";
 import { auth } from "@/auth";
 import { withoutLicensedPolicies } from "@/lib/cv/licensedPolicies";
@@ -107,6 +108,12 @@ export async function GET(_req: Request, { params }: { params: Promise<{ format:
       return NextResponse.json(
         { error: "The PDF renderer is busy. Please try again in a moment." },
         { status: 503, headers: { "Retry-After": "30" } },
+      );
+    }
+    if (err instanceof CitationsBusyError) {
+      return NextResponse.json(
+        { error: "The server is busy. Please try again in a moment." },
+        { status: 503, headers: { "Retry-After": CITATIONS_RETRY_AFTER_SEC } },
       );
     }
     logger.error("api.cv_export_failed", { format, err });

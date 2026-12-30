@@ -7,12 +7,10 @@
 # Node 26 matches the runtime: mcr.microsoft.com/playwright:v1.64.1-noble ships
 # NODE_VERSION=26 (v1.64.0-noble and earlier shipped 24). Building on another
 # major than the runtime's means compiling on one and running on another. This
-# pairing is load-bearing, so Dependabot is configured to ignore Node MAJOR bumps
-# for this image (.github/dependabot.yml) — bump it by hand when the Playwright
-# runtime image below moves to a newer Node, and not before. Read the image's
-# `ARG NODE_VERSION` on MCR at every Playwright bump: Playwright rebuilt the
-# v1.64.1-noble tag on 2026-11-01, after Node 26 became LTS, and its Node major
-# changed with it.
+# pairing is load-bearing, so Dependabot ignores Node MAJOR bumps for this image
+# (.github/dependabot.yml). dependabot-train.yml moves this line and the Playwright
+# runtime tag below together, reading the Node major from the image itself: v1.64.1
+# was rebuilt on 2026-11-01, after Node 26 became LTS, and its major changed.
 FROM node:26-bookworm-slim AS builder
 WORKDIR /app
 
@@ -69,7 +67,7 @@ RUN npm run build
 # `tests/dockerfile-playwright-sync.test.ts` fails CI if this drifts — a Playwright
 # bump that doesn't bump this tag ships a Chromium revision the npm package can't
 # launch, and every PDF export 500s ("Export failed").
-FROM mcr.microsoft.com/playwright:v1.64.1-noble AS runner
+FROM mcr.microsoft.com/playwright:v1.66.1-noble AS runner
 WORKDIR /app
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
@@ -99,6 +97,8 @@ COPY --from=builder /app/public ./public
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/prisma.config.ts ./prisma.config.ts
 COPY --from=builder /app/src/lib/citeproc/assets ./src/lib/citeproc/assets
+# The citation worker thread (bibliographyWorker.ts), also loaded from disk.
+COPY --from=builder /app/src/lib/citeproc/worker ./src/lib/citeproc/worker
 # playwright-core loads browsers.json via a dynamic require that Next's output
 # file tracer can drop; without it `require("playwright")` throws and every PDF
 # export 500s. next.config.ts pins it into the trace, but copy it explicitly

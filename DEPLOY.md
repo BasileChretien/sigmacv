@@ -56,7 +56,7 @@ the new folder under `prisma/migrations/`, and `migrate deploy` applies it on de
 SSH in (`ssh root@SERVER_IP`), then:
 
 ```bash
-apt-get update && apt-get install -y ca-certificates curl git ufw
+apt-get update && apt-get install -y ca-certificates curl git ufw age   # age encrypts the backups
 install -m 0755 -d /etc/apt/keyrings
 curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
 chmod a+r /etc/apt/keyrings/docker.asc
@@ -83,6 +83,7 @@ Fill `.env`:
 - `AUTH_SECRET` — `openssl rand -base64 33`.
 - `AUTH_URL` — `https://cv.example.org` (your domain, no trailing slash).
 - `SITE_ADDRESS` — `cv.example.org` (Caddy uses this for TLS).
+- (optional) `WWW_ADDRESS` — `www.example.org`, if you serve a bare domain and its `www` DNS record points here: Caddy redirects it to `SITE_ADDRESS`, which must then be a plain domain.
 - `ORCID_CLIENT_ID` / `ORCID_CLIENT_SECRET` — your **production** ORCID app.
 - `ORCID_ENVIRONMENT=production`, `OPENALEX_MAILTO=you@example.org`.
 - (optional) `RESYNC_SECRET` (≥16 chars) to enable living-CV re-sync.

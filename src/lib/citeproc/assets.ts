@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { resolveLocaleKey } from "./worker/format.mjs";
 
 /**
  * Loads vendored CSL style + locale XML from disk (populated by `fetch-csl`).
@@ -46,17 +47,6 @@ export const BUNDLED_LOCALES = [
   "ko-KR",
   "ru-RU",
 ] as const;
-
-/**
- * Map a requested language tag (citeproc may ask for "fr-FR", "fr", "ja", …) to
- * a bundled locale file. Matches on the primary language subtag; anything we
- * don't ship falls back to the default (en-US).
- */
-function resolveLocaleKey(lang: string | undefined): string {
-  const primary = (lang ?? "").toLowerCase().split("-")[0];
-  const match = BUNDLED_LOCALES.find((l) => l.toLowerCase().split("-")[0] === primary);
-  return match ?? DEFAULT_LOCALE;
-}
 
 function sanitizeKey(key: string): string {
   return key.replace(/[^a-z0-9-]/gi, "").toLowerCase();
@@ -130,7 +120,7 @@ export function isBundledStyle(styleKey: string): boolean {
  * request "en-US", "fr", "ja", etc. Cached per resolved locale.
  */
 export function getLocaleXml(lang?: string): string {
-  const key = resolveLocaleKey(lang);
+  const key = resolveLocaleKey(lang, BUNDLED_LOCALES, DEFAULT_LOCALE);
   const cached = localeCache.get(key);
   if (cached) return cached;
 

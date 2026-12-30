@@ -33,6 +33,7 @@ import { prepareSections } from "./prepare";
 import { researchAreasLine } from "./textMarks";
 import type { Renderer, RenderInput, RenderOpts, RenderResult } from "./types";
 import { qrGifBuffer } from "@/lib/cv/qrSvg";
+import { warmCitations } from "./warmCitations";
 
 // 1×1 transparent PNG — the required fallback for the SVG charts. Modern Word
 // (2016+) renders the crisp SVG; only very old viewers fall back to this.
@@ -474,6 +475,7 @@ export async function renderCvDocxBuffer(cv: CanonicalCv, opts?: RenderOpts): Pr
 export const docxRenderer: Renderer = {
   format: "docx",
   async render({ cv, opts }: RenderInput): Promise<RenderResult> {
+    await warmCitations(cv, "text");
     return {
       format: "docx",
       mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",

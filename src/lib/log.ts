@@ -12,8 +12,22 @@ type LogLevel = "info" | "warn" | "error";
 type LogFields = Record<string, unknown>;
 
 const SENSITIVE_KEY = /token|secret|password|authorization|cookie|database_url|email|orcid/i;
+/**
+ * The per-source durations and counts of a build (`orcid.works`, `orcid.education`):
+ * the key names the SOURCE, the value is a small number. The bound keeps an
+ * identifier out: the lowest ORCID iD read as a number is above 100 million.
+ */
+const ORCID_SOURCE_KEY = /^orcid\.[a-z]+$/i;
+const MAX_SOURCE_FIGURE = 10_000_000;
 const MAX_LINE = 4000;
 const MAX_DEPTH = 6;
+
+function isSensitive(key: string, value: unknown): boolean {
+  if (!SENSITIVE_KEY.test(key)) return false;
+  const isSourceFigure =
+    ORCID_SOURCE_KEY.test(key) && typeof value === "number" && Math.abs(value) < MAX_SOURCE_FIGURE;
+  return !isSourceFigure;
+}
 
 /**
  * Reduce a value for logging. Errors → {name,message} (no stack/PII); objects +
@@ -28,7 +42,7 @@ function serialize(value: unknown, depth = 0): unknown {
   if (Array.isArray(value)) return value.map((v) => serialize(v, depth + 1));
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    out[k] = SENSITIVE_KEY.test(k) ? "[redacted]" : serialize(v, depth + 1);
+    out[k] = isSensitive(k, v) ? "[redacted]" : serialize(v, depth + 1);
   }
   return out;
 }
@@ -36,7 +50,7 @@ function serialize(value: unknown, depth = 0): unknown {
 function redact(fields: LogFields): LogFields {
   const out: LogFields = {};
   for (const [k, v] of Object.entries(fields)) {
-    out[k] = SENSITIVE_KEY.test(k) ? "[redacted]" : serialize(v);
+    out[k] = isSensitive(k, v) ? "[redacted]" : serialize(v);
   }
   return out;
 }

@@ -61,7 +61,7 @@ Full checklist: [`docs/GO-LIVE-CHECKLIST.md`](docs/GO-LIVE-CHECKLIST.md); ration
 - Secrets go in the server's `.env` only, generated with `openssl rand`, never committed; `.env.production.example` is the template.
 - `AUTH_URL` is the canonical HTTPS origin: it anchors OAuth callbacks and the CSRF same-origin check (fails closed in prod) and must match the ORCID app's redirect-URI host. `/object` needs a second redirect URI, `…/api/auth/callback/orcid-object`.
 - Postgres stays unpublished (compose `expose` only, never a host `ports:` mapping). Keep Caddy's hardening (`X-Forwarded-For` overwrite, `request_body max_size`, 404 on `/api/internal/*`, 405 on unserved methods) and the non-root, `cap_drop: ALL`, `no-new-privileges` container.
-- Switches that stay OFF: `RESEARCH_LOGGING_ENABLED` until the consent panel is live in production; `RESEARCH_EXPORT_*` until its fields are finalised against the pre-registration; `OPENALEX_CURATION_ENABLED` (the "not mine" push, `src/lib/openalex/assert.ts`, makes no network call while unset).
+- `RESEARCH_LOGGING_ENABLED` is on in production for study 2026-0310 only: each person opts in through the panel, never by default, and nothing may solicit them. Switches that stay OFF: `RESEARCH_EXPORT_*` until its fields are finalised against the pre-registration; `OPENALEX_CURATION_ENABLED` (the "not mine" push, `src/lib/openalex/assert.ts`, makes no network call while unset).
 - Narrative AI drafting is bring-your-own-key: the server holds no key and presets no provider (`src/lib/ai/*`); `/api/cv/narrative-draft` is a stateless, SSRF-hardened relay that stores and logs nothing. There is no `AI_*` env; do not add one.
 - Reference-data imports (`npm run oep:import`, `ictrp:import`, `forrt:import`) run from a full checkout with `npm install` done, against the production `DATABASE_URL`, never inside the standalone container (`tsx` is a dev dependency).
 - After rebuilding the OEP seed (`python scripts/oep-build-seed.py`), copy the collection dates it prints into `OEP_SNAPSHOT` (`src/lib/oep/snapshot.ts`).
@@ -74,11 +74,11 @@ Full checklist: [`docs/GO-LIVE-CHECKLIST.md`](docs/GO-LIVE-CHECKLIST.md); ration
 What Dependabot covers, the exclusions and why: [`docs/DEPENDENCY-HYGIENE.md`](docs/DEPENDENCY-HYGIENE.md).
 
 - **Merging is deploying**: the server deploys main within about 15 minutes (`scripts/auto-deploy.sh`, `docs/SERVER-RUNBOOK.md` §10). A change that needs a server-side step first (a new `.env` value, a data import) takes that step before the merge, or pauses the auto-deployer (`touch .deploy-state/paused`).
-- Patch and minor npm and GitHub Actions PRs merge themselves; majors, Docker and Compose images, and `playwright` stay manual. CI builds no image, so read image-bump diffs yourself: `deploy.sh` runs a bare `docker compose up -d`, which recreates every service whose image changed.
+- Dependabot PRs merge themselves once the required checks pass: npm and GitHub Actions with their majors, images for patch and minor. Left for a person: `clickhouse`, image majors (`postgres` included), Plausible beyond a patch (`autoMergeDecision` in `scripts/dependabot-automerge.mjs`; keep it in step with what `scripts/auto-deploy.sh` holds). `deploy.sh` runs a bare `docker compose up -d`, which recreates every service whose image changed.
 - Never merge a `postgres` major casually (the app DB, `plausible_db` and `metabase_db` hold v16 data), and move `clickhouse/clickhouse-server` only with Plausible.
-- The `playwright` npm version and the Dockerfile's Playwright image tag move together (`tests/dockerfile-playwright-sync.test.ts`); the builder's Node major follows that image.
+- The `playwright` npm version and the Dockerfile's Playwright image tag move together, by `dependabot-train.yml` (`tests/dockerfile-playwright-sync.test.ts`); the builder's Node major follows that image.
 - `allowScripts` in `package.json` (npm 12) approves `esbuild`, `prisma` and `@prisma/engines`, by name only. When an install reports blocked scripts, review the package, then `npm install-scripts approve <pkg> --no-allow-scripts-pin`, never `--all`.
-- `overrides` pin transitive dependencies past advisories; `npm audit` should report 0 vulnerabilities. Drop an override once its parent catches up.
+- `overrides` pin transitive dependencies past advisories; `npm audit` should report 0 vulnerabilities. `audit-fix.yml` raises them daily by PR. Drop an override once its parent catches up.
 
 ## Commands
 

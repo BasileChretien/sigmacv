@@ -13,6 +13,7 @@ import type { PreparedSection } from "./prepare";
 import { cvSlug } from "./slug";
 import { verifiedSuffix } from "./textMarks";
 import type { Renderer, RenderInput, RenderResult } from "./types";
+import { warmCitations } from "./warmCitations";
 
 /**
  * NIH biosketch (Markdown). A US federal, English-only form — its section
@@ -114,6 +115,7 @@ export function renderCvBiosketch(cv: CanonicalCv): string {
 export const biosketchRenderer: Renderer = {
   format: "biosketch",
   async render({ cv }: RenderInput): Promise<RenderResult> {
+    await warmCitations(cv, "text");
     return {
       format: "biosketch",
       mimeType: "text/markdown; charset=utf-8",

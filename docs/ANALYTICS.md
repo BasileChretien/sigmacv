@@ -63,6 +63,9 @@ GRANT CONNECT ON DATABASE sigmacv TO metabase_ro;
 GRANT USAGE ON SCHEMA public TO metabase_ro;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO metabase_ro;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO metabase_ro;
+-- Research records stay out of the analytics console (study 2026-0310). Run this
+-- again after any new GRANT ... ON ALL TABLES.
+REVOKE SELECT ON "ResearchEvent", "ResearchConsentRecord" FROM metabase_ro;
 ```
 
 Verify it's read-only:
@@ -447,12 +450,13 @@ path):
 | `See it first`         | `input` (orcid / name)                                                                       | the homepage / orcid-to-cv box sends a visitor onward — the kind only, never the value |
 | `Sign in`              | `method` (orcid / google / email)                                                            | a sign-in button is pressed                                                            |
 | `Sign-in error`        | `code` (Configuration / AccessDenied / Verification / OAuthSignin / OAuthCallback / Default) | the sign-in error page renders — our mapped bucket, never Auth.js's raw `?error`       |
-| `Preview`              | `outcome` (ready / empty / error / rate)                                                     | a no-login preview build settles                                                       |
+| `Preview`              | `outcome` (ready / empty / error / rate / busy)                                              | a no-login preview build settles                                                       |
 | `Preview CTA`          | `action` (signin / copy-link / published-page)                                               | a call to action on the preview is used                                                |
 | `Export`               | `format` (pdf/docx/latex/markdown/html)                                                      | a CV is exported                                                                       |
 | `Template`             | `template` (classic/modern/…)                                                                | a different template is selected                                                       |
 | `PublicStyle`          | `style` (public-page style id)                                                               | a different public-page style is selected                                              |
 | `Publish`              | `indexable` (bool)                                                                           | a public page is published                                                             |
+| `Next step`            | `action` (check / design / export)                                                           | a step of the first-visit card is used                                                 |
 | `Publish nudge`        | `action`                                                                                     | the post-export publish nudge is followed                                              |
 | `Badge snippet copied` | `format`                                                                                     | a Living-CV badge snippet is copied                                                    |
 

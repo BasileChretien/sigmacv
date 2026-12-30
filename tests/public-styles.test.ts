@@ -153,6 +153,19 @@ describe("public-page showcase styles", () => {
     expect(html).toContain("@font-face");
   });
 
+  it.each(PUBLIC_STYLE_KEYS)("'%s' never marks a citation link by its colour alone", (key) => {
+    const html = renderPublicCvHtml(updateDisplay(withPhoto, { publicStyle: key }));
+    // The shared rule underlines citation links on screen. A style may take the
+    // underline away only if the same rule draws a border in its place.
+    expect(html).toMatch(/@media screen \{\s*ol\.cv-bib > li a:where/);
+    const shared = html.lastIndexOf("ol.cv-bib > li a:where");
+    const overrides = [...html.slice(shared).matchAll(/([^{}]*)\{([^{}]*)\}/g)].filter(
+      ([, selector, body]) =>
+        /ol\.cv-bib > li a\s*(,|$)/.test(selector!.trim()) && /text-decoration:\s*none/.test(body!),
+    );
+    expect(overrides.filter(([, , body]) => !/border-bottom:/.test(body!))).toEqual([]);
+  });
+
   it("'pharmacopoeia' is a lamplit specimen page: the botanical margin + Fraunces", () => {
     const cv = updateDisplay(withPhoto, { publicStyle: "pharmacopoeia" });
     const html = renderPublicCvHtml(cv);

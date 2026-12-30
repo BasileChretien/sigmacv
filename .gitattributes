@@ -8,4 +8,5 @@ clickhouse/*.xml text eol=lf
 # moment. core.autocrlf=true normalises on commit, so this only bites a
 # contributor who has it off; pin it here rather than rely on everyone's config.
 *.sh text eol=lf
+scripts/backup-recipient.txt text eol=lf
 Caddyfile text eol=lf

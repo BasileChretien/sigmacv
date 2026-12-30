@@ -44,6 +44,7 @@ services:
       ORCID_CLIENT_SECRET: ${ORCID_CLIENT_SECRET}
       ORCID_ENVIRONMENT: ${ORCID_ENVIRONMENT:-production}
       OPENALEX_MAILTO: ${OPENALEX_MAILTO}
+      OPENALEX_API_KEY: ${OPENALEX_API_KEY:-}
       # Durable, cross-instance rate limiting (survives restarts). Default on.
       RATE_LIMIT_PERSIST: ${RATE_LIMIT_PERSIST:-true}
       # Optional features (leave blank to disable).
@@ -77,6 +78,9 @@ services:
       SEARCH_MAX_PER_IP: ${SEARCH_MAX_PER_IP:-}
       SEARCH_MAX_GLOBAL_PER_MINUTE: ${SEARCH_MAX_GLOBAL_PER_MINUTE:-}
       SEARCH_MAX_GLOBAL_PER_HOUR: ${SEARCH_MAX_GLOBAL_PER_HOUR:-}
+      # Research study 2026-0310: "true" opens the Research participation panel.
+      # Logging still needs each person's own consent there. Blank = off.
+      RESEARCH_LOGGING_ENABLED: ${RESEARCH_LOGGING_ENABLED:-}
       NODE_ENV: "production"
     expose:
       - "3000"
@@ -97,7 +101,7 @@ services:
   # Periodically re-syncs published "living" CVs via the secret-guarded internal
   # endpoint. No-op if RESYNC_SECRET is unset (endpoint 503s; curl failure swallowed).
   resync-cron:
-    image: curlimages/curl:8.22.0
+    image: curlimages/curl:8.24.0
     restart: unless-stopped
     depends_on:
       - app
@@ -111,7 +115,7 @@ services:
   # Daily ping for the opt-in re-sync digest emails (per-user monthly cadence
   # lives server-side). No-op when RESYNC_SECRET or SMTP is unset.
   digest-cron:
-    image: curlimages/curl:8.22.0
+    image: curlimages/curl:8.24.0
     restart: unless-stopped
     depends_on:
       - app
@@ -123,7 +127,7 @@ services:
       - 'while true; do sleep "${DIGEST_INTERVAL_SECONDS:-86400}"; curl -fsS -X POST -H "Authorization: Bearer ${RESYNC_SECRET}" http://app:3000/api/internal/digest || true; done'
 
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2.11.9-alpine
     restart: unless-stopped
     depends_on:
       - app
@@ -134,6 +138,9 @@ services:
       # Your domain (e.g. cv.example.org) → automatic Let's Encrypt TLS.
       # Leave as :80 only for IP/plain-HTTP testing (ORCID login won't work then).
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+      # Optional: www.<your domain>, redirected to SITE_ADDRESS, which must then be a
+      # plain domain. Internal-only port (dormant) until set.
+      WWW_ADDRESS: ${WWW_ADDRESS:-:8084}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

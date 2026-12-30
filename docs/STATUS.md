@@ -8,12 +8,11 @@ Moved from the root `CLAUDE.md` on 2026-11-25 ("Open-science launch tasks", "Sco
 
 The FAIR/open-science work is implemented (full status in [`OPEN-SCIENCE-ROADMAP.md`](OPEN-SCIENCE-ROADMAP.md)). These remaining steps are **mine to do**, not code — do them around launch:
 
-- [ ] **Turn research logging on after the consent panel deploys** — study 2026-0310 was approved on 2026-10-21 and `RESEARCH_CONSENT_VERSION` is already 2 (the approved terms), so the step left is `RESEARCH_LOGGING_ENABLED=true` in the server's `.env` and a restart. Nothing then asks anyone to take part: the protocol forbids soliciting, so the panel opens only from the account menu or the editor's foot link. A consent given under version 1 stops counting until the person agrees again in the panel.
 - [ ] **Outreach** — the reusable kit is in [`OUTREACH.md`](OUTREACH.md) (libraries / DORA-CoARA / OpenAlex user group).
 
 ## Switched off, optional or dormant
 
-- **Research logging** — approved (Nagoya University Bioethics Review Committee, 2026-10-21, 試験番号 2026-0310), switch still OFF until the consent panel is live in production. The research export stays gated (`RESEARCH_EXPORT_*`) until its de-identified fields are finalised against the pre-registration. The consent text exists in Japanese and English only; the other eight languages wait for an approved amendment.
+- **Research logging** — ON in production (`RESEARCH_LOGGING_ENABLED=true` in the server's `.env`) for study 2026-0310, approved by Nagoya University's Bioethics Review Committee on 2026-10-21. It records only for people who agreed in the panel, which opens from the account menu or the editor's foot link: the protocol forbids soliciting. The research export stays OFF, gated (`RESEARCH_EXPORT_*`) until its de-identified fields are finalised against the pre-registration. The consent text exists in Japanese and English only; the other eight languages wait for an approved amendment.
 - **Upstream OpenAlex curation** — OFF (`OPENALEX_CURATION_ENABLED` unset); the payload is PROVISIONAL until the real OpenAlex curation API contract is confirmed.
 - **WHO ICTRP trials** — DORMANT: the `IctrpTrial` table is empty until WHO clears the use and the weekly import runs.
 - **FORRT replications** — DORMANT: the `ForrtReplication` table is empty; no FReD seed ships in the repository yet.

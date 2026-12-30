@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchCrossrefGrantsByOrcid } from "@/lib/crossref/client";
+import { fetchCrossrefByOrcid } from "@/lib/crossref/client";
 
 const ORCID = "0000-0001-9773-0023";
 const MAILTO = "test@example.org";
+const grantsOf = async (orcid: string) => (await fetchCrossrefByOrcid(orcid, MAILTO)).grants;
 
 function mockFetch(impl: (url: unknown) => Response | Promise<Response>) {
   vi.stubGlobal("fetch", vi.fn(impl));
@@ -80,11 +81,11 @@ const WORK_LIST = {
   },
 };
 
-describe("fetchCrossrefGrantsByOrcid", () => {
+describe("fetchCrossrefByOrcid: grants", () => {
   it("returns [] for an empty ORCID without fetching", async () => {
     const spy = vi.fn();
     vi.stubGlobal("fetch", spy);
-    expect(await fetchCrossrefGrantsByOrcid("", MAILTO)).toEqual([]);
+    expect(await grantsOf("")).toEqual([]);
     expect(spy).not.toHaveBeenCalled();
   });
 
@@ -95,7 +96,7 @@ describe("fetchCrossrefGrantsByOrcid", () => {
       return new Response(JSON.stringify(WORK_LIST), { status: 200 });
     });
     // Accepts the URL form; normalized to the bare iD for the filter.
-    const grants = await fetchCrossrefGrantsByOrcid(`https://orcid.org/${ORCID}`, MAILTO);
+    const grants = await grantsOf(`https://orcid.org/${ORCID}`);
     const decoded = decodeURIComponent(calledUrl);
     expect(decoded).toContain("filter=orcid:0000-0001-9773-0023,type:grant");
     expect(decoded).toContain("mailto=test@example.org");
@@ -132,7 +133,7 @@ describe("fetchCrossrefGrantsByOrcid", () => {
 
   it("returns [] on a non-OK response", async () => {
     mockFetch(() => new Response("err", { status: 500 }));
-    expect(await fetchCrossrefGrantsByOrcid(ORCID, MAILTO)).toEqual([]);
+    expect(await grantsOf(ORCID)).toEqual([]);
   });
 
   it("fails soft (returns []) when the fetch throws", async () => {
@@ -140,6 +141,6 @@ describe("fetchCrossrefGrantsByOrcid", () => {
     mockFetch(() => {
       throw new Error("network down");
     });
-    expect(await fetchCrossrefGrantsByOrcid(ORCID, MAILTO)).toEqual([]);
+    expect(await grantsOf(ORCID)).toEqual([]);
   });
 });

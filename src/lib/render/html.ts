@@ -26,6 +26,7 @@ import { verifiedAsserter, verifiedSuffix } from "./textMarks";
 import { workIndicators } from "./workIndicators";
 import type { RenderedSection } from "./templates/types";
 import type { RenderOpts, Renderer, RenderInput, RenderResult } from "./types";
+import { warmCitations } from "./warmCitations";
 
 export { cvSlug } from "./slug";
 
@@ -615,6 +616,7 @@ export function renderCvHtml(cv: CanonicalCv, opts?: RenderOpts): string {
 export const htmlRenderer: Renderer = {
   format: "html",
   async render({ cv, opts }: RenderInput): Promise<RenderResult> {
+    await warmCitations(cv, "html");
     const html = renderCvHtml(cv, opts);
     return {
       format: "html",

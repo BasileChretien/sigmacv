@@ -3,12 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
   createMany: vi.fn(),
+  updateMany: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
   prisma: {
     user: { findUnique: mocks.findUnique },
-    researchEvent: { createMany: mocks.createMany },
+    // Events are written only inside the transaction that locks the user row.
+    $transaction: (run: (tx: unknown) => Promise<unknown>) =>
+      run({
+        user: { updateMany: mocks.updateMany },
+        researchEvent: { createMany: mocks.createMany },
+      }),
   },
 }));
 
@@ -31,6 +37,7 @@ const base = () => buildCanonicalCv({ id: "cv", resolved, works, now: "2026-06-0
 beforeEach(() => {
   mocks.findUnique.mockReset();
   mocks.createMany.mockReset().mockResolvedValue({ count: 0 });
+  mocks.updateMany.mockReset().mockResolvedValue({ count: 1 });
   // The logging cases below assume the programme is ON; the default-off state is
   // covered by its own test.
   process.env.RESEARCH_LOGGING_ENABLED = "true";
@@ -132,6 +139,25 @@ describe("logCvSave", () => {
     expect(dismissal).toBeDefined();
     // A count only — no pair keys / identifiers in the payload.
     expect(dismissal!.payload).toEqual({ count: 2 });
+  });
+
+  it("writes nothing when the person stops taking part while the save is running", async () => {
+    // Consenting at the first check; the locked re-check finds no such row.
+    mocks.findUnique.mockResolvedValue({
+      researchConsent: true,
+      researchConsentVersion: RESEARCH_CONSENT_VERSION,
+    });
+    mocks.updateMany.mockResolvedValue({ count: 0 });
+    await logCvSave("u1", base(), base());
+    expect(mocks.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "u1",
+        researchConsent: true,
+        researchConsentVersion: RESEARCH_CONSENT_VERSION,
+      },
+      data: { researchConsentVersion: RESEARCH_CONSENT_VERSION },
+    });
+    expect(mocks.createMany).not.toHaveBeenCalled();
   });
 
   it("never throws even if the DB write fails", async () => {

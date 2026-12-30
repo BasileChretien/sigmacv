@@ -174,12 +174,17 @@ async function withdraw(userId: string, locale: string | null) {
       where: { id: userId },
       select: { researchConsent: true, researchConsentVersion: true },
     });
-    await tx.researchEvent.deleteMany({ where: { userId } });
-    if (!user?.researchConsent) return false;
+    if (!user?.researchConsent) {
+      await tx.researchEvent.deleteMany({ where: { userId } });
+      return false;
+    }
+    // Clear the consent BEFORE deleting: this waits for a save that is writing
+    // events (`logCvSave` holds the same row), so the delete sees them too.
     await tx.user.update({
       where: { id: userId },
       data: { researchConsent: false, researchConsentAt: null, researchConsentVersion: null },
     });
+    await tx.researchEvent.deleteMany({ where: { userId } });
     await tx.researchConsentRecord.create({
       data: {
         userId,

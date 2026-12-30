@@ -1,7 +1,7 @@
 import { safeParseCanonicalCv } from "../../src/lib/canonical/schema";
 import { db } from "../fixtures/db";
 import { expect, test } from "../fixtures/auth";
-import { openEditorPart, sectionTitles } from "../fixtures/editor";
+import { openEditorPart, saveCv, sectionTitles } from "../fixtures/editor";
 
 /**
  * Drag-to-reorder is the CV editor's only interaction with NO other coverage:
@@ -11,7 +11,8 @@ import { openEditorPart, sectionTitles } from "../fixtures/editor";
  * exactly the exposure left open when motion went 12.x -> 13.x.
  *
  * Two properties are worth pinning, because they are what the implementation
- * deliberately arranges (`SectionsList.tsx`):
+ * deliberately arranges (`sections-list/SectionHeader.tsx` has the handle,
+ * `sections-list/SectionCard.tsx` the `dragListener`):
  *   1. dragging the ⠿ handle reorders, and the new order PERSISTS through save;
  *   2. dragging the card body does NOT — `dragListener={false}` exists so the
  *      title input and the buttons inside each card stay clickable.
@@ -176,8 +177,7 @@ test("drag a section by its handle → order changes and persists", async ({
 
   // Persist, then prove it survived a round trip rather than only moving in the
   // DOM — this is what exercises reorderSections() plus the save path.
-  await page.getByRole("button", { name: /^Save$/ }).click();
-  await expect(page.getByText("Saved.")).toBeVisible();
+  await saveCv(page);
 
   const row = await db.cv.findUnique({ where: { userId: authedUserId } });
   const parsed = safeParseCanonicalCv(row?.document);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { withLaterEdits } from "@/lib/canonical/mergeEdits";
 import type { CanonicalCv } from "@/lib/canonical/schema";
 import { safeParseSyncReport, type SyncReport } from "@/lib/cv/syncReport";
 import { NO_INSTITUTION_PAGE, type InstitutionPageState } from "@/lib/cv/institutionConsent";
@@ -24,11 +25,17 @@ import { isPromptDismissed, shouldOfferInstitutionPrompt } from "@/lib/cv/instit
 import { isIndexingPromptDismissed, shouldOfferIndexingPrompt } from "@/lib/cv/indexingPrompt";
 import CvEditor, { type CvEditorHandle } from "./CvEditor";
 import CvPreview from "./CvPreview";
-import DisambiguationCoachmark, { COACHMARK_DISMISS_KEY } from "./DisambiguationCoachmark";
+import type { DigestSettings } from "./DigestAddress";
+import DigestPrompt, { DIGEST_PROMPT_DISMISS_KEY } from "./DigestPrompt";
+import NextSteps, {
+  isNextStepsDismissed,
+  dismissNextSteps,
+  type NextStepAction,
+} from "./NextSteps";
 import FreezeRequestBanner from "./FreezeRequestBanner";
 import InstitutionListingPrompt from "./InstitutionListingPrompt";
 import IndexingPrompt from "./IndexingPrompt";
-import PublishNudge from "./PublishNudge";
+import PublishNudge, { isPublishNudgeDismissed } from "./PublishNudge";
 import PopoverGroup from "./PopoverGroup";
 import ResearchParticipationPanel from "./ResearchParticipationPanel";
 import SyncReportBanner, { SYNC_REPORT_DISMISS_KEY } from "./SyncReportBanner";
@@ -44,6 +51,19 @@ const DOCUMENT_EXPORT_FORMATS: ReadonlySet<ExportFormat> = new Set<ExportFormat>
   "latex",
   "markdown",
 ]);
+
+/** Funder formats: a finished document too, so they end the first-visit steps, but
+ *  no sign that the CV itself is ready for a public page. */
+const GRANT_CV_EXPORT_FORMATS: ReadonlySet<ExportFormat> = new Set<ExportFormat>([
+  "biosketch",
+  "erc",
+  "msca",
+  "nsf",
+  "jsps",
+]);
+
+/** How long a control the next steps point at stays highlighted. */
+const HIGHLIGHT_MS = 1800;
 
 /** A stable empty crosswalk (a fresh `[]` per render would defeat the worklist's memo). */
 const NO_FUNDER_CROSSWALK: readonly FunderRow[] = [];
@@ -176,6 +196,13 @@ export default function CvWorkspace({
     setStatus(message);
     setStatusKind(message ? kind : "");
   }, []);
+  // Owned here, as the account menu forgets its own state when it closes and the
+  // one-time offer below changes the same settings.
+  const [digest, setDigest] = useState<DigestSettings>({
+    optIn: digestOptIn,
+    contactEmail: digestContactEmail,
+    contactEmailVerified: digestContactEmailVerified,
+  });
   const [exportFormat, setExportFormat] = useState<ExportFormat>("pdf");
   // True while an export is being produced + downloaded (the PDF render is the
   // slow one) so the Export button can disable + show progress instead of looking
@@ -243,6 +270,15 @@ export default function CvWorkspace({
   const cvRef = useRef(cv);
   cvRef.current = cv;
   const savingRef = useRef(false);
+  // What the server may hold, oldest first: the last document it is known to have
+  // stored, then every one sent since. They tell an edit from what a sync brings.
+  // Between them, each version that removed a section: added again, a section no longer
+  // shows that what it held was removed.
+  const sentRef = useRef<CanonicalCv[]>(initialCv ? [initialCv] : []);
+  const syncRunningRef = useRef(false);
+  const saveInFlightRef = useRef<Promise<unknown> | null>(null);
+  // The document whose save last failed: the auto-save must not retry it.
+  const failedSaveRef = useRef<CanonicalCv | null>(null);
   // Lets the sync banner jump the editor to a "to review" item across components.
   const editorRef = useRef<CvEditorHandle>(null);
 
@@ -322,6 +358,10 @@ export default function CvWorkspace({
       ) {
         setPreviewSurface("public");
       }
+      const nextIds = new Set(next.sections.map((s) => s.id));
+      if (prev?.sections.some((s) => !nextIds.has(s.id))) {
+        sentRef.current = [...sentRef.current, next];
+      }
       setCv(next);
       setDirty(true);
       showStatus("");
@@ -333,6 +373,7 @@ export default function CvWorkspace({
   // and stay clean (no pending save) rather than marking the doc dirty.
   const handleClaimAdded = useCallback(
     (next: CanonicalCv) => {
+      sentRef.current = syncRunningRef.current ? [...sentRef.current, next] : [next];
       setCv(next);
       setDirty(false);
       showStatus(t(uiLocale, "savedStatus"), "ok");
@@ -344,19 +385,30 @@ export default function CvWorkspace({
     if (!cv || savingRef.current) return false;
     const snapshot = cv;
     savingRef.current = true;
+    sentRef.current = [...sentRef.current, snapshot];
     setSaving(true);
     showStatus("");
     try {
-      await apiFetch("/api/cv", "PATCH", { document: snapshot });
-      // Only clear the dirty flag if nothing was edited while the save was in
-      // flight; otherwise the pending auto-save persists the newer document.
-      if (cvRef.current === snapshot) setDirty(false);
-      showStatus(t(uiLocale, "savedStatus"), "ok");
+      const request = apiFetch("/api/cv", "PATCH", { document: snapshot });
+      saveInFlightRef.current = request;
+      await request;
+      failedSaveRef.current = null;
+      if (!syncRunningRef.current) {
+        const stored = sentRef.current.lastIndexOf(snapshot);
+        sentRef.current = stored < 0 ? [snapshot] : sentRef.current.slice(stored);
+      }
+      // Only report the document as saved if nothing was edited while the save
+      // was in flight; otherwise the auto-save persists the newer one next.
+      if (cvRef.current === snapshot) {
+        setDirty(false);
+        showStatus(t(uiLocale, "savedStatus"), "ok");
+      }
       void refreshPublishState();
       return true;
     } catch (err) {
       // Leave the document dirty so the Save button + navigate-away guard still
       // protect the edit; do not auto-retry in a loop.
+      failedSaveRef.current = snapshot;
       showStatus(err instanceof Error ? err.message : t(uiLocale, "saveFailed"), "error");
       return false;
     } finally {
@@ -371,16 +423,18 @@ export default function CvWorkspace({
   handleSaveRef.current = handleSave;
 
   // Auto-save: persist a short while after edits settle. Re-scheduled on every
-  // edit (debounce). A successful save clears `dirty` (which short-circuits this
-  // effect); a failed save leaves it dirty without auto-retrying in a loop — the
-  // next edit, or the Save button, re-triggers it.
+  // edit (debounce), and when a save ends, so an edit made while it was in flight
+  // is saved in turn. A successful save clears `dirty` when nothing was edited
+  // meanwhile (which short-circuits this effect); a failed save, automatic or
+  // not, leaves it dirty without auto-retrying — the next edit, or the Save
+  // button, re-triggers it.
   useEffect(() => {
-    if (!cv || !dirty) return;
+    if (!cv || !dirty || saving || cv === failedSaveRef.current) return;
     const handle = setTimeout(() => {
       void handleSaveRef.current();
     }, AUTOSAVE_DELAY_MS);
     return () => clearTimeout(handle);
-  }, [cv, dirty]);
+  }, [cv, dirty, saving]);
 
   // Guard against losing unsaved edits (or an in-flight save) on navigate-away.
   useEffect(() => {
@@ -397,14 +451,28 @@ export default function CvWorkspace({
     setSyncing(true);
     showStatus("");
     try {
+      // The sync then starts from what that save holds: applied to the answer again,
+      // an entry just added would come back beside the work the sync replaced it with.
+      if (savingRef.current) await saveInFlightRef.current?.catch(() => undefined);
+      syncRunningRef.current = true;
       const data = (await apiFetch("/api/cv/sync", "POST")) as {
         cv: CanonicalCv;
         report?: unknown;
       };
-      setCv(data.cv);
+      // A save still in flight may put its older document over the synced one: wait for it,
+      // so that what is on screen is saved over it.
+      await saveInFlightRef.current?.catch(() => undefined);
+      // A sync takes seconds, and runs by itself when the editor opens: what was
+      // edited meanwhile stays, and the auto-save stores it.
+      const sent = sentRef.current;
+      const next = cvRef.current ? withLaterEdits(data.cv, [...sent, cvRef.current]) : data.cv;
+      sentRef.current = [data.cv];
+      cvRef.current = next;
+      setCv(next);
       // Shape-validated: a report the client can't parse degrades to "none".
       setSyncReport(safeParseSyncReport(data.report));
-      setDirty(false);
+      // A save sent meanwhile may also have replaced what the sync stored.
+      setDirty(next !== data.cv || sent.length > 1);
       setSyncError(false);
       showStatus(t(uiLocale, "syncedStatus"), "ok");
       void refreshPublishState();
@@ -414,6 +482,7 @@ export default function CvWorkspace({
       // like "you have no works" — surface a distinct, retryable error instead.
       if (!cvRef.current) setSyncError(true);
     } finally {
+      syncRunningRef.current = false;
       setSyncing(false);
     }
   }, [uiLocale, showStatus, refreshPublishState]);
@@ -430,8 +499,8 @@ export default function CvWorkspace({
   }, [autoSyncOnLoad, initialCv, handleSync]);
 
   // ── Onboarding sequencer ────────────────────────────────────────────────
-  // The first-run prompts (the "what changed" sync banner, the disambiguation
-  // coachmark, the publish nudge) used to stack and overwhelm. Show ONE at a
+  // The first-run prompts (the "what changed" sync banner, the next steps, the
+  // publish nudge) used to stack and overwhelm. Show ONE at a
   // time, highest-priority first; dismissing the active one reveals the next.
   const hasPublications = !!cv?.sections.some(
     (s) => (s.type === "publications" || s.type === "preprints") && s.items.length > 0,
@@ -448,6 +517,13 @@ export default function CvWorkspace({
   // The open study is reachable by all; a closed one only by those who can stop.
   const researchReachable = researchEnabled || researchConsent;
   const [freezeRequestOpen, setFreezeRequestOpen] = useState(false);
+  // A yes to one of the two page asks leaves its confirmation on screen: the
+  // offer of the email updates, which would replace it, waits for another visit.
+  const [pageAskAnswered, setPageAskAnswered] = useState(false);
+  const answerPublishPrompt = useCallback((next: typeof publishState) => {
+    setPageAskAnswered(true);
+    setPublishState(next);
+  }, []);
   useEffect(() => {
     const read = (key: string): string | null => {
       try {
@@ -456,13 +532,18 @@ export default function CvWorkspace({
         return null;
       }
     };
+    const nextSteps = hasPublications && !isNextStepsDismissed();
     setActiveOnboarding(
       selectOnboardingStep({
+        // On a first visit the next steps say what to do with the entries; the
+        // first import's report (counts, and per-source review links) follows
+        // once they are closed.
         syncReport:
           !!syncReport &&
+          !(syncReport.initial && nextSteps) &&
           (syncReport.addedTotal > 0 || syncReport.removedTotal > 0) &&
           read(SYNC_REPORT_DISMISS_KEY) !== syncReport.syncedAt,
-        coachmark: hasPublications && read(COACHMARK_DISMISS_KEY) !== "1",
+        nextSteps,
         indexing:
           !researchOpen &&
           !freezeRequestOpen &&
@@ -474,10 +555,31 @@ export default function CvWorkspace({
             publishState,
             isPromptDismissed(publishState.institutionPage.visibleCurrentRorIds),
           ),
+        digest:
+          !researchOpen &&
+          !freezeRequestOpen &&
+          !pageAskAnswered &&
+          !digest.optIn &&
+          read(DIGEST_PROMPT_DISMISS_KEY) !== "1",
       }),
     );
     // onboardingTick re-reads localStorage after a dismissal advances the queue.
-  }, [syncReport, hasPublications, onboardingTick, publishState, researchOpen, freezeRequestOpen]);
+  }, [
+    syncReport,
+    hasPublications,
+    onboardingTick,
+    publishState,
+    researchOpen,
+    freezeRequestOpen,
+    pageAskAnswered,
+    digest.optIn,
+  ]);
+
+  // An export is the person's own signal that the CV is presentable, and the
+  // offer that answers it is only on time right then. So it goes before whatever
+  // onboarding prompt is still open, which returns once the offer is answered.
+  const nudgeShowing = exportNudgeArmed && !publishState.published;
+  const shownOnboarding = nudgeShowing ? null : activeOnboarding;
 
   const handleExport = useCallback(async () => {
     // Export uses the SAVED document — don't download a stale file if the
@@ -511,15 +613,29 @@ export default function CvWorkspace({
       // Just exported a finished document and the page isn't live yet — this is
       // the moment to offer a living public page (the nudge self-hides once
       // published or dismissed; raw data/grant-CV exports don't arm it).
-      if (!publishState.published && DOCUMENT_EXPORT_FORMATS.has(exportFormat)) {
-        setExportNudgeArmed(true);
+      const isDocument = DOCUMENT_EXPORT_FORMATS.has(exportFormat);
+      if (isDocument || GRANT_CV_EXPORT_FORMATS.has(exportFormat)) {
+        // The CV is finished: the first-visit steps have done their work.
+        dismissNextSteps();
+        advanceOnboarding();
+      }
+      if (isDocument) {
+        if (!publishState.published && !isPublishNudgeDismissed()) setExportNudgeArmed(true);
       }
     } catch {
       showStatus(t(uiLocale, "exportFailed"), "error");
     } finally {
       setExporting(false);
     }
-  }, [dirty, handleSave, exportFormat, showStatus, uiLocale, publishState.published]);
+  }, [
+    dirty,
+    handleSave,
+    exportFormat,
+    showStatus,
+    uiLocale,
+    publishState.published,
+    advanceOnboarding,
+  ]);
 
   // Deep-link from the Publish menu to the public-page-style picker: on a phone,
   // make sure the editor pane (not the preview) is showing, then jump the editor
@@ -527,6 +643,32 @@ export default function CvWorkspace({
   const handleEditPublicStyle = useCallback(() => {
     setPane("editor");
     editorRef.current?.jumpToPublicStyle();
+  }, []);
+
+  // The first-visit steps open the place where each one is done.
+  const highlightTimer = useRef<number | undefined>(undefined);
+  const handleNextStep = useCallback((action: NextStepAction) => {
+    if (action === "export") {
+      // The button is disabled during a save or a sync, and then cannot take the
+      // focus; the format list beside it always can.
+      const button = document.querySelector<HTMLButtonElement>(".export-btn:enabled");
+      (button ?? document.querySelector<HTMLElement>(".export-format"))?.focus();
+      // Browsers draw no focus ring after a click, so point at the controls too.
+      // Taking the class off first replays the pulse on a second click.
+      const controls = document.querySelector<HTMLElement>(".export-split");
+      if (!controls) return;
+      window.clearTimeout(highlightTimer.current);
+      controls.classList.remove("publish-toggle-highlight");
+      void controls.offsetWidth;
+      controls.classList.add("publish-toggle-highlight");
+      highlightTimer.current = window.setTimeout(
+        () => controls.classList.remove("publish-toggle-highlight"),
+        HIGHLIGHT_MS,
+      );
+      return;
+    }
+    setPane("editor");
+    editorRef.current?.openPart(action === "design" ? "design" : "content");
   }, []);
 
   return (
@@ -573,9 +715,10 @@ export default function CvWorkspace({
           onPublishStateChange={setPublishState}
           onEditPublicStyle={handleEditPublicStyle}
           onOpenResearch={researchReachable ? openResearch : undefined}
-          digestOptIn={digestOptIn}
-          digestContactEmail={digestContactEmail}
-          digestContactEmailVerified={digestContactEmailVerified}
+          digestOptIn={digest.optIn}
+          digestContactEmail={digest.contactEmail}
+          digestContactEmailVerified={digest.contactEmailVerified}
+          onDigestChange={setDigest}
           accountEmail={accountEmail}
           signOutAction={signOutAction}
         />
@@ -594,48 +737,60 @@ export default function CvWorkspace({
           <SyncReportBanner
             report={syncReport}
             locale={uiLocale}
-            suppressed={activeOnboarding !== "syncReport"}
+            suppressed={shownOnboarding !== "syncReport"}
             onDismissed={advanceOnboarding}
             onFocusItem={(id) => editorRef.current?.jumpToItem(id)}
             cv={cv}
           />
-          <DisambiguationCoachmark
+          <NextSteps
+            cv={cv}
             locale={uiLocale}
             show={hasPublications}
-            suppressed={activeOnboarding !== "coachmark"}
+            suppressed={shownOnboarding !== "nextSteps"}
+            onAction={handleNextStep}
             onDismissed={advanceOnboarding}
           />
-          {/* Fires after a successful document export (armed in handleExport),
-              never during first-run onboarding — and waits if an onboarding
-              prompt is somehow still active so prompts never stack. */}
+          {/* Fires after a successful document export (armed in handleExport)
+              and takes the place of any onboarding prompt still open, so the
+              two never stack. */}
           <PublishNudge
             published={publishState.published}
             locale={uiLocale}
-            suppressed={!exportNudgeArmed || activeOnboarding !== null}
+            suppressed={!nudgeShowing}
             onDismissed={() => setExportNudgeArmed(false)}
           />
           {/* The one-time institution ask — OWNER ONLY (this workspace never
               renders for the anonymous preview). Appears once the page is live
               and indexable and a current position is linked to a ROR record the
               CV is not yet listed under; nothing pre-ticked, nothing decided by
-              silence. It is the LAST step of the onboarding sequencer, whose
+              silence. It is a late step of the onboarding sequencer, whose
               condition also covers the open research panel and a freeze
               request — so it never stacks with any of them. */}
           <IndexingPrompt
             locale={uiLocale}
             state={publishState}
             suppressed={
-              activeOnboarding !== "indexing" &&
-              (activeOnboarding !== null || researchOpen || freezeRequestOpen)
+              shownOnboarding !== "indexing" &&
+              (shownOnboarding !== null || researchOpen || freezeRequestOpen)
             }
             onDismissed={advanceOnboarding}
-            onPublishStateChange={setPublishState}
+            onPublishStateChange={answerPublishPrompt}
           />
           <InstitutionListingPrompt
             locale={uiLocale}
             state={publishState}
-            suppressed={activeOnboarding !== "institution"}
-            onPublishStateChange={setPublishState}
+            suppressed={shownOnboarding !== "institution"}
+            onPublishStateChange={answerPublishPrompt}
+          />
+          {/* The email updates, offered once, after every other prompt. */}
+          <DigestPrompt
+            settings={digest}
+            accountEmail={accountEmail}
+            locale={uiLocale}
+            suppressed={shownOnboarding !== "digest"}
+            yielding={nudgeShowing || (shownOnboarding !== null && shownOnboarding !== "digest")}
+            onSettingsChange={setDigest}
+            onDismissed={advanceOnboarding}
           />
           {/* Mobile-only pane switch: on a phone the two panes stack and only
               the active one shows, so you don't scroll past the whole editor to

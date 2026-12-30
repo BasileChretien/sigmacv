@@ -93,7 +93,7 @@ const RESEARCH_PANEL: Record<Locale, ResearchPanelStrings> = {
     stop: "Stop taking part",
     stopTitle: "Stop taking part?",
     stopBody:
-      "Your research data will be deleted, except results already published. Nothing else changes in SigmaCV.",
+      "Your research data will be deleted, although it may not be possible to remove it from results already aggregated or published. Nothing else changes in SigmaCV.",
     cancel: "Cancel",
     stopped: "You have stopped taking part. Your research data has been deleted.",
     stopStale: "Withdraw the earlier consent",
@@ -133,7 +133,8 @@ const RESEARCH_PANEL: Record<Locale, ResearchPanelStrings> = {
     recordLink: "下载同意记录",
     stop: "停止参与",
     stopTitle: "停止参与？",
-    stopBody: "您的研究数据将被删除（已发表的结果除外）。SigmaCV 的其他功能不受影响。",
+    stopBody:
+      "您的研究数据将被删除，但可能无法从已汇总或已发表的结果中移除。SigmaCV 的其他功能不受影响。",
     cancel: "取消",
     stopped: "您已停止参与。您的研究数据已被删除。",
     stopStale: "撤回早期的同意",
@@ -176,7 +177,7 @@ const RESEARCH_PANEL: Record<Locale, ResearchPanelStrings> = {
     stop: "Dejar de participar",
     stopTitle: "¿Dejar de participar?",
     stopBody:
-      "Se eliminarán tus datos de investigación, salvo los resultados ya publicados. Nada más cambia en SigmaCV.",
+      "Se eliminarán tus datos de investigación, aunque puede que no sea posible retirarlos de resultados ya agregados o publicados. Nada más cambia en SigmaCV.",
     cancel: "Cancelar",
     stopped: "Has dejado de participar. Tus datos de investigación se han eliminado.",
     stopStale: "Retirar el consentimiento anterior",
@@ -220,7 +221,7 @@ const RESEARCH_PANEL: Record<Locale, ResearchPanelStrings> = {
     stop: "Arrêter de participer",
     stopTitle: "Arrêter de participer ?",
     stopBody:
-      "Vos données de recherche seront supprimées, sauf les résultats déjà publiés. Rien d’autre ne change dans SigmaCV.",
+      "Vos données de recherche seront supprimées, mais il peut être impossible de les retirer de résultats déjà agrégés ou publiés. Rien d’autre ne change dans SigmaCV.",
     cancel: "Annuler",
     stopped: "Vous avez arrêté de participer. Vos données de recherche ont été supprimées.",
     stopStale: "Retirer le consentement antérieur",
@@ -264,7 +265,7 @@ const RESEARCH_PANEL: Record<Locale, ResearchPanelStrings> = {
     stop: "Teilnahme beenden",
     stopTitle: "Teilnahme beenden?",
     stopBody:
-      "Ihre Forschungsdaten werden gelöscht, ausgenommen bereits veröffentlichte Ergebnisse. Sonst ändert sich in SigmaCV nichts.",
+      "Ihre Forschungsdaten werden gelöscht; aus bereits zusammengefassten oder veröffentlichten Ergebnissen lassen sie sich möglicherweise nicht mehr entfernen. Sonst ändert sich in SigmaCV nichts.",
     cancel: "Abbrechen",
     stopped: "Sie haben Ihre Teilnahme beendet. Ihre Forschungsdaten wurden gelöscht.",
     stopStale: "Frühere Einwilligung widerrufen",
@@ -306,7 +307,7 @@ const RESEARCH_PANEL: Record<Locale, ResearchPanelStrings> = {
     stop: "参加をやめる（同意の撤回）",
     stopTitle: "参加をやめますか？",
     stopBody:
-      "研究用データを削除します（既に公表した結果を除く）。SigmaCVのほかの機能は何も変わりません。",
+      "研究用データを削除します。ただし、既に集計・公表された結果からは取り除けない場合があります。SigmaCVのほかの機能は何も変わりません。",
     cancel: "キャンセル",
     stopped: "参加をやめました。研究用データは削除しました。",
     stopStale: "以前の同意を撤回する",
@@ -349,7 +350,7 @@ const RESEARCH_PANEL: Record<Locale, ResearchPanelStrings> = {
     stop: "Deixar de participar",
     stopTitle: "Deixar de participar?",
     stopBody:
-      "Seus dados de pesquisa serão excluídos, exceto resultados já publicados. Nada mais muda no SigmaCV.",
+      "Seus dados de pesquisa serão excluídos, embora talvez não seja possível retirá-los de resultados já agregados ou publicados. Nada mais muda no SigmaCV.",
     cancel: "Cancelar",
     stopped: "Você deixou de participar. Seus dados de pesquisa foram excluídos.",
     stopStale: "Retirar o consentimento anterior",
@@ -392,7 +393,7 @@ const RESEARCH_PANEL: Record<Locale, ResearchPanelStrings> = {
     stop: "Smetti di partecipare",
     stopTitle: "Smettere di partecipare?",
     stopBody:
-      "I tuoi dati di ricerca saranno eliminati, tranne i risultati già pubblicati. Nient’altro cambia in SigmaCV.",
+      "I tuoi dati di ricerca saranno eliminati, ma potrebbe non essere possibile rimuoverli da risultati già aggregati o pubblicati. Nient’altro cambia in SigmaCV.",
     cancel: "Annulla",
     stopped: "Hai smesso di partecipare. I tuoi dati di ricerca sono stati eliminati.",
     stopStale: "Revoca il consenso precedente",
@@ -434,7 +435,7 @@ const RESEARCH_PANEL: Record<Locale, ResearchPanelStrings> = {
     stop: "참여 중단",
     stopTitle: "참여를 중단하시겠어요?",
     stopBody:
-      "이미 발표된 결과를 제외한 연구 데이터가 삭제됩니다. SigmaCV의 다른 기능은 그대로입니다.",
+      "연구 데이터가 삭제됩니다. 다만 이미 집계되거나 발표된 결과에서는 제거하지 못할 수 있습니다. SigmaCV의 다른 기능은 그대로입니다.",
     cancel: "취소",
     stopped: "참여를 중단했습니다. 연구 데이터가 삭제되었습니다.",
     stopStale: "이전 동의 철회",
@@ -477,7 +478,7 @@ const RESEARCH_PANEL: Record<Locale, ResearchPanelStrings> = {
     stop: "Прекратить участие",
     stopTitle: "Прекратить участие?",
     stopBody:
-      "Ваши исследовательские данные будут удалены, кроме уже опубликованных результатов. Больше ничего в SigmaCV не изменится.",
+      "Ваши исследовательские данные будут удалены, но из уже обобщённых или опубликованных результатов удалить их может быть невозможно. Больше ничего в SigmaCV не изменится.",
     cancel: "Отмена",
     stopped: "Вы прекратили участие. Ваши исследовательские данные удалены.",
     stopStale: "Отозвать прежнее согласие",

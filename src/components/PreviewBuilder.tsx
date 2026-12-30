@@ -34,7 +34,7 @@ interface OkResult {
   sourceCounts?: Record<string, number>;
 }
 
-type Phase = "searching" | "ready" | "empty" | "error" | "rate";
+type Phase = "searching" | "ready" | "empty" | "error" | "rate" | "busy";
 
 /**
  * The no-login preview's LIVE builder. Opens the `/api/preview/build` NDJSON
@@ -129,7 +129,7 @@ export default function PreviewBuilder({
                 });
                 setPhase("ready");
               } else {
-                setPhase(evt.status === "empty" ? "empty" : "error");
+                setPhase(evt.status === "empty" || evt.status === "busy" ? evt.status : "error");
               }
             }
           }
@@ -162,11 +162,13 @@ export default function PreviewBuilder({
     );
   }
 
-  if (phase === "empty" || phase === "error" || phase === "rate") {
-    const heading =
-      phase === "empty" ? s.emptyHeading : phase === "rate" ? s.rateLimitedHeading : s.errorHeading;
-    const body =
-      phase === "empty" ? s.emptyBody : phase === "rate" ? s.rateLimitedBody : s.errorBody;
+  if (phase !== "searching" && phase !== "ready") {
+    const [heading, body] = {
+      empty: [s.emptyHeading, s.emptyBody],
+      rate: [s.rateLimitedHeading, s.rateLimitedBody],
+      busy: [s.busyHeading, s.busyBody],
+      error: [s.errorHeading, s.errorBody],
+    }[phase];
     return (
       <div className="preview-builder-notice" lang={loc}>
         <div className="preview-empty">

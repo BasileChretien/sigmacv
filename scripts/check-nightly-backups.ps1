@@ -13,6 +13,7 @@
     * a dump exists for EACH of the four streams (sigmacv, metabase, plausible,
       clickhouse) -- per stream, so one silently stopping is visible rather than
       hidden behind the other three
+    * every dump the server holds is encrypted
     * the Postgres verifier logged OK that day
     * the ClickHouse verifier logged OK that day
 
@@ -98,9 +99,15 @@ Say "=== SigmaCV nightly backup check - $([DateTime]::UtcNow.ToString('yyyy-MM-d
 Say "  ssh: $Ssh"
 
 function Invoke-Remote([string]$Command) {
+  # Under "Stop", Windows PowerShell 5.1 crashes on the first line ssh writes to
+  # stderr, before the exit code below is read.
+  $ErrorActionPreference = "Continue"
   $out = & $Ssh -o BatchMode=yes -o ConnectTimeout=30 $RemoteHost $Command 2>&1
   if ($LASTEXITCODE -ne 0) {
-    Bad "  FAIL ssh exited $LASTEXITCODE : $($out | Select-Object -First 2)"
+    # Write-Host, not Bad: Bad's text would become this function's return value, and
+    # an unreachable server would then read as "every backup is missing".
+    Write-Host "  FAIL ssh exited $LASTEXITCODE : $($out | Select-Object -First 2)"
+    $script:Failed = $true
     return $null
   }
   return $out
@@ -111,14 +118,20 @@ $listing = Invoke-Remote "ls -1 $RemoteDir 2>/dev/null"
 if ($null -eq $listing) { Say "=== check aborted ==="; exit 1 }
 
 foreach ($p in $Prefixes) {
-  $hit = @($listing | Where-Object { $_ -like "$p-$day-*" })
+  # Only the encrypted dump counts: its .sha256 alone is not a backup.
+  $hit = @($listing | Where-Object { $_ -like "$p-$day-*.gz.age" })
   if ($hit.Count -gt 0) {
     Say "  DUMP   OK      $($p.PadRight(11)) $($hit[-1])"
   } else {
-    $newest = @($listing | Where-Object { $_ -like "$p-*" } | Sort-Object)
+    $newest = @($listing | Where-Object { $_ -like "$p-*.gz.age" } | Sort-Object)
     $seen = if ($newest.Count) { $newest[-1] } else { "none at all" }
     Bad "  DUMP   MISSING $($p.PadRight(11)) nothing for $iso (newest: $seen)"
   }
+}
+
+$plain = @($listing | Where-Object { $_ -like "*.gz" })
+if ($plain.Count -gt 0) {
+  Bad "  DUMP   PLAIN   $($plain.Count) unencrypted dump(s) on the server, first: $($plain[0])"
 }
 
 # --- 2. Both verifiers logged a pass that day ---------------------------------

@@ -18,11 +18,11 @@ Checks presence/format/length only — never echoes secret values.
 ```bash
 cd ~/sigmacv
 for v in POSTGRES_PASSWORD AUTH_SECRET AUTH_URL SITE_ADDRESS \
-         ORCID_CLIENT_ID ORCID_CLIENT_SECRET ORCID_ENVIRONMENT \
+         WWW_ADDRESS ORCID_CLIENT_ID ORCID_CLIENT_SECRET ORCID_ENVIRONMENT \
          OPENALEX_MAILTO RESYNC_SECRET RATE_LIMIT_PERSIST; do
   val=$(grep -E "^${v}=" .env | head -1 | cut -d= -f2- | tr -d '"' )
   case "$v" in
-    AUTH_URL|SITE_ADDRESS|ORCID_ENVIRONMENT|OPENALEX_MAILTO|RATE_LIMIT_PERSIST|ORCID_CLIENT_ID)
+    AUTH_URL|SITE_ADDRESS|WWW_ADDRESS|ORCID_ENVIRONMENT|OPENALEX_MAILTO|RATE_LIMIT_PERSIST|ORCID_CLIENT_ID)
       echo "$v = ${val:-<UNSET>}" ;;
     *)
       echo "$v length = ${#val}" ;;
@@ -38,6 +38,7 @@ done
 | `AUTH_SECRET length`         | ≥ 44 (output of `openssl rand -base64 33`); **must be ≥ 32** or `env.ts` refuses to boot |
 | `AUTH_URL`                   | `https://sigmacv.org` — **https**, no trailing slash, host = ORCID redirect-URI host     |
 | `SITE_ADDRESS`               | `sigmacv.org`                                                                            |
+| `WWW_ADDRESS`                | `www.sigmacv.org` (redirects to `SITE_ADDRESS`; unset = no www)                          |
 | `ORCID_CLIENT_ID`            | `APP-…` (a **production** ORCID app, not sandbox)                                        |
 | `ORCID_CLIENT_SECRET length` | 36 (UUID)                                                                                |
 | `ORCID_ENVIRONMENT`          | `production` ← compose defaults to `sandbox` if unset, so this MUST be explicit          |
@@ -106,30 +107,34 @@ A backup that has never been restored is a hope, not a backup.
 > that quietly dies. Tunables: `BACKUP_DIR`, `BACKUP_GLOB`, `MAX_AGE_HOURS`,
 > `MIN_SIZE_RATIO`, `PG_SERVICE`, `PG_USER`, `PG_DB`, `SCRATCH_DB`.
 >
-> The manual steps below remain the reference for what it does, and for
-> investigating by hand when it reports a failure.
+> The manual steps below are for investigating by hand when it reports a failure.
 
 ```bash
-# 2a. Locate the cron + the newest dump (adjust path to your cron's target dir)
-crontab -l | grep -i -E 'pg_dump|backup'
-ls -lht /var/backups/sigmacv/ 2>/dev/null | head -3   # or wherever the cron writes
+# 2a. Locate the cron + the newest dump
+crontab -l | grep -i backup
+ls -lht /root/sigmacv-backups/sigmacv-*.age | head -3
 ```
 
-**Expect:** one cron line; newest file dated today/yesterday, size > 0 and in
+**Expect:** the backup lines; newest file dated today/yesterday, size > 0 and in
 the same ballpark as previous dumps (a sudden 10× shrink = broken dump).
 
+The stored files are encrypted to a key this server does not have ("Restoring for
+real", below). The one-time key of the newest dump is in RAM until a check has
+passed, so after a FAILED check it is still there. Do not make a new dump first: that
+deletes it, and with it the only way to look at the failed file on this server.
+
 ```bash
-# 2b. Restore into a scratch database INSIDE the postgres container
-cd ~/sigmacv
-LATEST=$(ls -1t /var/backups/sigmacv/*.sql.gz | head -1); echo "restoring $LATEST"
+# 2b. Restore the newest dump into a scratch database INSIDE the postgres container
+cd /root/sigmacv
+ls /run/sigmacv-backup/sigmacv-*.key || ./scripts/pg-backup.sh   # no key left: make a new dump
+LATEST=$(ls -1t /root/sigmacv-backups/sigmacv-*.sql.gz.age | head -1); echo "restoring $LATEST"
+KEY=/run/sigmacv-backup/$(basename "$LATEST").key
 docker compose exec -T postgres psql -U sigmacv -d postgres -c 'DROP DATABASE IF EXISTS restore_test;'
 docker compose exec -T postgres psql -U sigmacv -d postgres -c 'CREATE DATABASE restore_test;'
-gunzip -c "$LATEST" | docker compose exec -T postgres psql -q -U sigmacv -d restore_test
+age -d -i "$KEY" "$LATEST" | gunzip -c | docker compose exec -T postgres psql -q -U sigmacv -d restore_test
 ```
 
 **Expect:** stream of `CREATE TABLE` / `COPY n` lines, **zero `ERROR:` lines**.
-(If your cron uses `pg_dump -Fc` custom format, replace the last line with
-`docker compose exec -T postgres pg_restore -U sigmacv -d restore_test < "$LATEST"`.)
 
 ```bash
 # 2c. Row counts: live vs restored must match (modulo writes since the dump)
@@ -149,7 +154,54 @@ done
 ```bash
 # 2d. Clean up
 docker compose exec -T postgres psql -U sigmacv -d postgres -c 'DROP DATABASE restore_test;'
+rm -f "$KEY"      # once you are done with it: nothing here opens that file any more
 ```
+
+### Backups are encrypted, and this server cannot open them
+
+Every dump is stored as `<name>.gz.age`, encrypted with
+[age](https://age-encryption.org) to the maintainer's public key
+(`scripts/backup-recipient.txt`). The private key is in the maintainer's password
+manager. **It never goes on the server.** If it is lost, every backup is lost with
+it, here and on the PC.
+
+How a file the server cannot open still gets a restore test: each file is also locked
+to a one-time key made for it, held in RAM (`/run/sigmacv-backup`). The nightly check
+uses that key to restore the stored file, then deletes it. A restart between the dump
+and the check loses the key, and the check then says so: run the dump again. The plain
+dump is only ever written in RAM too. Details: `scripts/lib/backup-crypt.sh`.
+
+**Setup on a new server, before the first backup:** `apt-get install -y age`. Without
+it no backup is made at all, and the log says why. On your own copy of SigmaCV, put your
+own public key in `scripts/backup-recipient.txt` too.
+
+**Kept for 11 days**, then deleted by the next good backup of the same database. The
+privacy notice promises that a deleted account is out of the backups within 14 days;
+the PC's copy is pruned some hours after the server's.
+
+**Restoring for real** (the database is gone, or an upgrade must be undone). On the PC,
+with the private key saved to `key.txt` for the occasion. Use `-o`: Windows PowerShell's
+`>` damages binary files.
+
+```powershell
+age -d -i key.txt -o restore.sql.gz sigmacv-<TS>.sql.gz.age
+(Get-FileHash restore.sql.gz -Algorithm SHA256).Hash.ToLower()
+Get-Content sigmacv-<TS>.sql.gz.sha256      # must match the line above
+scp restore.sql.gz root@sigmacv.org:/run/
+Remove-Item restore.sql.gz, key.txt
+```
+
+The `.age` file is in `%USERPROFILE%\SigmaCV-Backups`; a newer one may still be on the
+server (`scp` it here first). Then on the server, with the database created and empty:
+
+```bash
+cd /root/sigmacv
+gunzip -c /run/restore.sql.gz | docker compose exec -T postgres psql -q -U sigmacv -d sigmacv
+rm /run/restore.sql.gz
+```
+
+For Metabase the last command is `… exec -T metabase_db psql -q -U metabase -d metabase`,
+for Plausible `… exec -T plausible_db psql -q -U postgres -d plausible_db`.
 
 ### The dump itself (`scripts/pg-backup.sh`)
 
@@ -161,7 +213,7 @@ the repo. Cron:
 30 3 * * * /root/sigmacv/scripts/pg-backup.sh >> /var/log/sigmacv-backup.log 2>&1
 ```
 
-It verifies the gzip stream and a minimum size **before** rotating, so a truncated
+It verifies the gzip stream, a minimum size and the encryption **before** rotating, so a truncated
 dump can never age out a good one. Credentials come from the container's environment,
 never a command line.
 
@@ -185,9 +237,9 @@ Two things worth knowing:
   backup exists.
 
 Only the **app** dump gets the full restore-verification in §2 above
-(`scripts/verify-backup.sh`, anchored to `sigmacv-*.sql.gz`): it restores into the
+(`scripts/verify-backup.sh`, anchored to `sigmacv-*.sql.gz.age`): it restores into the
 `postgres` service and compares the `User`/`Cv` tables, so it is app-specific by
-construction. The other two get the gzip and size checks at dump time.
+construction. The other two get the gzip, size and decryption checks at dump time.
 
 ### 2b. ClickHouse — Plausible's analytics events (`scripts/clickhouse-backup.sh`)
 
@@ -200,10 +252,10 @@ minutes after the Postgres dump so the two never contend:
 45 4 * * * cd /root/sigmacv && ./scripts/clickhouse-verify-backup.sh >> /var/log/sigmacv-backup-verify.log 2>&1
 ```
 
-It writes `clickhouse-YYYYMMDD-HHMMSS.tar.gz` beside the Postgres dumps, keeping 14.
+It writes `clickhouse-YYYYMMDD-HHMMSS.tar.gz.age` beside the Postgres dumps, kept as long.
 The artefact holds `schema.sql`, `manifest.tsv` (table, engine, row count at dump
 time) and `data/<table>.native` per non-empty table. **Note the extension** — it is a
-`.tar.gz`, not `.sql.gz`, which is why `pull-backups.ps1` globs `*.gz`.
+`.tar.gz.age`, not `.sql.gz.age`, which is why `pull-backups.ps1` matches `.gz.age`.
 
 Three things about it are load-bearing and easy to get wrong:
 
@@ -225,14 +277,16 @@ Three things about it are load-bearing and easy to get wrong:
 
 ```bash
 cd /root/sigmacv
-tar -xzf /root/sigmacv-backups/clickhouse-<TS>.tar.gz -C /tmp/chrestore
+# clickhouse-<TS>.tar.gz: decrypted on the PC and copied to /run, as in §2.
+mkdir /run/chrestore && tar -xzf /run/clickhouse-<TS>.tar.gz -C /run/chrestore
 # schema.sql is fully qualified and already in dependency order — apply as-is.
-docker compose exec -T plausible_events_db clickhouse-client --multiquery < /tmp/chrestore/schema.sql
-for f in /tmp/chrestore/data/*.native; do
+docker compose exec -T plausible_events_db clickhouse-client --multiquery < /run/chrestore/schema.sql
+for f in /run/chrestore/data/*.native; do
   t="$(basename "$f" .native)"
   docker compose exec -T plausible_events_db clickhouse-client --optimize_on_insert 0 \
     -q "INSERT INTO plausible_events_db.\`$t\` FORMAT Native" < "$f"
 done
+rm -r /run/chrestore /run/clickhouse-<TS>.tar.gz
 ```
 
 Tables absent from `data/` were empty at dump time — a zero-row `Native` dump is a
@@ -257,10 +311,10 @@ pwsh -File scripts\check-nightly-backups.ps1 -RemoteHost root@sigmacv.org
 ```text
 === SigmaCV nightly backup check - 2026-09-03 05:08 UTC, for 2026-09-03 ===
   ssh: C:\WINDOWS\System32\OpenSSH\ssh.exe
-  DUMP   OK      sigmacv     sigmacv-20260903-033001.sql.gz
-  DUMP   OK      metabase    metabase-20260903-033001.sql.gz
-  DUMP   OK      plausible   plausible-20260903-033001.sql.gz
-  DUMP   OK      clickhouse  clickhouse-20260903-034001.tar.gz
+  DUMP   OK      sigmacv     sigmacv-20260903-033001.sql.gz.age
+  DUMP   OK      metabase    metabase-20260903-033001.sql.gz.age
+  DUMP   OK      plausible   plausible-20260903-033001.sql.gz.age
+  DUMP   OK      clickhouse  clickhouse-20260903-034001.tar.gz.age
   VERIFY OK      postgres    2026-09-03
   VERIFY OK      clickhouse  2026-09-03
 OK: all 4 dumps present for 2026-09-03, both verifiers passed.
@@ -292,7 +346,8 @@ pwsh -File C:\R_git\SigmaCV\scripts\pull-backups.ps1 -RemoteHost root@sigmacv.or
 ```
 
 Every file is SHA-256 verified on both ends (a completed `scp` is not proof), pruning
-never drops below `MinKeep`, and it **warns when the newest dump is older than 48h** —
+never drops below `MinKeep` (the 3 newest per database, whatever their age: after a long
+outage they may be the only backups left), and it **warns when the newest dump is older than 48h** —
 that staleness check is what makes an intermittently-on PC a safe target rather than a
 hopeful one, since it catches both "the PC was off" and "the server's dump cron died".
 
@@ -303,8 +358,9 @@ is covered by wording that already exists. A third-party bucket would need decla
 
 **Conditions this relies on:**
 
-- **The dumps are encrypted by the pull script, with `age`.** Each file is stored as
-  `<name>.gz.age`, encrypted to a **recipient public key** — so this PC holds the means
+- **The dumps are encrypted, with `age`.** The server does it since 2026-12-30, and they
+  are stored here as they come; the pull script encrypts any that is still plain. Each
+  file is `<name>.gz.age`, encrypted to a **recipient public key** — so this PC holds the means
   to _write_ backups but not to _read_ them, and a stolen machine yields ciphertext.
   The private key belongs in a password manager; if it is lost, every copy here is lost
   with it. Setup and restore below.
@@ -363,7 +419,7 @@ pwsh -File scripts\pull-backups.ps1 -RemoteHost root@sigmacv.org -MigratePlainte
 ```
 
 `-MigratePlaintext` encrypts dumps pulled before this existed. It deletes a plaintext
-file **only** where the server still holds the identical copy, so a mistyped recipient
+file **only** where the server still holds the identical dump, encrypted or not, so a mistyped recipient
 can never destroy the only copy; anything the server has already rotated away is
 encrypted but kept, and named in the log for manual removal once you have confirmed you
 can decrypt it.
@@ -375,14 +431,14 @@ clear is neither. `-AllowPlaintext` exists as a deliberate escape hatch.
 **Restoring one:**
 
 ```powershell
-age -d -i <identity-file> sigmacv-20260902-073352.sql.gz.age > sigmacv.sql.gz
+age -d -i <identity-file> -o sigmacv.sql.gz sigmacv-20260902-073352.sql.gz.age
 # then confirm it decrypted to the right bytes:
 (Get-FileHash sigmacv.sql.gz -Algorithm SHA256).Hash.ToLower()
 Get-Content sigmacv-20260902-073352.sql.gz.sha256   # must match
 ```
 
-Every artefact has a `.sha256` sidecar holding the **plaintext** hash recorded at pull
-time, which is what makes that check possible — the ciphertext itself cannot be compared
+Every artefact has a `.sha256` sidecar holding the **plaintext** hash recorded when it
+was encrypted, which is what makes that check possible — the ciphertext itself cannot be compared
 against the server, since `age` uses a fresh ephemeral key on every run.
 
 > **Removed 2026-08-20: the Google Drive leg.** The previous script copied every dump
@@ -399,8 +455,8 @@ against local (`rclone check`), reports offsite freshness, and prunes old copies
 
 ```bash
 cd /root/sigmacv
-RCLONE_REMOTE=sigmacv-crypt:sigmacv-backups ./scripts/offsite-backup.sh   # run once by hand
-# 15 5 * * * cd /root/sigmacv && RCLONE_REMOTE=sigmacv-crypt:sigmacv-backups ./scripts/offsite-backup.sh >> /var/log/sigmacv-offsite.log 2>&1
+RCLONE_REMOTE=storagebox:sigmacv-backups ./scripts/offsite-backup.sh   # run once by hand
+# 15 5 * * * cd /root/sigmacv && RCLONE_REMOTE=storagebox:sigmacv-backups ./scripts/offsite-backup.sh >> /var/log/sigmacv-offsite.log 2>&1
 ```
 
 **⚠️ Data residency — choose the remote before you script it.** These dumps are
@@ -414,27 +470,21 @@ offsite copy is still processing:
   international transfer. Both require updating `src/lib/i18n/privacy.ts` (`sharing`,
   all ten locales) **before** switching.
 
-**Encrypt regardless.** A dump is the whole user table in one file; wrap the remote in
-an `rclone crypt` (an sftp remote for the Storage Box, then a crypt remote around it,
-and point `RCLONE_REMOTE` at the crypt one) so the offsite copy is useless to anyone
-who obtains it.
+**Only encrypted files are copied** (`BACKUP_GLOB`, `*.gz.age`), so the offsite copy is
+useless to anyone who obtains it. Keep it that way.
 
 Design choices worth knowing: it uses `rclone copy`, never `sync` — sync would mirror
 a local deletion or a wiped disk straight to the offsite copy, which is the exact
 failure it exists to survive. It refuses to ship a **stale** dump (that would make the
 freshness check pass while the dump pipeline is already broken), prunes only **after**
 a successful verify, and never prunes below `MIN_KEEP`. Tunables: `RCLONE_REMOTE`,
-`BACKUP_DIR`, `BACKUP_GLOB`, `RETENTION_DAYS` (30), `MIN_KEEP` (7), `MAX_AGE_HOURS`,
+`BACKUP_DIR`, `BACKUP_GLOB`, `RETENTION_DAYS` (11), `MIN_KEEP` (7), `MAX_AGE_HOURS`,
 `HEARTBEAT_URL`.
 
 **To prove the offsite copy itself restores** — the guarantee that actually matters —
-pull the newest remote dump into a scratch directory and point the restore test at it:
-
-```bash
-mkdir -p /tmp/offsite-check && rclone copy "$RCLONE_REMOTE" /tmp/offsite-check --include '*.sql.gz' --max-age 2d
-BACKUP_DIR=/tmp/offsite-check ./scripts/verify-backup.sh
-rm -rf /tmp/offsite-check
-```
+fetch the newest `sigmacv-*.sql.gz.age` from the remote to the PC and follow "Restoring
+for real" in §2, into the scratch database `restore_test` instead of `sigmacv`. It has to
+start on the PC: only the maintainer's private key opens it.
 
 Worth doing monthly, and after any change to the remote.
 
@@ -538,8 +588,9 @@ cd ~/sigmacv
 docker images --format 'table {{.Repository}}:{{.Tag}}\t{{.CreatedSince}}' | head -10
 ```
 
-**Expect:** no image older than ~1 month (`postgres:16-alpine`,
-`caddy:2-alpine`, `curlimages/curl`, the playwright base, the built app).
+**Expect:** the running images are the tags in `docker-compose.yml`. They are
+exact versions, so Dependabot proposes each new release and it deploys by itself.
+Only the layers under the app image depend on the cadence below.
 
 **Monthly cadence (or after a relevant CVE):**
 
@@ -553,8 +604,8 @@ docker image prune -f                        # drop the superseded layers
 curl -fsS -o /dev/null -w '%{http_code}\n' https://sigmacv.org/   # expect 200
 ```
 
-Postgres stays on the `16-alpine` line (minor bumps auto-apply on pull; a major
-16→17 jump is a deliberate migration — don't change the tag casually).
+Postgres stays on major 16: its own releases deploy by themselves (§10), and a
+16→17 jump is a deliberate migration — don't change the tag casually.
 
 ---
 
@@ -588,9 +639,8 @@ docker inspect -f '{{.HostConfig.LogConfig}}' $(docker compose ps -q app)
 **Expect:** `{json-file map[max-file:5 max-size:20m]}`.
 
 Host logrotate (syslog etc.) is on by default on Ubuntu — nothing to do.
-Backup dir growth: cap it in the backup cron, e.g. append
-`find /var/backups/sigmacv -name '*.sql.gz' -mtime +14 -delete` (only once
-offsite copies exist, step 2).
+Backup dir growth: nothing to do either, the backup scripts delete what is older than
+11 days (§2).
 
 ---
 
@@ -690,13 +740,14 @@ exist. Target **RTO ≈ 2–3 hours**, **RPO ≤ 24 h** (nightly dump).
 Rebuild recipe (assumes the offsite backup and this repo are reachable):
 
 1. **Provision** a new Hetzner VPS (same region), point DNS `sigmacv.org` (+
-   `plausible.` subdomain) at the new IP. Caddy re-issues TLS automatically
+   `www.` and `plausible.` subdomains) at the new IP. Caddy re-issues TLS automatically
    once DNS resolves.
 2. **Harden** (same as the original: §4) — create user, SSH keys only,
    fail2ban, ufw (22/80/443), unattended-upgrades.
 3. **Install Docker + compose plugin**, `git clone` the repo into `~/sigmacv`.
 4. **Recreate `.env`** from the password manager (it is never in git):
-   `POSTGRES_PASSWORD`, `AUTH_SECRET`, `AUTH_URL`, ORCID prod credentials,
+   `POSTGRES_PASSWORD`, `AUTH_SECRET`, `AUTH_URL`, `SITE_ADDRESS`,
+   `WWW_ADDRESS`, ORCID prod credentials,
    `OPENALEX_MAILTO`, `RATE_LIMIT_PERSIST=true`, analytics secrets.
 5. `docker compose up -d --build`, then `npm run db:migrate` path (fresh DB →
    migration history applies, including `Cv.lastSyncReport`).
@@ -705,7 +756,8 @@ Rebuild recipe (assumes the offsite backup and this repo are reachable):
 7. **Re-import reference data**: `npm run oep:import` (§3); ICTRP only if the
    WHO agreement is active.
 8. **Verify**: sign in with ORCID, load `/cv`, export a PDF, check `/p/<slug>`
-   of a published CV, confirm Plausible ingests, re-enable the backup cron +
+   of a published CV, check that `https://www.sigmacv.org` redirects,
+   confirm Plausible ingests, re-enable the backup cron +
    offsite `rclone` job and the auto-deploy cron (§10), and confirm UptimeRobot
    goes green.
 
@@ -736,8 +788,14 @@ and it records what it shipped too.
 - the change touches a `postgres`, `clickhouse` or `plausible` image line in a
   compose file, with or without a registry prefix, or an image given by a
   variable. Any of those can be a data migration (see `.github/dependabot.yml`).
+  Two are deployed: a Plausible patch (v3.2.1 to v3.2.2), and a newer PostgreSQL
+  of the same major (16.16 to 16.17), which restarts the databases for a few
+  seconds.
   Read the change, then run `./scripts/deploy.sh` by hand. When the compose files
   cannot be compared, it holds too;
+- it moves Metabase to an older release (see "Undo a Metabase upgrade" below);
+- it changes a PostgreSQL, Plausible or Metabase image and `scripts/pg-backup.sh`,
+  which runs before such a deploy, failed;
 - `main` is not a fast-forward of the server's checkout, the checkout has
   uncommitted changes to tracked files, or `.deploy-state/deployed` names a
   commit the checkout does not have;
@@ -780,14 +838,27 @@ Pause before merging a change that needs a server-side step first (a new `.env`
 value or a data import), do the step, then resume. Otherwise the change is live
 before its step is done.
 
-**Undo a bad deploy.** Revert the pull request on GitHub. The revert lands on
+**Undo a bad deploy.** Revert the pull request on GitHub (a PostgreSQL or Metabase
+upgrade is the exception: moving either back is held). The revert lands on
 `main` and deploys like any other change, within 15 minutes. If the site is
 down and that is too slow:
 
+0. Not for a deploy that upgraded Metabase: see "Undo a Metabase upgrade" below.
 1. `touch .deploy-state/paused`.
 2. `git checkout --detach <previous sha>` (the email names it as the commit the
    deploy replaced), then `docker compose build app && docker compose up -d`.
 3. Once the revert is on `main`, run `git checkout main` and
    `rm .deploy-state/paused`. The next run deploys the revert.
+
+**Undo a Metabase upgrade.** Reverting its pull request is not enough: the older
+release cannot read the migrated database, so the revert is held. In order:
+
+1. `touch .deploy-state/paused`, then `docker compose stop metabase`.
+2. Drop and recreate the `metabase` database in `metabase_db`, and restore the
+   `metabase-*` dump taken just before the deploy (`/root/sigmacv-backups`). It is
+   encrypted: copy it to the PC, open it there and send it back, as in "Restoring for
+   real" in §2.
+3. Revert the pull request, run `./scripts/deploy.sh`, then
+   `rm .deploy-state/paused`.
 
 **Uninstall:** `crontab -e`, delete the line. Nothing else depends on it.

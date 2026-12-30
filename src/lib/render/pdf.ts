@@ -1,6 +1,7 @@
 import { chromium } from "playwright";
 import { cvSlug, renderCvHtml } from "./html";
 import type { Renderer, RenderInput, RenderResult } from "./types";
+import { warmCitations } from "./warmCitations";
 
 // Cap concurrent Chromium instances so a burst of export requests can't OOM the
 // VPS. Excess requests fail fast rather than piling up browser processes.
@@ -25,7 +26,7 @@ export const PDF_PAGE_MARGIN = {
 } as const;
 
 /** Thrown when the concurrent-render slots are full; the route maps it to 503. */
-export class PdfBusyError extends Error {
+class PdfBusyError extends Error {
   constructor() {
     super("PDF renderer is busy — please try again in a moment.");
     this.name = "PdfBusyError";
@@ -47,6 +48,9 @@ export class PdfBusyError extends Error {
 export const pdfRenderer: Renderer = {
   format: "pdf",
   async render({ cv, opts }: RenderInput): Promise<RenderResult> {
+    // Before taking a slot: a large CV can wait minutes for its citations, and must
+    // not keep the others from printing meanwhile.
+    await warmCitations(cv, "html");
     if (activeRenders >= PDF_CONCURRENCY_LIMIT) {
       throw new PdfBusyError();
     }

@@ -24,6 +24,8 @@ const REQUIRED_PASSTHROUGH = [
   "SEARCH_MAX_PER_IP",
   "SEARCH_MAX_GLOBAL_PER_MINUTE",
   "SEARCH_MAX_GLOBAL_PER_HOUR",
+  // The research study's master switch (blank = off).
+  "RESEARCH_LOGGING_ENABLED",
 ];
 
 /** `      NAME: ${NAME}` or `      NAME: ${NAME:-default}` on its own line. */
