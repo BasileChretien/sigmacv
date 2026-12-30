@@ -6,8 +6,15 @@ import { editorUi } from "@/lib/i18n/editorUi";
 import { transparencyStrings } from "@/lib/i18n/transparency";
 import { localeTransparencyPath } from "@/lib/seo";
 import { trackEvent } from "@/lib/analytics/track";
+import type { CanonicalCv } from "@/lib/canonical/schema";
+import {
+  embeddingFromResponse,
+  type EmbeddingColumns,
+  type EmbeddingRequest,
+} from "@/lib/cv/embedConsent";
 import { NO_INSTITUTION_PAGE, type InstitutionPageState } from "@/lib/cv/institutionConsent";
 import { rememberPromptDismissal } from "@/lib/cv/institutionPrompt";
+import EmbedControls from "./EmbedControls";
 
 interface PublicContactFlags {
   email: boolean;
@@ -24,6 +31,8 @@ export interface PublishStateChange {
   affiliationRorId: string | null;
   /** The institution-page consent (pinned ids, the picker and the re-ask). */
   institutionPage: InstitutionPageState;
+  /** Which other websites may show a section; absent until the API reported it. */
+  embedding?: EmbeddingColumns;
 }
 
 interface PublishControlsProps {
@@ -40,6 +49,11 @@ interface PublishControlsProps {
   /** "Show me on my institution's page": a FOURTH consent, pinned to the ROR
       ids ticked among the visible current affiliations (the picker). */
   initialInstitutionPage?: InstitutionPageState;
+  /** "Let other websites show a section": a FIFTH consent, separate from
+      indexing, with the list of websites it covers. */
+  initialEmbedding?: EmbeddingColumns;
+  /** The CV being edited: the sections another website could show. */
+  cv?: CanonicalCv | null;
   locale: string;
   /** Per-field consent for contact details on the public page (default off). */
   publicContact: PublicContactFlags;
@@ -77,6 +91,8 @@ export default function PublishControls({
   initialListUnderAffiliation = false,
   initialAffiliationRorId = null,
   initialInstitutionPage = NO_INSTITUTION_PAGE,
+  initialEmbedding = { allowEmbedding: false, embedOrigins: [] },
+  cv = null,
   locale,
   publicContact,
   onPublicContactChange,
@@ -92,6 +108,7 @@ export default function PublishControls({
   const [listUnderAffiliation, setListUnderAffiliation] = useState(initialListUnderAffiliation);
   const [affiliationRorId, setAffiliationRorId] = useState(initialAffiliationRorId);
   const [institutionPage, setInstitutionPage] = useState(initialInstitutionPage);
+  const [embedding, setEmbedding] = useState(initialEmbedding);
   // The institution toggle is ticked but no institution is ticked yet: LOCAL only —
   // nothing is posted until a row is ticked (see setInstitutionToggle).
   const [institutionArmed, setInstitutionArmed] = useState(false);
@@ -105,7 +122,8 @@ export default function PublishControls({
     nextListed: boolean,
     institution?: InstitutionRequest,
     shareRows?: boolean,
-  ) {
+    embed?: EmbeddingRequest,
+  ): Promise<boolean> {
     setBusy(true);
     setAnnounce("");
     try {
@@ -118,6 +136,8 @@ export default function PublishControls({
           listUnderAffiliation: nextListed,
           ...institution,
           ...(shareRows === undefined ? {} : { shareReconciliationRows: shareRows }),
+          ...(embed?.allow === undefined ? {} : { allowEmbedding: embed.allow }),
+          ...(embed?.origins === undefined ? {} : { embedOrigins: embed.origins }),
         }),
       });
       if (res.ok) {
@@ -136,6 +156,8 @@ export default function PublishControls({
           lapsedRorIds: data.lapsedRorIds,
           shareReconciliationRows: data.shareReconciliationRows,
         };
+        const answered = embeddingFromResponse(data);
+        if (answered.embedding) setEmbedding(answered.embedding);
         setPublished(data.published);
         setSlug(data.publicSlug);
         setIndexable(data.indexable);
@@ -153,11 +175,13 @@ export default function PublishControls({
           listUnderAffiliation: data.listUnderAffiliation,
           affiliationRorId: data.affiliationRorId,
           institutionPage: nextInstitutionPage,
+          ...answered,
         });
         if (data.published) {
           // Cookieless product signal: a public page was published. No identifiers.
           trackEvent("Publish", { indexable: data.indexable });
         }
+        return true;
       } else {
         // Surface the failure so the user isn't left believing it succeeded.
         setAnnounce(u.publishError);
@@ -167,6 +191,7 @@ export default function PublishControls({
     } finally {
       setBusy(false);
     }
+    return false;
   }
 
   // Unpublishing always clears indexing (and with it the affiliation listing);
@@ -449,6 +474,16 @@ export default function PublishControls({
               ) : null
             ) : null}
           </div>
+          <EmbedControls
+            locale={locale}
+            slug={slug}
+            cv={cv}
+            embedding={embedding}
+            busy={busy}
+            onChange={(next) =>
+              update(true, indexable, listUnderAffiliation, undefined, undefined, next)
+            }
+          />
           <fieldset className="public-contact-consent">
             <legend>{u.publicContactLegend}</legend>
             <label className="field-inline">

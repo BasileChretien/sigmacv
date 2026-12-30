@@ -1,6 +1,7 @@
 import { isProseSectionType, proseSectionHasContent } from "@/lib/canonical/schema";
-import type { CanonicalCv } from "@/lib/canonical/schema";
+import type { CanonicalCv, CvSection } from "@/lib/canonical/schema";
 import { selectSections } from "@/lib/render/citationItems";
+import { escapeHtml } from "@/lib/render/escape";
 import { filterCvForView, parseViewFilters, viewFilterQuery, type ViewFilters } from "./viewFilter";
 
 /**
@@ -87,4 +88,26 @@ export function embedCv(cv: CanonicalCv, request: EmbedRequest): CanonicalCv | n
     ? proseSectionHasContent(listed.section)
     : listed.items.length > 0;
   return hasContent ? narrowed : null;
+}
+
+/** The sections the editor offers to embed: Publications and the narrative ones,
+ *  each only while the public page has something to show in it. */
+export function embeddableSections(cv: CanonicalCv): CvSection[] {
+  return cv.sections.filter(
+    (s) =>
+      (s.type === "publications" || isProseSectionType(s.type)) &&
+      embedCv(cv, { sectionId: s.id, filters: {} }) !== null,
+  );
+}
+
+/** The embed's path for one choice of section and length. */
+export function embedPath(slug: string, sectionId: string, limit?: number): string {
+  const query = new URLSearchParams({ section: sectionId });
+  if (limit) query.set("limit", String(limit));
+  return `/p/${encodeURIComponent(slug)}/embed?${query.toString()}`;
+}
+
+/** The code the owner pastes in the other website. */
+export function embedSnippet(url: string, title: string): string {
+  return `<iframe src="${escapeHtml(url)}" title="${escapeHtml(title)}" width="100%" height="600" style="border:0" loading="lazy"></iframe>`;
 }

@@ -41,7 +41,7 @@ export interface PublishState extends InstitutionPageState {
    *  iframe (`/p/<slug>/embed`). A FIFTH separate consent: off by default,
    *  cleared on unpublish, independent of indexing (see `embedConsent.ts`). */
   allowEmbedding: boolean;
-  /** The sites allowed to frame it; empty = any https site. */
+  /** The sites allowed to frame it; empty = none, `["*"]` = any https site. */
   embedOrigins: string[];
 }
 

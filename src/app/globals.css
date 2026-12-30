@@ -1188,6 +1188,45 @@ input[type="radio"] {
   text-transform: uppercase;
   color: var(--text-secondary);
 }
+/* What refines "let other websites show a section": the websites, the section
+   and the code. Indented under its switch like the institution picker. */
+.publish-panel .publish-embed-options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0 var(--space-3) var(--space-2);
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--border);
+  font-size: var(--text-xs);
+}
+.publish-panel .publish-embed-options fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.publish-panel .publish-embed-options legend,
+.publish-panel .publish-embed-options .publish-embed-label {
+  padding: 0;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.publish-panel .publish-embed-options .field-inline {
+  display: flex;
+  padding: var(--space-1) 0;
+}
+.publish-panel .publish-embed-options p {
+  margin: 0;
+}
+.publish-panel .publish-embed-options select,
+.publish-panel .publish-embed-options textarea {
+  width: 100%;
+}
+.publish-panel .publish-embed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
 .publish-institution-section:focus {
   outline: none;
 }

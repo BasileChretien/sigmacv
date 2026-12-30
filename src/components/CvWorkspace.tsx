@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { withLaterEdits } from "@/lib/canonical/mergeEdits";
 import type { CanonicalCv } from "@/lib/canonical/schema";
 import { safeParseSyncReport, type SyncReport } from "@/lib/cv/syncReport";
+import { embeddingFromResponse, type EmbeddingColumns } from "@/lib/cv/embedConsent";
+import type { PublishSnapshot } from "@/lib/cv/institutionPrompt";
 import { NO_INSTITUTION_PAGE, type InstitutionPageState } from "@/lib/cv/institutionConsent";
 import type { FunderRow } from "@/lib/funders/join";
 import { updateDisplay } from "@/lib/canonical/curate";
@@ -114,6 +116,8 @@ interface CvWorkspaceProps {
   publicAffiliationRorId?: string | null;
   /** Institution-page consent (pinned ROR ids + the picker + the re-ask). */
   publicInstitutionPage?: InstitutionPageState;
+  /** Which other websites may show a section of the CV (off by default). */
+  publicEmbedding?: EmbeddingColumns;
   signOutAction: () => Promise<void>;
 }
 
@@ -176,6 +180,7 @@ export default function CvWorkspace({
   publicListUnderAffiliation = false,
   publicAffiliationRorId = null,
   publicInstitutionPage = NO_INSTITUTION_PAGE,
+  publicEmbedding,
   signOutAction,
 }: CvWorkspaceProps) {
   const [cv, setCv] = useState<CanonicalCv | null>(initialCv);
@@ -224,13 +229,14 @@ export default function CvWorkspace({
   // Publish state is owned here (seeded from the server props) so toggling it in
   // the Publish menu updates the top-bar indicator and the publish nudge live,
   // rather than going stale until the next page load.
-  const [publishState, setPublishState] = useState({
+  const [publishState, setPublishState] = useState<PublishSnapshot>({
     published,
     slug: publicSlug,
     indexable: publicIndexable,
     listUnderAffiliation: publicListUnderAffiliation,
     affiliationRorId: publicAffiliationRorId,
     institutionPage: publicInstitutionPage,
+    embedding: publicEmbedding,
   });
 
   // The institution-page picker (and the OAI set key) are derived from the
@@ -259,6 +265,7 @@ export default function CvWorkspace({
           lapsedRorIds: data.lapsedRorIds,
           shareReconciliationRows: data.shareReconciliationRows,
         },
+        ...embeddingFromResponse(data),
       });
     } catch {
       /* best-effort */
@@ -705,6 +712,8 @@ export default function CvWorkspace({
           publicListUnderAffiliation={publishState.listUnderAffiliation}
           publicAffiliationRorId={publishState.affiliationRorId}
           publicInstitutionPage={publishState.institutionPage}
+          publicEmbedding={publishState.embedding}
+          cv={cv}
           publicContact={
             cv?.display.publicContact ?? { email: false, phone: false, location: false }
           }

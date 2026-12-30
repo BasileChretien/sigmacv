@@ -7,6 +7,9 @@ import {
   normalizeEmbedOrigin,
   normalizeEmbedOrigins,
   resolveEmbedding,
+  allowsAnySite,
+  checkEmbedSites,
+  embeddingFromResponse,
 } from "@/lib/cv/embedConsent";
 
 describe("normalizeEmbedOrigin", () => {
@@ -155,8 +158,9 @@ describe("resolveEmbedding", () => {
     expect(resolveEmbedding(true, unpublished, { allow: true })).toEqual(narrow);
   });
 
-  it("an explicit empty list means any site", () => {
+  it("stores an explicit empty list, and the any-site choice", () => {
     expect(resolveEmbedding(true, narrow, { origins: [] }).embedOrigins).toEqual([]);
+    expect(resolveEmbedding(true, narrow, { origins: ["*"] }).embedOrigins).toEqual(["*"]);
   });
 
   it("throws on an invalid site before deciding anything", () => {
@@ -172,8 +176,13 @@ describe("resolveEmbedding", () => {
 });
 
 describe("frameAncestors", () => {
-  it("allows every https site when the owner listed none, and the site itself always", () => {
-    expect(frameAncestors([])).toBe("'self' https:");
+  it("allows no other site while the list is empty", () => {
+    expect(frameAncestors([])).toBe("'self'");
+  });
+
+  it("allows every https site only when the owner chose that", () => {
+    expect(frameAncestors(["*"])).toBe("'self' https:");
+    expect(frameAncestors(["*", "https://ok.org"])).toBe("'self' https://ok.org");
   });
 
   it("allows only the listed sites otherwise", () => {
@@ -187,5 +196,66 @@ describe("frameAncestors", () => {
       "'self' https://ok.org",
     );
     expect(frameAncestors(["*", "http://x.org"])).toBe("'self'");
+  });
+});
+
+describe("the any-site choice", () => {
+  it("is the single entry `*`, and is refused beside other sites", () => {
+    expect(allowsAnySite(["*"])).toBe(true);
+    expect(allowsAnySite([])).toBe(false);
+    expect(allowsAnySite(["*", "https://ok.org"])).toBe(false);
+    expect(normalizeEmbedOrigins(["*"])).toEqual(["*"]);
+    expect(() => normalizeEmbedOrigins(["*", "ok.org"])).toThrow(EmbedOriginError);
+  });
+});
+
+describe("checkEmbedSites", () => {
+  it("reads one website per line, ignoring blank lines and repeats", () => {
+    expect(
+      checkEmbedSites(" www.unicaen.fr \r\n\nhttps://www.unicaen.fr/\n*.nagoya-u.ac.jp"),
+    ).toEqual({
+      sites: ["https://www.unicaen.fr", "https://*.nagoya-u.ac.jp"],
+      tooMany: false,
+    });
+    expect(checkEmbedSites("")).toEqual({ sites: [], tooMany: false });
+  });
+
+  it("takes the website of a pasted page address", () => {
+    expect(
+      checkEmbedSites("https://www.unicaen.fr/staff/me?x=1#top\nlab.example.org/team").sites,
+    ).toEqual(["https://www.unicaen.fr", "https://lab.example.org"]);
+    expect(checkEmbedSites("HTTPS://www.unicaen.fr\nhttps://*.x.org:8443/a").sites).toEqual([
+      "https://www.unicaen.fr",
+      "https://*.x.org:8443",
+    ]);
+  });
+
+  it("names the first line that is not a website, as typed", () => {
+    for (const bad of [
+      "*",
+      "http://plain.org/page",
+      "javascript://x.org/a",
+      "https://user@x.org/a",
+      "not a site",
+      "https:///x.org",
+    ]) {
+      expect(checkEmbedSites(`ok.org\n${bad}\nalso bad`).invalid, bad).toBe(bad);
+    }
+  });
+
+  it("says when there are too many", () => {
+    const sites = (n: number) =>
+      Array.from({ length: n }, (_, i) => `s${i}.example.org`).join("\n");
+    expect(checkEmbedSites(sites(MAX_EMBED_ORIGINS)).tooMany).toBe(false);
+    expect(checkEmbedSites(sites(MAX_EMBED_ORIGINS + 1)).tooMany).toBe(true);
+  });
+});
+
+describe("embeddingFromResponse", () => {
+  it("reads the two fields, and answers nothing when either is missing", () => {
+    const embedding = { allowEmbedding: true, embedOrigins: ["*"] };
+    expect(embeddingFromResponse({ ...embedding, published: true })).toEqual({ embedding });
+    expect(embeddingFromResponse({ published: true })).toEqual({});
+    expect(embeddingFromResponse({ allowEmbedding: true })).toEqual({});
   });
 });

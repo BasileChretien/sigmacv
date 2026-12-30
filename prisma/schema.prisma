@@ -216,8 +216,8 @@ model Cv {
   // requires `published` (cleared on unpublish); independent of indexing.
   allowEmbedding          Boolean   @default(false)
   // The sites allowed to frame it, as normalised `https://host[:port]` or
-  // `https://*.host` sources (src/lib/cv/embedConsent.ts); empty = any https
-  // site. Kept when the switch goes off, so turning it back on never widens the
+  // `https://*.host` sources (src/lib/cv/embedConsent.ts); empty = none,
+  // and the single entry `*` = any https site. Kept when the switch goes off, so turning it back on never widens the
   // owner's earlier choice. Carried in the GDPR export; dropped with the row.
   embedOrigins            String[]  @default([])
   // COUNTS of the works the public page lists (by year x open-access state, and

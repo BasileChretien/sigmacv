@@ -9,15 +9,17 @@
  * stays out of search results.
  *
  * Fail closed. Nothing the owner types can reach the header except a valid
- * `https://host[:port]` or `https://*.host` source, and a stored list that was
- * not empty never widens to "any site" because some of its entries stopped
- * being valid.
+ * `https://host[:port]` or `https://*.host` source, or the explicit "any site"
+ * choice. An empty list allows no other site: "any site" is only ever chosen,
+ * never what is left when a list is empty or its entries stopped being valid.
  */
 
 /** Most sites one CV may list. */
 export const MAX_EMBED_ORIGINS = 10;
 /** Longest entry accepted (a host name is at most 253 characters). */
 export const MAX_EMBED_ORIGIN_INPUT = 300;
+/** The owner's deliberate "any website" choice, stored as the list's only entry. */
+export const ANY_EMBED_SITE = "*";
 
 /** What the publish route forwards. An omitted field keeps the stored value. */
 export interface EmbeddingRequest {
@@ -92,11 +94,63 @@ export function isEmbedOrigin(value: string): boolean {
   return STORED_SOURCE.test(value) && normalizeEmbedOrigin(value) === value;
 }
 
+/** Whether the list is the "any website" choice, and nothing else. */
+export function allowsAnySite(origins: readonly string[]): boolean {
+  return origins.length === 1 && origins[0] === ANY_EMBED_SITE;
+}
+
+/** What the editor's list of websites (one per line) holds. */
+export interface EmbedSitesCheck {
+  /** The valid sites, normalised, without duplicates. */
+  sites: string[];
+  /** The first line that is not a website, as typed. */
+  invalid?: string;
+  tooMany: boolean;
+}
+
+/** A page's address up to its path. A browser allows or refuses a whole site, never one page.
+ *  (The lookahead leaves an address without a path alone.) */
+const PAGE_ADDRESS = /^(?!https:\/\/[^/?#]*$)((?:https:\/\/)?[^/?#]+)[/?#].*$/i;
+
+/**
+ * Check the list before it is sent. The address of a page counts as its website,
+ * since that is what people paste. `*` is not a website here: "any website" is
+ * its own choice.
+ */
+export function checkEmbedSites(text: string): EmbedSitesCheck {
+  const sites = new Set<string>();
+  let invalid: string | undefined;
+  for (const line of text.split(/\r?\n/).map((l) => l.trim())) {
+    if (!line) continue;
+    const site = normalizeEmbedOrigin(line.replace(PAGE_ADDRESS, "$1"));
+    if (site) sites.add(site);
+    else invalid ??= line;
+  }
+  return {
+    sites: [...sites],
+    ...(invalid !== undefined ? { invalid } : {}),
+    tooMany: sites.size > MAX_EMBED_ORIGINS,
+  };
+}
+
+/**
+ * The embedding fields of a publish-state answer, for the host's state; nothing
+ * when the answer does not carry them.
+ */
+export function embeddingFromResponse(data: object): { embedding?: EmbeddingColumns } {
+  const { allowEmbedding, embedOrigins } = data as Partial<EmbeddingColumns>;
+  return typeof allowEmbedding === "boolean" && Array.isArray(embedOrigins)
+    ? { embedding: { allowEmbedding, embedOrigins } }
+    : {};
+}
+
 /**
  * Normalise the owner's list: every entry must be a site (the error names the
  * ones that are not), duplicates collapse, and at most `MAX_EMBED_ORIGINS` remain.
+ * "Any website" is accepted only on its own.
  */
 export function normalizeEmbedOrigins(inputs: readonly string[]): string[] {
+  if (allowsAnySite(inputs)) return [ANY_EMBED_SITE];
   const invalid: string[] = [];
   const sources: string[] = [];
   for (const input of inputs) {
@@ -136,10 +190,10 @@ export function resolveEmbedding(
 /**
  * The `frame-ancestors` source list for the embed route. `'self'` always (the
  * editor previews the embed); then the owner's sites, or every https site when
- * the owner listed none. A stored entry that is no longer valid is dropped, and
- * the list stays narrow even if every entry was dropped.
+ * the owner chose that. An empty list allows no other site, and a stored entry
+ * that is no longer valid is dropped.
  */
 export function frameAncestors(embedOrigins: readonly string[]): string {
-  if (embedOrigins.length === 0) return "'self' https:";
+  if (allowsAnySite(embedOrigins)) return "'self' https:";
   return ["'self'", ...embedOrigins.filter(isEmbedOrigin)].join(" ");
 }

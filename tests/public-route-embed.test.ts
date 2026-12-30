@@ -89,9 +89,12 @@ describe.skipIf(!hasApa)("/p/[slug]/embed, allowed (needs vendored CSL assets)",
     expect(html).toContain(`href="${absoluteUrl(`/p/${SLUG}`)}"`);
   });
 
-  it("lets any https site frame it when the owner listed none", async () => {
-    serve([]);
+  it("lets any https site frame it only when the owner chose that, and none while the list is empty", async () => {
+    serve(["*"]);
     expect(frameAncestors((await get()).res)).toBe("'self' https:");
+    __resetPublicPageCache();
+    serve([]);
+    expect(frameAncestors((await get()).res)).toBe("'self'");
   });
 
   it("stays out of search results on its own, and inside the host page only with the owner's indexing consent", async () => {

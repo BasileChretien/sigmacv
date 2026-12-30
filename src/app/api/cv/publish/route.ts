@@ -41,7 +41,7 @@ const BodySchema = z.object({
   /** Let other websites show one section in an iframe — a consent separate from
    *  indexing; the state setter clears it on unpublish. Omitted = kept. */
   allowEmbedding: z.boolean().optional(),
-  /** The sites allowed to frame it ([] = any https site). Each is normalised
+  /** The sites allowed to frame it ([] = none, ["*"] = any https site). Each is normalised
    *  by the state setter; one that is not a site is a 422. Omitted = kept. */
   embedOrigins: z.array(z.string().max(MAX_EMBED_ORIGIN_INPUT)).max(MAX_EMBED_ORIGINS).optional(),
 });
@@ -105,7 +105,7 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         error:
-          "Expected { published: boolean, indexable?: boolean, listUnderAffiliation?: boolean, showOnInstitutionPage?: boolean, consentedRorIds?: string[] (ROR ids, max 5), shareReconciliationRows?: boolean, allowEmbedding?: boolean, embedOrigins?: string[] (sites, max 10) }",
+          'Expected { published: boolean, indexable?: boolean, listUnderAffiliation?: boolean, showOnInstitutionPage?: boolean, consentedRorIds?: string[] (ROR ids, max 5), shareReconciliationRows?: boolean, allowEmbedding?: boolean, embedOrigins?: string[] (sites, max 10, or ["*"] for any) }',
       },
       { status: 422 },
     );

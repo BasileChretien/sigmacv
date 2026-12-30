@@ -6,6 +6,8 @@ import AccountMenu from "./AccountMenu";
 import type { DigestSettings } from "./DigestAddress";
 import PublishMenu from "./PublishMenu";
 import type { PublishStateChange } from "./PublishControls";
+import type { CanonicalCv } from "@/lib/canonical/schema";
+import type { EmbeddingColumns } from "@/lib/cv/embedConsent";
 import type { InstitutionPageState } from "@/lib/cv/institutionConsent";
 import ShareMenu from "./ShareMenu";
 import SupportLink from "./SupportLink";
@@ -70,6 +72,9 @@ export interface TopBarProps {
   publicAffiliationRorId?: string | null;
   /** Institution-page consent (pinned ROR ids + the picker + the re-ask). */
   publicInstitutionPage?: InstitutionPageState;
+  /** Which other websites may show a section, and the CV whose sections they choose from. */
+  publicEmbedding?: EmbeddingColumns;
+  cv?: CanonicalCv | null;
   publicContact: PublicContactFlags;
   onPublicContactChange: (next: PublicContactFlags) => void;
   /** Owner enabled the assessor "Reader view" (`display.allowReaderMode`) — the
@@ -122,6 +127,8 @@ export default function TopBar({
   publicListUnderAffiliation = false,
   publicAffiliationRorId = null,
   publicInstitutionPage,
+  publicEmbedding,
+  cv = null,
   publicContact,
   onPublicContactChange,
   readerViewEnabled = false,
@@ -248,6 +255,8 @@ export default function TopBar({
           listUnderAffiliation={publicListUnderAffiliation}
           affiliationRorId={publicAffiliationRorId}
           institutionPage={publicInstitutionPage}
+          embedding={publicEmbedding}
+          cv={cv}
           publicContact={publicContact}
           onPublicContactChange={onPublicContactChange}
           onPublishStateChange={onPublishStateChange}

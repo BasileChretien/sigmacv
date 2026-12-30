@@ -1,3 +1,4 @@
+import { embeddingFromResponse, type EmbeddingColumns } from "@/lib/cv/embedConsent";
 import type { InstitutionPageState, VisibleAffiliation } from "@/lib/cv/institutionConsent";
 
 /**
@@ -26,6 +27,8 @@ export interface PublishSnapshot {
   listUnderAffiliation: boolean;
   affiliationRorId: string | null;
   institutionPage: InstitutionPageState;
+  /** Which other websites may show a section; absent until the API reported it. */
+  embedding?: EmbeddingColumns;
 }
 
 /** Versioned so a future change of the disclosure can re-ask everyone once. */
@@ -241,6 +244,7 @@ export function publishSnapshotFromResponse(data: unknown): PublishSnapshot | nu
       lapsedRorIds: data.lapsedRorIds,
       shareReconciliationRows: data.shareReconciliationRows,
     },
+    ...embeddingFromResponse(data),
   };
 }
 
