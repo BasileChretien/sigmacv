@@ -62,6 +62,7 @@ plausible_db|plausible|postgres|plausible_db|50000}"
 
 # shellcheck source=scripts/lib/backup-crypt.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/backup-crypt.sh"
+limit_run "$@"
 cd "$REPO_DIR"
 umask 077
 crypt_ready

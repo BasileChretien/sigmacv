@@ -21,6 +21,7 @@ export PATH="${BACKUP_PATH:-$PATH}"
 
 # shellcheck source=scripts/lib/backup-crypt.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/backup-crypt.sh"
+limit_run "$@"
 
 BACKUP_DIR="${BACKUP_DIR:-/root/sigmacv-backups}"
 BACKUP_GLOB="${BACKUP_GLOB:-clickhouse-*.tar.gz.age}"

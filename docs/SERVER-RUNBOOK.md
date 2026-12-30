@@ -346,7 +346,8 @@ pwsh -File C:\R_git\SigmaCV\scripts\pull-backups.ps1 -RemoteHost root@sigmacv.or
 ```
 
 Every file is SHA-256 verified on both ends (a completed `scp` is not proof), pruning
-never drops below `MinKeep`, and it **warns when the newest dump is older than 48h** —
+never drops below `MinKeep` (the 3 newest per database, whatever their age: after a long
+outage they may be the only backups left), and it **warns when the newest dump is older than 48h** —
 that staleness check is what makes an intermittently-on PC a safe target rather than a
 hopeful one, since it catches both "the PC was off" and "the server's dump cron died".
 

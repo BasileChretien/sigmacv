@@ -33,6 +33,19 @@ crypt_fail() {
   return 1
 }
 
+# Start the calling script again under a time limit. Without one, a hung docker
+# command would hold the lock below, and every later backup and check would wait
+# for it in vain. `timeout` stops the commands the script started as well.
+limit_run() { # <the script's own arguments>
+  if [ -n "${BACKUP_LIMITED:-}" ]; then
+    # Stopped: let the command that is running end first, then clean up (the EXIT
+    # trap), or it could still be writing the dump that the clean-up deletes.
+    trap 'exit 143' TERM
+    return 0
+  fi
+  BACKUP_LIMITED=1 exec timeout --kill-after=60 "${BACKUP_TIMEOUT:-3600}" bash "$0" "$@" </dev/null
+}
+
 # Everything encryption needs, checked before any dump is made: a dump that could
 # not be encrypted must not be left lying around in the clear.
 crypt_ready() {
@@ -55,20 +68,22 @@ crypt_ready() {
 }
 
 # One backup or check at a time: auto-deploy.sh can start a dump in the middle of
-# the nightly one, or of the check that is using a one-time key. Waits its turn;
-# the lock goes when the script ends, however it ends.
+# the nightly one, or of the check that is using a one-time key. Waits its turn.
+# The lock goes when the script and every command it started have ended.
 # With the lock held, any dump, staging folder or unpacked copy still in RAM is
-# what a killed run left in the clear, so it goes. One-time keys stay: the check
-# that needs the newest one may be next.
+# what a killed run left in the clear, so it goes: those names only, in case
+# BACKUP_RUN_DIR is a folder shared with something else. One-time keys stay: the
+# check that needs the newest one may be next.
 crypt_lock() {
-  mkdir -p "$BACKUP_RUN_DIR" && chmod 700 "$BACKUP_RUN_DIR" || return 1
+  (umask 077 && mkdir -p "$BACKUP_RUN_DIR") || return 1
   exec 8>"$BACKUP_RUN_DIR/lock" || return 1
   flock -w "$BACKUP_LOCK_WAIT" 8 || {
     crypt_fail "another backup or check still held $BACKUP_RUN_DIR/lock after ${BACKUP_LOCK_WAIT}s"
     return 1
   }
   find "${BACKUP_RUN_DIR:?}" -mindepth 1 -maxdepth 1 \
-    ! -name lock ! -name '*.key' -exec rm -rf {} +
+    \( -name '*.sql.gz' -o -name '*.tar.gz' -o -name '.*-staging-*' -o -name 'verify.??????' \) \
+    -exec rm -rf {} +
 }
 
 # Where the one-time key of a stored backup is, while it exists.

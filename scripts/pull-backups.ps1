@@ -67,7 +67,9 @@ param(
   # A deleted account must be gone from every backup within 14 days (privacy
   # notice). This runs once a day at most, so leave room for days the PC is off.
   [int]$KeepDays = 11,
-  [int]$MinKeep = 7,
+  # The newest ones stay whatever their age: when nothing new has come for that
+  # long, they may be the only backups left.
+  [int]$MinKeep = 3,
   [int]$MaxAgeHours = 48,
   # age recipient (public key, "age1..."). Set SIGMACV_BACKUP_AGE_RECIPIENT once:
   #   age-keygen -o key.txt      # then move the SECRET line to a password manager
@@ -123,20 +125,32 @@ function Get-HeldDumps {
     Where-Object { $_.Name -match $isDump } | Sort-Object LastWriteTime -Descending
 }
 
+# Delete one file. One that is open elsewhere is reported, not fatal: under "Stop"
+# it would end the script with nothing in the log.
+function Remove-LocalFile {
+  param([string]$Path)
+  try { Remove-Item -LiteralPath $Path -Force -ErrorAction Stop; return $true } catch {
+    Write-Log "  ! could not delete $(Split-Path $Path -Leaf): $($_.Exception.Message)" -IsError
+    $script:Failed = $true
+    return $false
+  }
+}
+
 # Delete dumps past KeepDays, never below MinKeep, within one database's own set.
 function Remove-OldDumps {
   param([string]$Prefix)
   $cutoff = (Get-Date).AddDays(-$KeepDays)
   foreach ($f in @(Get-HeldDumps $Prefix | Select-Object -Skip $MinKeep | Where-Object { $_.LastWriteTime -lt $cutoff })) {
-    Remove-Item -LiteralPath $f.FullName -Force
+    if (-not (Remove-LocalFile $f.FullName)) { continue }
     # The recorded plaintext hash is only meaningful next to its artefact.
     $sidecar = ($f.FullName -replace '\.age$', '') + ".sha256"
-    if (Test-Path -LiteralPath $sidecar) { Remove-Item -LiteralPath $sidecar -Force }
+    if (Test-Path -LiteralPath $sidecar) { [void](Remove-LocalFile $sidecar) }
     Write-Log "  - pruned $($f.Name)"
   }
 }
 
-# Old dumps go even when the pull cannot run: the 14 days do not wait for the server.
+# Old dumps go even when the pull cannot run, down to MinKeep: the 14 days do not
+# wait for the server to answer.
 function Fail {
   param([string]$Message)
   Write-Log "FAIL: $Message" -IsError
@@ -157,7 +171,7 @@ if ($MinKeep -lt 1) { Fail "MinKeep must be >= 1 so pruning can never empty the 
 New-Item -ItemType Directory -Force -Path $LocalDir | Out-Null
 Write-Log "=== SigmaCV backup pull from $RemoteHost ==="
 # What a transfer that was cut off left behind; a new attempt starts from nothing.
-Get-ChildItem -LiteralPath $LocalDir -Filter "*.partial" -File | Remove-Item -Force
+Get-ChildItem -LiteralPath $LocalDir -Filter "*.partial" -File | ForEach-Object { [void](Remove-LocalFile $_.FullName) }
 
 # --- 0. Encryption preconditions ---------------------------------------------
 # Fail CLOSED. A pull that stops is visible in the scheduled task and recoverable;

@@ -24,6 +24,7 @@ export PATH="${BACKUP_PATH:-$PATH}"
 
 # shellcheck source=scripts/lib/backup-crypt.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib/backup-crypt.sh"
+limit_run "$@"
 
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/sigmacv}"
 # Anchored to the APP dump, not a bare `*.sql.gz.age`. Since 2026-09-02 pg-backup.sh

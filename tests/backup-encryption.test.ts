@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -64,7 +64,7 @@ echo "age1fake$(cut -d- -f5 "$2")"
 const FAKE_DOCKER = `#!/bin/bash
 here="$(dirname "$0")"
 case "$*" in
-  *pg_dump*) [ -z "\${DUMP_FAILS:-}" ] || exit 1; cat "$here/dump.sql" ;;
+  *pg_dump*) [ -z "\${DUMP_FAILS:-}" ] || exit 1; [ -z "\${DUMP_HANGS:-}" ] || sleep 60; cat "$here/dump.sql" ;;
   *"INSERT INTO"*) cat >"$here/restored.native" ;;
   *loading_dependencies_table*) printf 'events\\t\\n' ;;
   *"SELECT engine"*) echo MergeTree ;;
@@ -82,7 +82,7 @@ afterEach(() => {
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
 });
 
-function world({ realAge = false, recipient = MAINTAINER } = {}) {
+function world({ realAge = false, realFlock = false, recipient = MAINTAINER } = {}) {
   const root = mkdtempSync(join(tmpdir(), "sigmacv-crypt-"));
   dirs.push(root);
   const bin = join(root, "bin");
@@ -98,7 +98,7 @@ function world({ realAge = false, recipient = MAINTAINER } = {}) {
     tool("age-keygen", FAKE_KEYGEN);
   }
   // Git Bash has no flock; FLOCK_BUSY plays the run that never gets its turn.
-  tool("flock", `#!/bin/sh\n[ -z "$FLOCK_BUSY" ]\n`);
+  if (!realFlock) tool("flock", `#!/bin/sh\n[ -z "$FLOCK_BUSY" ]\n`);
   writeFileSync(join(bin, "dump.sql"), DUMP_SQL);
   const recipientFile = join(root, "recipient.txt");
   writeFileSync(recipientFile, `# a comment\n${recipient}\n`);
@@ -248,31 +248,77 @@ describe.skipIf(bash === null)("pg-backup.sh stores encrypted backups only", () 
   });
 });
 
+function refusesEveryRun(w: ReturnType<typeof world>, env: Record<string, string>) {
+  const { backup, verify, clickhouse } = w;
+  const runs = {
+    backup,
+    verify,
+    "ClickHouse backup": (e: Record<string, string>) => clickhouse("backup", e),
+    "ClickHouse check": (e: Record<string, string>) => clickhouse("verify-backup", e),
+  };
+  for (const [name, run] of Object.entries(runs)) {
+    const { code, out } = run(env);
+    expect(code, name).toBe(1);
+    expect(out, name).toMatch(/another backup or check still held/);
+  }
+}
+
 describe.skipIf(bash === null)("one run at a time, nothing left in the clear", () => {
   it("gives up without a dump, or a dropped scratch database, when another run holds the lock", () => {
     const w = world();
     expect(w.backup().code).toBe(0);
     const before = w.stored(/./);
-    for (const run of [w.backup, w.verify]) {
-      const { code, out } = run({ FLOCK_BUSY: "1" });
-      expect(code).toBe(1);
-      expect(out).toMatch(/another backup or check still held/);
-    }
+    refusesEveryRun(w, { FLOCK_BUSY: "1" });
     expect(w.stored(/./)).toEqual(before);
     expect(w.dockerCalls()).toBe("");
     expect(w.inRam()).toHaveLength(1); // the key the other run may be using
   });
 
-  it("removes what a killed run left in RAM", () => {
+  // Linux only (CI, the server): Git Bash has no flock.
+  it.runIf(process.platform === "linux")("waits for a lock another process really holds", () => {
+    const w = world({ realFlock: true });
+    mkdirSync(w.ram);
+    const lock = join(w.ram, "lock");
+    const holder = spawn("flock", [lock, "sleep", "60"], { detached: true, stdio: "ignore" });
+    const isFree = () => {
+      try {
+        execFileSync("flock", ["-n", lock, "true"]);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    try {
+      for (let i = 0; i < 100 && isFree(); i++) execFileSync("sleep", ["0.05"]);
+      refusesEveryRun(w, { BACKUP_LOCK_WAIT: "1" });
+      expect(w.stored(/./)).toEqual([]);
+    } finally {
+      process.kill(-holder.pid!);
+    }
+    execFileSync("flock", [lock, "true"]);
+    expect(w.backup().code).toBe(0);
+  });
+
+  it("stops a run that hangs", () => {
     const w = world();
-    mkdirSync(join(w.ram, "verify.abc"), { recursive: true });
+    const { code } = w.backup({ DUMP_HANGS: "1", BACKUP_TIMEOUT: "3" });
+    expect(code).toBe(124); // timeout's own exit code
+    expect(w.stored(/./)).toEqual([]);
+    expect(w.inRam()).toEqual([]);
+  });
+
+  it("removes what a killed run left in RAM, and nothing else", () => {
+    const w = world();
+    mkdirSync(join(w.ram, "verify.abc123"), { recursive: true });
     mkdirSync(join(w.ram, ".clickhouse-staging-1"));
-    writeFileSync(join(w.ram, "verify.abc", "events.native"), "plain");
+    writeFileSync(join(w.ram, "verify.abc123", "events.native"), "plain");
     writeFileSync(join(w.ram, "metabase-1.sql.gz"), "plain");
     writeFileSync(join(w.ram, "clickhouse-1.tar.gz.age.key"), "key");
+    writeFileSync(join(w.ram, "not-ours.txt"), "someone else's");
     expect(w.backup().code).toBe(0);
     expect(w.inRam().map((f) => f.replace(/\d{8}-\d{6}/, "T"))).toEqual([
       "clickhouse-1.tar.gz.age.key",
+      "not-ours.txt",
       "sigmacv-T.sql.gz.age.key",
     ]);
   });
