@@ -70,7 +70,7 @@ describe.skipIf(bash === null)("offsite-backup.sh guards", () => {
 
   it("rejects a retention window below one day", () => {
     const dir = backupDir();
-    writeDump(dir, "d.sql.gz");
+    writeDump(dir, "d.sql.gz.age");
     const { code, out } = runPastRcloneCheck({
       BACKUP_DIR: dir,
       RCLONE_REMOTE: "x:y",
@@ -82,7 +82,7 @@ describe.skipIf(bash === null)("offsite-backup.sh guards", () => {
 
   it("rejects MIN_KEEP below one, so pruning can never empty the remote", () => {
     const dir = backupDir();
-    writeDump(dir, "d.sql.gz");
+    writeDump(dir, "d.sql.gz.age");
     const { code, out } = runPastRcloneCheck({
       BACKUP_DIR: dir,
       RCLONE_REMOTE: "x:y",
@@ -102,7 +102,7 @@ describe.skipIf(bash === null)("offsite-backup.sh guards", () => {
     // Copying a stale dump would make the offsite freshness check pass while
     // the dump pipeline is already broken — worse than not copying at all.
     const dir = backupDir();
-    writeDump(dir, "old.sql.gz", 50_000, 72);
+    writeDump(dir, "old.sql.gz.age", 50_000, 72);
     const { code, out } = runPastRcloneCheck({
       BACKUP_DIR: dir,
       RCLONE_REMOTE: "x:y",

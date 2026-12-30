@@ -18,18 +18,15 @@
 #     international transfer. Both require updating the privacy notice
 #     (src/lib/i18n/privacy.ts, `sharing`, in all ten locales) BEFORE you switch.
 #
-# Encrypt regardless. A dump is the whole user table in one file; wrap the remote
-# in an `rclone crypt` and the offsite copy is useless to anyone who obtains it:
-#
-#   rclone config          # 1) sftp remote -> Hetzner Storage Box
-#                          # 2) crypt remote wrapping it, then use the crypt one
+# The dumps are already encrypted when they get here (scripts/lib/backup-crypt.sh),
+# and only encrypted ones match BACKUP_GLOB: keep it that way.
 # ─────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/sigmacv}"
-BACKUP_GLOB="${BACKUP_GLOB:-*.sql.gz}"
-RCLONE_REMOTE="${RCLONE_REMOTE:-}" # e.g. sigmacv-crypt:sigmacv-backups
-RETENTION_DAYS="${RETENTION_DAYS:-30}"
+BACKUP_GLOB="${BACKUP_GLOB:-*.gz.age}"
+RCLONE_REMOTE="${RCLONE_REMOTE:-}" # e.g. storagebox:sigmacv-backups
+RETENTION_DAYS="${RETENTION_DAYS:-11}" # the privacy notice promises 14 days
 MIN_KEEP="${MIN_KEEP:-7}" # never prune below this many remote copies
 MAX_AGE_HOURS="${MAX_AGE_HOURS:-36}"
 HEARTBEAT_URL="${HEARTBEAT_URL:-}"
@@ -44,7 +41,7 @@ echo "=== SigmaCV offsite backup — $(date -Is) ==="
 
 # --- Preconditions ------------------------------------------------------------
 command -v rclone >/dev/null 2>&1 || fail "rclone is not installed — see https://rclone.org/install/"
-[ -n "$RCLONE_REMOTE" ] || fail "RCLONE_REMOTE is unset (e.g. sigmacv-crypt:sigmacv-backups) — refusing to guess a destination for personal data"
+[ -n "$RCLONE_REMOTE" ] || fail "RCLONE_REMOTE is unset (e.g. storagebox:sigmacv-backups) — refusing to guess a destination for personal data"
 [ "$RETENTION_DAYS" -ge 1 ] 2>/dev/null || fail "RETENTION_DAYS must be >= 1 (got '$RETENTION_DAYS')"
 [ "$MIN_KEEP" -ge 1 ] 2>/dev/null || fail "MIN_KEEP must be >= 1 (got '$MIN_KEEP')"
 [ -d "$BACKUP_DIR" ] || fail "$BACKUP_DIR does not exist — is the dump cron installed?"

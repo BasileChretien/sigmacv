@@ -18,6 +18,11 @@
 # and `plausible_db` had NO backup at all. That surfaced while checking whether a
 # Metabase major upgrade could be rolled back. It could not have been.
 #
+# ── Encrypted, always ────────────────────────────────────────────────────────
+# Each dump is stored as <prefix>-<time>.sql.gz.age, which only the maintainer's
+# private key opens: see scripts/lib/backup-crypt.sh. Without `age` or the public
+# key this makes NO dump and exits 1, rather than leaving a plain one behind.
+#
 # Each database is dumped, validated and rotated INDEPENDENTLY: one failing
 # database must not stop the others being backed up, and must not age away a good
 # dump belonging to a different database. Any failure still exits non-zero.
@@ -30,11 +35,12 @@
 # history as expendable rather than as backed up.
 set -euo pipefail
 export HOME=/root
-export PATH=/usr/local/bin:/usr/bin:/bin
+export PATH="${BACKUP_PATH:-/usr/local/bin:/usr/bin:/bin}"
 
 REPO_DIR="${REPO_DIR:-/root/sigmacv}"
 BACKUP_DIR="${BACKUP_DIR:-/root/sigmacv-backups}"
-KEEP="${KEEP:-14}"
+# The databases whose newest dump verify-backup.sh restores later the same night.
+VERIFIED_PREFIXES="${VERIFIED_PREFIXES:-sigmacv}"
 
 # One line per database: service | filename-prefix | user | db | min-bytes
 #
@@ -54,17 +60,28 @@ DUMPS="${DUMPS:-postgres|sigmacv|||100000
 metabase_db|metabase|metabase|metabase|1000000
 plausible_db|plausible|postgres|plausible_db|50000}"
 
+# shellcheck source=scripts/lib/backup-crypt.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/backup-crypt.sh"
+limit_run "$@"
 cd "$REPO_DIR"
+umask 077
+crypt_ready
+crypt_lock
 mkdir -p "$BACKUP_DIR"
 
 TS=$(date +%Y%m%d-%H%M%S)
 failures=0
 written=0
+leftovers=0
+
+# No plain dump stays behind when a run is stopped. One that is killed outright
+# leaves its dump to the next run (crypt_lock).
+trap 'rm -f "${BACKUP_RUN_DIR:?}"/*-"${TS:?}".sql.gz' EXIT
 
 dump_one() { # <service> <prefix> <user> <db> <min-bytes>
   local svc="$1" prefix="$2" user="$3" db="$4" min="$5"
-  local out="$BACKUP_DIR/$prefix-$TS.sql.gz"
-  local inner size
+  local out="$BACKUP_RUN_DIR/$prefix-$TS.sql.gz"
+  local inner size keep=drop-key
 
   # Credentials always come from the container's environment. Only the non-secret
   # user/database names are ever interpolated, and only for containers that do not
@@ -100,11 +117,24 @@ dump_one() { # <service> <prefix> <user> <db> <min-bytes>
     return 1
   fi
 
+  # Before the new dump, so that its one-time key is the one that stays.
+  if ! encrypt_leftovers "$BACKUP_DIR" "$prefix"; then
+    echo "FAIL[$prefix]: an older plain backup could not be encrypted" >&2
+    leftovers=$((leftovers + 1))
+  fi
+
+  case " $VERIFIED_PREFIXES " in *" $prefix "*) keep=keep-key ;; esac
+  if ! encrypt_dump "$out" "$BACKUP_DIR" "$prefix" "$keep"; then
+    rm -f "${out:?}"
+    echo "FAIL[$prefix]: dump could not be encrypted — discarded, rotation skipped" >&2
+    return 1
+  fi
+
   # Rotation is per-prefix, and only reached once THIS database's dump is sound —
   # so a broken metabase dump can never age out good app dumps, or vice versa.
-  ls -1t "$BACKUP_DIR/$prefix"-*.sql.gz 2>/dev/null | tail -n +$((KEEP + 1)) | xargs -r rm -f
+  rotate_backups "$BACKUP_DIR" "$prefix"
 
-  echo "backup written: $out ($size bytes, gzip verified)"
+  echo "backup written: $BACKUP_DIR/$prefix-$TS.sql.gz.age ($size bytes before encryption, gzip and decryption verified)"
   return 0
 }
 
@@ -132,4 +162,4 @@ if [ "$((written + failures))" -ne "$expected" ]; then
 fi
 
 echo "summary: $written database(s) backed up, $failures failed"
-[ "$failures" -eq 0 ] || exit 1
+[ "$((failures + leftovers))" -eq 0 ] || exit 1
