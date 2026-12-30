@@ -158,6 +158,9 @@ function Fail {
   exit 1
 }
 
+# Anything not foreseen (a file held open by an antivirus, say) is logged too.
+trap { Fail "unexpected error at line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)" }
+
 if (-not $RemoteHost) {
   Fail "No remote host. Pass -RemoteHost root@sigmacv.org or set SIGMACV_HOST."
 }

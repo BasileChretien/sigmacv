@@ -36,6 +36,8 @@ crypt_fail() {
 # Start the calling script again under a time limit. Without one, a hung docker
 # command would hold the lock below, and every later backup and check would wait
 # for it in vain. `timeout` stops the commands the script started as well.
+# 25 minutes: over before the job that cron starts ten minutes later gives up its
+# 20-minute wait, and before the hour auto-deploy.sh allows. A run takes seconds.
 limit_run() { # <the script's own arguments>
   if [ -n "${BACKUP_LIMITED:-}" ]; then
     # Stopped: let the command that is running end first, then clean up (the EXIT
@@ -43,7 +45,7 @@ limit_run() { # <the script's own arguments>
     trap 'exit 143' TERM
     return 0
   fi
-  BACKUP_LIMITED=1 exec timeout --kill-after=60 "${BACKUP_TIMEOUT:-3600}" bash "$0" "$@" </dev/null
+  BACKUP_LIMITED=1 exec timeout --kill-after=60 "${BACKUP_TIMEOUT:-1500}" bash "$0" "$@" </dev/null
 }
 
 # Everything encryption needs, checked before any dump is made: a dump that could
