@@ -80,7 +80,14 @@ const OPEN_FLOOR = {
 vi.mock("@/lib/db", () => ({
   prisma: {
     cv: {
-      findUnique: mocks.findUnique,
+      // A row read back carries the columns the fixtures predate at their
+      // database defaults, as Postgres fills them (the embedding consent).
+      findUnique: async (...args: unknown[]) => {
+        const row = await mocks.findUnique(...args);
+        return row && typeof row === "object"
+          ? { allowEmbedding: false, embedOrigins: [], ...row }
+          : row;
+      },
       findMany: mocks.findMany,
       count: mocks.count,
       groupBy: mocks.groupBy,
@@ -211,6 +218,8 @@ import {
 } from "@/lib/oai/oai";
 import { cvSlug } from "@/lib/render/slug";
 import { InstitutionConsentError, visibleCurrentRorIds } from "@/lib/cv/institutionConsent";
+import { EmbedOriginError } from "@/lib/cv/embedConsent";
+import { getCachedEmbed, setCachedEmbed } from "@/lib/cv/embedCache";
 import { computeCvAggregates } from "@/lib/institutions/cvAggregates";
 import { Prisma } from "@/generated/prisma/client";
 import {
@@ -1130,6 +1139,8 @@ describe("publish state", () => {
       indexable: false,
       listUnderAffiliation: false,
       affiliationRorId: null,
+      allowEmbedding: false,
+      embedOrigins: [],
       showOnInstitutionPage: false,
       consentedRorIds: [],
       currentAffiliations: [],
@@ -1226,6 +1237,95 @@ describe("publish state", () => {
   it("throws when publishing a non-existent CV", async () => {
     mocks.findUnique.mockResolvedValue(null);
     await expect(setPublishState("u1", true)).rejects.toBeInstanceOf(CvNotFoundError);
+  });
+
+  describe("other websites may show a section (embedding consent)", () => {
+    const published = { published: true, publicSlug: "s", publicIndexable: false };
+    const stored = (allowEmbedding: boolean, embedOrigins: string[]) => ({
+      ...BARE_ROW,
+      document: DOC,
+      publicSlug: "s",
+      allowEmbedding,
+      embedOrigins,
+    });
+    const written = () => mocks.update.mock.calls[0]![0].data;
+
+    it("reports the stored consent and sites", async () => {
+      mocks.findUnique.mockResolvedValue({
+        published: true,
+        publicSlug: "s",
+        allowEmbedding: true,
+        embedOrigins: ["https://www.unicaen.fr"],
+        showOnInstitutionPage: false,
+        consentedRorIds: [],
+        document: DOC,
+      });
+      expect(await getPublishState("u1")).toMatchObject({
+        allowEmbedding: true,
+        embedOrigins: ["https://www.unicaen.fr"],
+      });
+    });
+
+    it("is stored when asked while published, with the sites normalised, and does not need indexing", async () => {
+      mocks.findUnique.mockResolvedValue(stored(false, []));
+      mocks.update.mockResolvedValue(published);
+      const state = await setPublishState("u1", true, false, false, undefined, undefined, {
+        allow: true,
+        origins: ["www.unicaen.fr/", "*.nagoya-u.ac.jp"],
+      });
+      expect(written()).toMatchObject({
+        publicIndexable: false,
+        allowEmbedding: true,
+        embedOrigins: ["https://www.unicaen.fr", "https://*.nagoya-u.ac.jp"],
+      });
+      expect(state).toMatchObject({
+        allowEmbedding: true,
+        embedOrigins: ["https://www.unicaen.fr", "https://*.nagoya-u.ac.jp"],
+      });
+    });
+
+    it("keeps both fields when the request does not mention them", async () => {
+      mocks.findUnique.mockResolvedValue(stored(true, ["https://www.unicaen.fr"]));
+      mocks.update.mockResolvedValue(published);
+      await setPublishState("u1", true, true);
+      expect(written()).toMatchObject({
+        allowEmbedding: true,
+        embedOrigins: ["https://www.unicaen.fr"],
+      });
+    });
+
+    it("is cleared on unpublish, and the sites stay so turning it on again never widens it", async () => {
+      mocks.findUnique.mockResolvedValue(stored(true, ["https://www.unicaen.fr"]));
+      mocks.update.mockResolvedValue({ ...published, published: false });
+      await setPublishState("u1", false, false, false, undefined, undefined, { allow: true });
+      expect(written()).toMatchObject({
+        allowEmbedding: false,
+        embedOrigins: ["https://www.unicaen.fr"],
+      });
+    });
+
+    it("refuses an invalid site before writing anything", async () => {
+      mocks.findUnique.mockResolvedValue(stored(false, []));
+      await expect(
+        setPublishState("u1", true, false, false, undefined, undefined, {
+          allow: true,
+          origins: ["http://plain.example.org"],
+        }),
+      ).rejects.toBeInstanceOf(EmbedOriginError);
+      expect(mocks.update).not.toHaveBeenCalled();
+    });
+
+    it("drops the CV's cached embeds on every change, so turning it off is immediate", async () => {
+      setCachedEmbed("s", "publications?", {
+        html: "<p>x</p>",
+        indexable: false,
+        frameAncestors: "'self' https:",
+      });
+      mocks.findUnique.mockResolvedValue(stored(true, []));
+      mocks.update.mockResolvedValue(published);
+      await setPublishState("u1", true, false, false, undefined, undefined, { allow: false });
+      expect(getCachedEmbed("s", "publications?")).toBeNull();
+    });
   });
 
   describe("list under my current affiliation (OAI set opt-in)", () => {

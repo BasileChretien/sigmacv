@@ -1,5 +1,8 @@
 import type { NextConfig } from "next";
 
+/** Every path except `/p/<slug>/embed` (tests/next-config-headers.test.ts). */
+const ALL_BUT_EMBED = "/:path((?!p/[^/]+/embed$).*)";
+
 const nextConfig: NextConfig = {
   // Standalone output keeps the Docker image small (app + traced deps only).
   output: "standalone",
@@ -41,6 +44,7 @@ const nextConfig: NextConfig = {
       "./node_modules/playwright-core/browsers.json",
     ],
     "/p/[slug]": ["./src/lib/citeproc/assets/**/*"],
+    "/p/[slug]/embed": ["./src/lib/citeproc/assets/**/*"],
     "/api/internal/resync": ["./src/lib/citeproc/assets/**/*"],
   },
 
@@ -48,7 +52,6 @@ const nextConfig: NextConfig = {
   async headers() {
     const base = [
       { key: "X-Content-Type-Options", value: "nosniff" },
-      { key: "X-Frame-Options", value: "DENY" },
       { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
       {
         key: "Permissions-Policy",
@@ -63,7 +66,12 @@ const nextConfig: NextConfig = {
         value: "max-age=63072000; includeSubDomains",
       });
     }
-    return [{ source: "/:path*", headers: base }];
+    return [
+      { source: "/:path*", headers: base },
+      // Never framed, except the embed route (/p/<slug>/embed), which other
+      // websites may show and which sends its own `frame-ancestors` list.
+      { source: ALL_BUT_EMBED, headers: [{ key: "X-Frame-Options", value: "DENY" }] },
+    ];
   },
 };
 

@@ -201,6 +201,15 @@ model Cv {
   // Offered only while showOnInstitutionPage is on and cleared with it (and so
   // with indexing / unpublish); default false; carried in the GDPR export.
   shareReconciliationRows Boolean   @default(false)
+  // Separate, explicit opt-in to let OTHER websites show one section of the
+  // public page in an iframe (/p/<slug>/embed?section=...). Default false;
+  // requires `published` (cleared on unpublish); independent of indexing.
+  allowEmbedding          Boolean   @default(false)
+  // The sites allowed to frame it, as normalised `https://host[:port]` or
+  // `https://*.host` sources (src/lib/cv/embedConsent.ts); empty = any https
+  // site. Kept when the switch goes off, so turning it back on never widens the
+  // owner's earlier choice. Carried in the GDPR export; dropped with the row.
+  embedOrigins            String[]  @default([])
   // COUNTS of the works the public page lists (by year x open-access state, and
   // by section), computed from the document at every write beside currentRorId
   // (src/lib/institutions/cvAggregates.ts) and summed under k-anonymity on the

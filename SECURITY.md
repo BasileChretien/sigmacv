@@ -44,6 +44,14 @@ CRITICAL down to INFO have been remediated.
   `href`s are scheme-allow-listed; the photo data-URL is a strict, end-anchored
   base64 boundary (no SVG); JSON-LD is `<`-escaped via a shared helper; the public
   page ships a strict `default-src 'none'` CSP as an HTTP header.
+- **Framing** — every response is `X-Frame-Options: DENY` (next.config.ts) except
+  the embed route, `/p/<slug>/embed`, which other websites may show when the
+  owner allows it. It sends `frame-ancestors 'self'` plus the owner's sites, or
+  `https:` when they named none; each site is normalised to a host source before
+  it is stored and checked again before it reaches the header
+  (`src/lib/cv/embedConsent.ts`), so nothing the owner types can add a directive.
+  The embed runs no script, submits no form and offers nothing to click but
+  links, which leaves a framing page nothing to trick a visitor into doing.
 - **App-shell Content-Security-Policy** — every page outside `/api` and `/p/` is
   served a policy that never allows `'unsafe-inline'` or `'unsafe-eval'` for
   scripts, with `object-src 'none'`, `base-uri 'self'`, `form-action 'self'` and

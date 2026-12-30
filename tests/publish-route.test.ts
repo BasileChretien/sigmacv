@@ -29,6 +29,7 @@ vi.mock("@/lib/cv/sync", () => ({
 }));
 
 import { GET, POST } from "@/app/api/cv/publish/route";
+import { EmbedOriginError } from "@/lib/cv/embedConsent";
 import { InstitutionConsentError } from "@/lib/cv/institutionConsent";
 
 const STATE = {
@@ -77,6 +78,7 @@ describe("/api/cv/publish", () => {
       true,
       undefined,
       undefined,
+      undefined,
     );
     expect(await res.json()).toEqual(STATE);
 
@@ -87,6 +89,7 @@ describe("/api/cv/publish", () => {
       true,
       false,
       false,
+      undefined,
       undefined,
       undefined,
     );
@@ -101,6 +104,7 @@ describe("/api/cv/publish", () => {
       false,
       undefined,
       true,
+      undefined,
     );
     await POST(post({ published: true, indexable: true, shareReconciliationRows: false }));
     expect(mocks.setPublishState).toHaveBeenLastCalledWith(
@@ -110,10 +114,77 @@ describe("/api/cv/publish", () => {
       false,
       undefined,
       false,
+      undefined,
     );
     const res = await POST(post({ published: true, shareReconciliationRows: "yes" }));
     expect(res.status).toBe(422);
     expect(((await res.json()) as { error: string }).error).toContain("shareReconciliationRows");
+  });
+
+  describe("embedding consent", () => {
+    it("forwards the switch and the sites as their own argument, each only when mentioned", async () => {
+      await POST(post({ published: true, allowEmbedding: true, embedOrigins: ["unicaen.fr"] }));
+      expect(mocks.setPublishState).toHaveBeenLastCalledWith(
+        "u1",
+        true,
+        false,
+        false,
+        undefined,
+        undefined,
+        { allow: true, origins: ["unicaen.fr"] },
+      );
+      await POST(post({ published: true, allowEmbedding: false }));
+      expect(mocks.setPublishState).toHaveBeenLastCalledWith(
+        "u1",
+        true,
+        false,
+        false,
+        undefined,
+        undefined,
+        { allow: false },
+      );
+      await POST(post({ published: true, embedOrigins: [] }));
+      expect(mocks.setPublishState).toHaveBeenLastCalledWith(
+        "u1",
+        true,
+        false,
+        false,
+        undefined,
+        undefined,
+        { origins: [] },
+      );
+    });
+
+    it("refuses a non-boolean switch, a non-array, an over-long site or more than ten sites with 422 before touching the store", async () => {
+      for (const body of [
+        { allowEmbedding: "yes" },
+        { embedOrigins: "unicaen.fr" },
+        { embedOrigins: ["a".repeat(301)] },
+        { embedOrigins: Array.from({ length: 11 }, (_, i) => `s${i}.example.org`) },
+      ]) {
+        const res = await POST(post({ published: true, ...body }));
+        expect(res.status).toBe(422);
+      }
+      expect(mocks.setPublishState).not.toHaveBeenCalled();
+    });
+
+    it("accepts ten long sites within the body limit", async () => {
+      const origins = Array.from({ length: 10 }, (_, i) => `${"a".repeat(280)}${i}.org`);
+      const res = await POST(post({ published: true, embedOrigins: origins }));
+      expect(res.status).toBe(200);
+    });
+
+    it("answers 422 naming the entries that are not sites", async () => {
+      mocks.setPublishState.mockRejectedValue(
+        new EmbedOriginError("Each site must be an https:// address", ["http://plain.org"]),
+      );
+      const res = await POST(post({ published: true, embedOrigins: ["http://plain.org"] }));
+      expect(res.status).toBe(422);
+      expect(await res.json()).toEqual({
+        error: "Each site must be an https:// address",
+        invalidOrigins: ["http://plain.org"],
+      });
+    });
   });
 
   describe("institution-page consent", () => {
@@ -137,6 +208,7 @@ describe("/api/cv/publish", () => {
           rorIds: ["04chrp450", "04d9jrx35"],
         },
         undefined,
+        undefined,
       );
       // The response carries the picker + the re-ask so the UI needs no second call.
       expect(await res.json()).toMatchObject({
@@ -158,6 +230,7 @@ describe("/api/cv/publish", () => {
           rorIds: [],
         },
         undefined,
+        undefined,
       );
 
       mocks.setPublishState.mockClear();
@@ -171,6 +244,7 @@ describe("/api/cv/publish", () => {
           show: true,
           rorIds: ["04chrp450"],
         },
+        undefined,
         undefined,
       );
     });
