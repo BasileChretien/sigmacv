@@ -6,8 +6,9 @@
  *
  * Only an allowed embed is ever cached, and `invalidatePublicPage` drops every
  * variant of a slug (`clearEmbedsFor`) on any publish-state change, so turning
- * embedding off or unpublishing takes effect at once; owner edits and the
- * scheduled re-sync show within the TTL, as on the page.
+ * embedding off or unpublishing takes effect at once, also for a render still
+ * waiting for its citations (`dedupeEmbedRender`); owner edits and the scheduled
+ * re-sync show within the TTL, counted from when the CV was read, as on the page.
  */
 
 export interface EmbedEntry {
@@ -27,7 +28,7 @@ const MAX_ENTRIES = 2000;
 const MAX_TOTAL_BYTES = 64_000_000;
 
 const cache = new Map<string, EmbedRecord>();
-const inFlight = new Map<string, Promise<EmbedEntry>>();
+const inFlight = new Map<string, Promise<EmbedEntry | null>>();
 
 /** Slugs never contain a newline (`isValidPublicSlug`), so the prefix is unambiguous. */
 function keyOf(slug: string, variant: string): string {
@@ -50,7 +51,8 @@ export function getCachedEmbed(
   return { html: rec.html, indexable: rec.indexable, frameAncestors: rec.frameAncestors };
 }
 
-/** Cache a rendered embed, evicting the oldest entries past the count and byte budgets. */
+/** Cache a rendered embed, evicting the oldest entries past the count and byte budgets.
+ *  `now` is when its CV was read. */
 export function setCachedEmbed(
   slug: string,
   variant: string,
@@ -70,30 +72,41 @@ export function setCachedEmbed(
   }
 }
 
-/** Run `render` for this variant unless one is already in flight; share its result. */
+/**
+ * Run `render` for this variant unless one is already in flight; share its result
+ * (null = nothing to show). `render` reads the CV itself, consent included, so that
+ * `isCurrent()` covers everything since that read: it turns false once the owner
+ * changes a publish setting (`clearEmbedsFor`), and the result must then not be
+ * cached. Later requests do not join such a render, as on the page.
+ */
 export function dedupeEmbedRender(
   slug: string,
   variant: string,
-  render: () => Promise<EmbedEntry>,
-): Promise<EmbedEntry> {
+  render: (isCurrent: () => boolean) => Promise<EmbedEntry | null>,
+): Promise<EmbedEntry | null> {
   const key = keyOf(slug, variant);
   const existing = inFlight.get(key);
   if (existing) return existing;
-  const p = (async () => {
+  const isCurrent = (): boolean => inFlight.get(key) === p;
+  const p: Promise<EmbedEntry | null> = (async () => {
+    // Start after `p` is registered, so `isCurrent` holds from the first line.
+    await Promise.resolve();
     try {
-      return await render();
+      return await render(isCurrent);
     } finally {
-      inFlight.delete(key);
+      if (isCurrent()) inFlight.delete(key);
     }
   })();
   inFlight.set(key, p);
   return p;
 }
 
-/** Drop every cached variant of one CV's embeds. */
+/** Drop every cached variant of one CV's embeds, and forget those being rendered. */
 export function clearEmbedsFor(slug: string): void {
   const prefix = `${slug}\n`;
-  for (const key of cache.keys()) if (key.startsWith(prefix)) cache.delete(key);
+  for (const map of [cache, inFlight]) {
+    for (const key of map.keys()) if (key.startsWith(prefix)) map.delete(key);
+  }
 }
 
 /** Test-only: clear the cache. */
