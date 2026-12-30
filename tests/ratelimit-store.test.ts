@@ -145,6 +145,15 @@ describe("purgeExpiredRateLimits", () => {
     expect(__rateLimitBucketCount()).toBe(1);
   });
 
+  it("reaches counters made by another copy of the module, as Next loads for pages", async () => {
+    vi.resetModules();
+    const pages = await import("@/lib/rateLimit");
+    pages.rateLimit("search:203.0.113.7", 5, 60_000, 1000);
+    mocks.deleteMany.mockResolvedValue({ count: 0 });
+    await purgeExpiredRateLimits(new Date(120_000));
+    expect(pages.__rateLimitBucketCount()).toBe(0);
+  });
+
   it("never throws: a failure is logged and nothing is counted", async () => {
     mocks.deleteMany.mockRejectedValue(new Error("db unreachable"));
     expect(await purgeExpiredRateLimits(new Date())).toBe(0);

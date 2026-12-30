@@ -89,7 +89,7 @@ export async function enforceRateLimit(
 
 /** Delete the counters whose window is over, in Postgres and in memory (the resync cron
  *  tick). They decide nothing any
- *  more, and an anonymous one is keyed by an IP address, which the privacy notice says is
+ *  more, and a public page's is keyed by the visitor's IP address, which the privacy notice says is
  *  erased within a few hours. Fail-soft; returns how many rows went, or 0. */
 export async function purgeExpiredRateLimits(now: Date): Promise<number> {
   pruneExpired(now.getTime());
