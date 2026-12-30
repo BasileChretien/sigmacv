@@ -53,7 +53,9 @@ export function rateLimit(
   return { ok: true, retryAfterSec: 0 };
 }
 
-function pruneExpired(now: number): void {
+/** Drop the buckets whose window is over: at the size cap, and on every resync tick, so an
+ *  IP address used as a key does not stay in memory until the next restart. */
+export function pruneExpired(now: number): void {
   for (const [key, bucket] of buckets) {
     if (now >= bucket.resetAt) buckets.delete(key);
   }

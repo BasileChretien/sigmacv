@@ -16,7 +16,7 @@ vi.mock("@/lib/log", () => ({
   logger: { warn: mocks.warn, info: vi.fn(), error: vi.fn() },
 }));
 
-import { __resetRateLimits } from "@/lib/rateLimit";
+import { __rateLimitBucketCount, __resetRateLimits } from "@/lib/rateLimit";
 import {
   enforceRateLimit,
   purgeExpiredRateLimits,
@@ -133,6 +133,16 @@ describe("purgeExpiredRateLimits", () => {
     const now = new Date("2026-12-31T12:00:00Z");
     expect(await purgeExpiredRateLimits(now)).toBe(7);
     expect(mocks.deleteMany).toHaveBeenCalledWith({ where: { resetAt: { lt: now } } });
+  });
+
+  it("also drops the expired counters kept in memory while the database was down", async () => {
+    process.env.RATE_LIMIT_PERSIST = "true";
+    mocks.queryRaw.mockRejectedValue(new Error("db unreachable"));
+    mocks.deleteMany.mockRejectedValue(new Error("db unreachable"));
+    await enforceRateLimit("pubpage:203.0.113.7", 5, 60_000, 1000);
+    await enforceRateLimit("search:203.0.113.7", 5, 3_600_000, 1000);
+    await purgeExpiredRateLimits(new Date(120_000));
+    expect(__rateLimitBucketCount()).toBe(1);
   });
 
   it("never throws: a failure is logged and nothing is counted", async () => {

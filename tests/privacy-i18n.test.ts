@@ -270,6 +270,8 @@ describe("visitors' IP addresses", () => {
       expect(security, loc).toContain("Art. 6(1)(f)");
       expect(security, loc).toMatch(/14/);
     }
+    // The public pages count by address for signed-in visitors too.
+    expect(privacyStrings("en-US").security).toContain("whether or not you are signed in");
     expect(privacyStrings("en-US").security).toContain("within a few hours");
   });
 });
