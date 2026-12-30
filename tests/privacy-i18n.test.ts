@@ -261,3 +261,18 @@ describe("the updates SigmaCV makes while the owner is away", () => {
     expect(beforeSources).toContain(AUTOMATIC[loc] ?? "missing from AUTOMATIC");
   });
 });
+
+describe("letting other websites show a section", () => {
+  it("is disclosed in every locale: the visitors' IP address, its basis and how long it is kept", () => {
+    for (const loc of SUPPORTED_LOCALES) {
+      const { sharing } = privacyStrings(loc);
+      const start = sharing.indexOf("/i/<ror>/reconciliation");
+      const embed = sharing.slice(start, sharing.search(/Nagoya University|名古屋大学/));
+      expect(embed, loc).toMatch(/\bIP\b|IP-/);
+      expect(embed, loc).toContain("Art. 6(1)(f)");
+      expect(embed, loc).toContain("14");
+      expect(embed, loc).toMatch(/cookie|쿠키/i);
+    }
+    expect(privacyStrings("en-US").sharing).toContain("off by default, and separate from");
+  });
+});

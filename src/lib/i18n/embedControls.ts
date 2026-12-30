@@ -39,7 +39,7 @@ export interface EmbedControlsStrings {
 const EMBED_CONTROLS_I18N: Record<Locale, EmbedControlsStrings> = {
   "en-US": {
     allow: "Let other websites show a section of my CV",
-    body: "For a staff page or a lab website. It shows only what your public page shows, without your contact details, photo or metrics. Visitors of that website connect to SigmaCV.",
+    body: "For a staff page or a lab website. It shows only what your public page shows, without your contact details, photo or overall metrics. Visitors of that website connect to SigmaCV.",
     websites: "Which websites",
     onlyListed: "Only the ones I list",
     anyWebsite: "Any website",
@@ -61,7 +61,7 @@ const EMBED_CONTROLS_I18N: Record<Locale, EmbedControlsStrings> = {
   },
   "zh-CN": {
     allow: "允许其他网站展示我简历中的一个部分",
-    body: "适用于院系个人主页或实验室网站。只展示你公开页面上已有的内容，不包含联系方式、照片和指标。该网站的访问者会连接到 SigmaCV。",
+    body: "适用于院系个人主页或实验室网站。只展示你公开页面上已有的内容，不包含联系方式、照片和总体指标。该网站的访问者会连接到 SigmaCV。",
     websites: "哪些网站",
     onlyListed: "仅限我列出的网站",
     anyWebsite: "任何网站",
@@ -83,7 +83,7 @@ const EMBED_CONTROLS_I18N: Record<Locale, EmbedControlsStrings> = {
   },
   "es-ES": {
     allow: "Permitir que otros sitios web muestren una sección de mi CV",
-    body: "Para una página de personal o la web de un laboratorio. Muestra solo lo que ya muestra tu página pública, sin tus datos de contacto, foto ni métricas. Quienes visitan ese sitio web se conectan a SigmaCV.",
+    body: "Para una página de personal o la web de un laboratorio. Muestra solo lo que ya muestra tu página pública, sin tus datos de contacto, foto ni métricas globales. Quienes visitan ese sitio web se conectan a SigmaCV.",
     websites: "Qué sitios web",
     onlyListed: "Solo los que indico",
     anyWebsite: "Cualquier sitio web",
@@ -106,7 +106,7 @@ const EMBED_CONTROLS_I18N: Record<Locale, EmbedControlsStrings> = {
   },
   "fr-FR": {
     allow: "Autoriser d'autres sites web à afficher une section de mon CV",
-    body: "Pour une page de personnel ou le site d'un laboratoire. N'affiche que ce que montre déjà votre page publique, sans vos coordonnées, votre photo ni vos indicateurs. Les visiteurs de ce site se connectent à SigmaCV.",
+    body: "Pour une page de personnel ou le site d'un laboratoire. N'affiche que ce que montre déjà votre page publique, sans vos coordonnées, votre photo ni vos indicateurs globaux. Les visiteurs de ce site se connectent à SigmaCV.",
     websites: "Quels sites web",
     onlyListed: "Seulement ceux que j'indique",
     anyWebsite: "N'importe quel site web",
@@ -130,7 +130,7 @@ const EMBED_CONTROLS_I18N: Record<Locale, EmbedControlsStrings> = {
   },
   "de-DE": {
     allow: "Anderen Websites erlauben, einen Abschnitt meines Lebenslaufs zu zeigen",
-    body: "Für eine Personalseite oder die Website einer Arbeitsgruppe. Gezeigt wird nur, was Ihre öffentliche Seite bereits zeigt, ohne Kontaktdaten, Foto oder Kennzahlen. Wer diese Website besucht, stellt eine Verbindung zu SigmaCV her.",
+    body: "Für eine Personalseite oder die Website einer Arbeitsgruppe. Gezeigt wird nur, was Ihre öffentliche Seite bereits zeigt, ohne Kontaktdaten, Foto oder Gesamtkennzahlen. Wer diese Website besucht, stellt eine Verbindung zu SigmaCV her.",
     websites: "Welche Websites",
     onlyListed: "Nur die von mir aufgeführten",
     anyWebsite: "Jede Website",
@@ -154,7 +154,7 @@ const EMBED_CONTROLS_I18N: Record<Locale, EmbedControlsStrings> = {
   },
   "ja-JP": {
     allow: "他のウェブサイトに CV の一つのセクションの表示を許可する",
-    body: "教員紹介ページや研究室のウェブサイト向けです。公開ページに表示している内容だけを示し、連絡先、写真、指標は含みません。そのサイトの閲覧者は SigmaCV に接続します。",
+    body: "教員紹介ページや研究室のウェブサイト向けです。公開ページに表示している内容だけを示し、連絡先、写真、全体の指標は含みません。そのサイトの閲覧者は SigmaCV に接続します。",
     websites: "許可するウェブサイト",
     onlyListed: "自分が指定したサイトのみ",
     anyWebsite: "すべてのウェブサイト",
@@ -177,7 +177,7 @@ const EMBED_CONTROLS_I18N: Record<Locale, EmbedControlsStrings> = {
   },
   "pt-BR": {
     allow: "Permitir que outros sites mostrem uma seção do meu CV",
-    body: "Para uma página de equipe ou o site de um laboratório. Mostra apenas o que a sua página pública já mostra, sem seus dados de contato, foto ou métricas. Quem visita esse site se conecta ao SigmaCV.",
+    body: "Para uma página de equipe ou o site de um laboratório. Mostra apenas o que a sua página pública já mostra, sem seus dados de contato, foto ou métricas gerais. Quem visita esse site se conecta ao SigmaCV.",
     websites: "Quais sites",
     onlyListed: "Somente os que eu listar",
     anyWebsite: "Qualquer site",
@@ -199,7 +199,7 @@ const EMBED_CONTROLS_I18N: Record<Locale, EmbedControlsStrings> = {
   },
   "it-IT": {
     allow: "Permetti ad altri siti web di mostrare una sezione del mio CV",
-    body: "Per una pagina del personale o il sito di un laboratorio. Mostra solo ciò che la tua pagina pubblica già mostra, senza i tuoi contatti, la foto o le metriche. Chi visita quel sito si connette a SigmaCV.",
+    body: "Per una pagina del personale o il sito di un laboratorio. Mostra solo ciò che la tua pagina pubblica già mostra, senza i tuoi contatti, la foto o le metriche complessive. Chi visita quel sito si connette a SigmaCV.",
     websites: "Quali siti web",
     onlyListed: "Solo quelli che indico",
     anyWebsite: "Qualsiasi sito web",
@@ -222,7 +222,7 @@ const EMBED_CONTROLS_I18N: Record<Locale, EmbedControlsStrings> = {
   },
   "ko-KR": {
     allow: "다른 웹사이트가 내 CV의 한 섹션을 표시하도록 허용",
-    body: "교직원 페이지나 연구실 웹사이트에 사용합니다. 공개 페이지에 이미 표시된 내용만 보여 주며 연락처, 사진, 지표는 포함하지 않습니다. 해당 웹사이트의 방문자는 SigmaCV에 연결됩니다.",
+    body: "교직원 페이지나 연구실 웹사이트에 사용합니다. 공개 페이지에 이미 표시된 내용만 보여 주며 연락처, 사진, 전체 지표는 포함하지 않습니다. 해당 웹사이트의 방문자는 SigmaCV에 연결됩니다.",
     websites: "허용할 웹사이트",
     onlyListed: "내가 지정한 웹사이트만",
     anyWebsite: "모든 웹사이트",
@@ -245,7 +245,7 @@ const EMBED_CONTROLS_I18N: Record<Locale, EmbedControlsStrings> = {
   },
   "ru-RU": {
     allow: "Разрешить другим сайтам показывать раздел моего резюме",
-    body: "Для страницы сотрудника или сайта лаборатории. Показывается только то, что уже есть на вашей публичной странице, без контактных данных, фотографии и показателей. Посетители этого сайта подключаются к SigmaCV.",
+    body: "Для страницы сотрудника или сайта лаборатории. Показывается только то, что уже есть на вашей публичной странице, без контактных данных, фотографии и общих показателей. Посетители этого сайта подключаются к SigmaCV.",
     websites: "Какие сайты",
     onlyListed: "Только указанные мной",
     anyWebsite: "Любой сайт",
