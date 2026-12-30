@@ -339,17 +339,16 @@ describe.skipIf(bash === null || !bashFinds("age") || !bashFinds("age-keygen"))(
     it("the maintainer's key opens the backup, and the nightly check restores it", () => {
       const keyDir = mkdtempSync(join(tmpdir(), "sigmacv-key-"));
       dirs.push(keyDir);
-      const key = posix(join(keyDir, "maintainer.txt"));
-      const sh = (script: string, ...args: string[]) =>
-        execFileSync(bash!, ["-c", script, "bash", ...args], {
-          stdio: ["ignore", "pipe", "ignore"],
-        });
-      const recipient = sh('age-keygen -o "$1" && age-keygen -y "$1"', key).toString().trim();
+      const key = join(keyDir, "maintainer.txt");
+      const tool = (name: "age" | "age-keygen", ...args: string[]) =>
+        execFileSync(name, args, { stdio: ["ignore", "pipe", "ignore"] });
+      tool("age-keygen", "-o", key);
+      const recipient = tool("age-keygen", "-y", key).toString().trim();
 
       const w = world({ realAge: true, recipient });
       restoresTheStoredFile(w);
-      const stored = posix(join(w.backups, w.stored(/^sigmacv.*age$/)[0]!));
-      expect(sh('age -d -i "$1" "$2" | gunzip -c', key, stored).toString()).toBe(DUMP_SQL);
+      const stored = join(w.backups, w.stored(/^sigmacv.*age$/)[0]!);
+      expect(gunzipSync(tool("age", "-d", "-i", key, stored)).toString()).toBe(DUMP_SQL);
     }, 180_000);
   },
 );
