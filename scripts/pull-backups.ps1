@@ -37,6 +37,12 @@
   purpose. Whole-disk encryption is still worth turning on, but it protects a
   different thing (a powered-off machine) and is no longer what this relies on.
 
+  Since 2026-12-30 the server encrypts its dumps itself, to the same public key
+  (scripts/lib/backup-crypt.sh), so what arrives is normally <name>.gz.age plus a
+  <name>.gz.sha256 holding the hash of the dump before encryption, and is stored
+  as it came. Encrypting here remains for a plain dump, should the server still
+  hold one.
+
   Also rely on the staleness warning below, which is what makes "the PC is
   usually on" safe rather than merely hopeful.
 
@@ -58,7 +64,9 @@ param(
   # and the newest-file staleness check would be answered by whichever database
   # still worked. Both failures would look healthy.
   [string[]]$Prefixes = @("sigmacv", "metabase", "plausible", "clickhouse"),
-  [int]$KeepDays = 14,
+  # A deleted account must be gone from every backup within 14 days (privacy
+  # notice). This runs once a day, so a 13-day limit can overrun by up to one.
+  [int]$KeepDays = 13,
   [int]$MinKeep = 7,
   [int]$MaxAgeHours = 48,
   # age recipient (public key, "age1..."). Set SIGMACV_BACKUP_AGE_RECIPIENT once:
@@ -78,6 +86,14 @@ param(
 
 $ErrorActionPreference = "Stop"
 $script:Failed = $false
+
+# ConnectTimeout covers only the connection. Without the ServerAlive pair, a link
+# that dies afterwards leaves ssh waiting for ever: on 2026-12-27 one did, for the
+# three days Task Scheduler allows, and no backup was copied in the meantime.
+$SshOptions = @(
+  "-o", "BatchMode=yes", "-o", "ConnectTimeout=20",
+  "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"
+)
 
 function Write-Log {
   param([string]$Message, [switch]$IsError)
@@ -160,18 +176,17 @@ function Protect-Dump {
 }
 
 # --- 1. What does the server have? -------------------------------------------
-# Matches `*.gz`, not `*.sql.gz`: the ClickHouse artefact is a `.tar.gz` (schema +
-# per-table Native data + manifest), so an extension-anchored glob would silently
-# leave the analytics backup on the server. Transfer is catch-all rather than one
-# glob per prefix:
-# a database added to pg-backup.sh is then copied offsite automatically instead of
+# Matches `.gz.age` (and a plain `.gz`), not `.sql.gz.age`: the ClickHouse artefact
+# is a `.tar.gz` (schema + per-table Native data + manifest), so an
+# extension-anchored match would silently leave the analytics backup on the server.
+# Transfer is catch-all rather than one glob per prefix: a database added to pg-backup.sh is then copied offsite automatically instead of
 # being silently skipped until someone remembers to edit this script too. The
 # per-prefix guarantees are enforced below, on what actually arrived.
-$remoteList = & ssh -o BatchMode=yes -o ConnectTimeout=20 $RemoteHost "ls -1 $RemoteDir/*.gz 2>/dev/null" 2>&1
+$remoteList = & ssh @SshOptions $RemoteHost "ls -1 $RemoteDir" 2>&1
 if ($LASTEXITCODE -ne 0) {
   Fail "ssh to $RemoteHost failed: $remoteList"
 }
-$remoteFiles = @($remoteList | Where-Object { $_ -match "\.gz$" } | ForEach-Object { $_.Trim() })
+$remoteFiles = @($remoteList | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match "\.gz(\.age)?$" })
 if ($remoteFiles.Count -eq 0) { Fail "no dumps found in ${RemoteDir} on the server" }
 Write-Log "  server holds $($remoteFiles.Count) dump(s)"
 
@@ -182,7 +197,10 @@ Write-Log "  server holds $($remoteFiles.Count) dump(s)"
 # perfectly valid hash was rejected ("could not hash ... (got '<valid hash>')").
 # It also cost a round trip per file. One call fixes both, and the exit code is
 # captured immediately rather than after a pipeline that may have killed ssh.
-$hashOutput = & ssh -o BatchMode=yes -o ConnectTimeout=20 $RemoteHost "sha256sum $RemoteDir/*.gz" 2>&1
+# The .sha256 files hold the hash of each dump BEFORE encryption; printing them in
+# the same format gives both kinds of hash from the one call.
+$hashCommand = "cd $RemoteDir && sha256sum -- `$(ls -1 | grep -E '[.]gz([.]age)?`$') && for f in *.sha256; do if [ -f `$f ]; then echo `$(cat `$f) `$f; fi; done"
+$hashOutput = & ssh @SshOptions $RemoteHost $hashCommand 2>&1
 $hashExit = $LASTEXITCODE
 if ($hashExit -ne 0) {
   Fail "could not hash the dumps on the server (ssh exit ${hashExit}): $($hashOutput | Select-Object -First 3)"
@@ -190,21 +208,21 @@ if ($hashExit -ne 0) {
 
 $remoteHashes = @{}
 foreach ($line in $hashOutput) {
-  # sha256sum prints: "<64 hex>  /path/to/file"
+  # sha256sum prints: "<64 hex>  <file>"
   if ("$line" -match '^([0-9a-f]{64})\s+(\S.*)$') {
     $remoteHashes[(Split-Path $Matches[2] -Leaf)] = $Matches[1]
   }
 }
 if ($remoteHashes.Count -eq 0) { Fail "no usable hashes parsed from the server" }
-Write-Log "  hashed $($remoteHashes.Count) dump(s) on the server"
+Write-Log "  hashed $(@($remoteFiles | Where-Object { $remoteHashes[$_] }).Count) dump(s) on the server"
 
 # --- 2. Fetch anything missing, then verify by hash ---------------------------
 # A completed scp is not proof: a truncated transfer exits 0 often enough to
 # matter, and a silently corrupt backup is the failure mode this whole chain
 # exists to prevent. So every file is hashed on both ends.
 $fetched = 0
-foreach ($remotePath in $remoteFiles) {
-  $name = Split-Path $remotePath -Leaf
+foreach ($name in $remoteFiles) {
+  $remotePath = "$RemoteDir/$name"
   $localPath = Join-Path $LocalDir $name
 
   $remoteHash = $remoteHashes[$name]
@@ -214,8 +232,46 @@ foreach ($remotePath in $remoteFiles) {
     continue
   }
 
-  # Already held? When encrypting, the stored artefact is <name>.age and its
-  # ciphertext differs on every run (age uses an ephemeral key), so it cannot be
+  # Encrypted on the server: store it as it came, with the hash of the dump inside.
+  if ($name -match "\.age$") {
+    $plainName = $name -replace "\.age$", ""
+    $sidecar = Join-Path $LocalDir "$plainName.sha256"
+    $dumpHash = $remoteHashes["$plainName.sha256"]
+    if (-not $dumpHash) {
+      Write-Log "  ! the server has no $plainName.sha256 -- skipping $name" -IsError
+      $script:Failed = $true
+      continue
+    }
+    # The same dump may be held already in a copy THIS PC encrypted: a different
+    # file, the same dump. So compare what is inside, not the encrypted bytes.
+    if ((Test-Path -LiteralPath $localPath) -and (Test-Path -LiteralPath $sidecar) -and
+        (Get-Content -LiteralPath $sidecar -Raw).Trim() -eq $dumpHash) { continue }
+
+    # Under another name until it is proven, so a cut transfer is never counted as
+    # a backup and never replaces a good copy.
+    $partial = "$localPath.partial"
+    & scp -p @SshOptions "${RemoteHost}:${remotePath}" "$partial" 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $partial)) {
+      Write-Log "  ! scp failed for $name" -IsError
+      $script:Failed = $true
+      continue
+    }
+    if ((Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash.ToLower() -ne $remoteHash) {
+      Remove-Item -LiteralPath $partial -Force
+      Write-Log "  ! $name failed hash verification after transfer -- removed" -IsError
+      $script:Failed = $true
+      continue
+    }
+    Move-Item -LiteralPath $partial -Destination $localPath -Force
+    Set-Content -LiteralPath $sidecar -Value $dumpHash -Encoding ASCII
+    (Get-Item -LiteralPath $sidecar).LastWriteTime = (Get-Item -LiteralPath $localPath).LastWriteTime
+    $fetched++
+    Write-Log "  + $name ($([math]::Round((Get-Item -LiteralPath $localPath).Length / 1MB, 1)) MB, encrypted by the server, verified)"
+    continue
+  }
+
+  # A plain dump. Already held? When encrypting, the stored artefact is <name>.age
+  # and its ciphertext differs on every run (age uses an ephemeral key), so it cannot be
   # compared to the server hash -- presence of the .age plus its recorded
   # plaintext hash is the check.
   if ($Encrypt) {
@@ -234,7 +290,7 @@ foreach ($remotePath in $remoteFiles) {
 
   # -p keeps the server's mtime, so the staleness check below measures the age of
   # the DUMP, not the age of the copy. Without it every pulled file looks fresh.
-  & scp -p -o BatchMode=yes "${RemoteHost}:${remotePath}" "$localPath" 2>&1 | Out-Null
+  & scp -p @SshOptions "${RemoteHost}:${remotePath}" "$localPath" 2>&1 | Out-Null
   if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $localPath)) {
     Write-Log "  ! scp failed for $name" -IsError
     $script:Failed = $true
@@ -308,10 +364,11 @@ if ($Encrypt) {
 # What counts as "a dump held locally" depends on whether they are encrypted:
 # the stored artefact is <name>.gz.age, and globbing *.gz would find none of them
 # and report every database as missing.
-$heldPattern = if ($Encrypt) { "*.gz.age" } else { "*.gz" }
+$heldPattern = if ($Encrypt) { "*.gz.age" } else { "*.gz*" }
+$isDump = if ($Encrypt) { "\.gz\.age$" } else { "\.gz(\.age)?$" }
 $totalHeld = 0
 foreach ($prefix in $Prefixes) {
-  $local = @(Get-ChildItem -LiteralPath $LocalDir -Filter "$prefix-$heldPattern" -File | Sort-Object LastWriteTime -Descending)
+  $local = @(Get-ChildItem -LiteralPath $LocalDir -Filter "$prefix-$heldPattern" -File | Where-Object { $_.Name -match $isDump } | Sort-Object LastWriteTime -Descending)
 
   if ($local.Count -eq 0) {
     Write-Log "  ! [$prefix] no dumps present locally after the pull" -IsError
@@ -340,7 +397,7 @@ foreach ($prefix in $Prefixes) {
     }
   }
 
-  $held = @(Get-ChildItem -LiteralPath $LocalDir -Filter "$prefix-$heldPattern" -File).Count
+  $held = @(Get-ChildItem -LiteralPath $LocalDir -Filter "$prefix-$heldPattern" -File | Where-Object { $_.Name -match $isDump }).Count
   $totalHeld += $held
   Write-Log "  [$prefix] local copy holds $held dump(s)"
 }
@@ -351,7 +408,7 @@ if ($script:Failed) {
   exit 1
 }
 if ($Encrypt) {
-  Write-Log "  decrypt with: age -d -i <identity-file> <name>.gz.age > <name>.gz"
+  Write-Log "  decrypt with: age -d -i <identity-file> -o <name>.gz <name>.gz.age"
   Write-Log "  then check it against the recorded hash in <name>.gz.sha256"
 }
 Write-Log "OK: local offsite copy is current and hash-verified."

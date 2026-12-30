@@ -20,14 +20,18 @@
 # The live database is only ever read (row counts). The scratch database is the
 # only thing dropped, and the script refuses to run if it is not distinct.
 set -euo pipefail
+export PATH="${BACKUP_PATH:-$PATH}"
+
+# shellcheck source=scripts/lib/backup-crypt.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/backup-crypt.sh"
 
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/sigmacv}"
-# Anchored to the APP dump, not a bare `*.sql.gz`. Since 2026-09-02 pg-backup.sh
-# also writes `metabase-*.sql.gz` and `plausible-*.sql.gz` into the same directory,
+# Anchored to the APP dump, not a bare `*.sql.gz.age`. Since 2026-09-02 pg-backup.sh
+# also writes `metabase-*` and `plausible-*` into the same directory,
 # and everything below here is app-specific: it restores into the `postgres`
 # service as PG_USER and compares the User/Cv tables. A bare glob would pick
 # whichever dump happened to be newest and fail nightly against the wrong database.
-BACKUP_GLOB="${BACKUP_GLOB:-sigmacv-*.sql.gz}"
+BACKUP_GLOB="${BACKUP_GLOB:-sigmacv-*.sql.gz.age}"
 MAX_AGE_HOURS="${MAX_AGE_HOURS:-36}"
 MIN_SIZE_BYTES="${MIN_SIZE_BYTES:-1024}"
 MIN_SIZE_RATIO="${MIN_SIZE_RATIO:-50}" # percent of the previous dump
@@ -97,6 +101,10 @@ else
 fi
 
 # --- 4. Restore into a scratch database ---------------------------------------
+# The stored file is encrypted to the maintainer, whose private key is not on this
+# server. What opens it here is the one-time key its dump left in RAM.
+KEY="$(crypt_key_path "$LATEST")"
+[ -s "$KEY" ] || fail "no one-time key for $LATEST: it has already been verified, or the server restarted since the dump. Make a new one with ./scripts/pg-backup.sh, then run this again"
 note "restoring into scratch database \"$SCRATCH_DB\""
 docker compose exec -T "$PG_SERVICE" psql -qX -U "$PG_USER" -d postgres \
   -c "DROP DATABASE IF EXISTS \"$SCRATCH_DB\";" >/dev/null
@@ -105,7 +113,7 @@ docker compose exec -T "$PG_SERVICE" psql -qX -U "$PG_USER" -d postgres \
 
 restore_log="$(mktemp)"
 trap 'rm -f "$restore_log"; cleanup' EXIT
-if ! gunzip -c "$LATEST" \
+if ! age -d -i "$KEY" "$LATEST" | gunzip -c \
   | docker compose exec -T "$PG_SERVICE" psql -qX -U "$PG_USER" -d "$SCRATCH_DB" \
       >"$restore_log" 2>&1; then
   sed -n '1,20p' "$restore_log" >&2
@@ -144,6 +152,8 @@ for t in $REPORT_TABLES; do
 done
 [ "$problems" -eq 0 ] || fail "$problems critical table(s) failed the row-count comparison"
 
+# Nothing on this server opens the file from here on.
+rm -f "${KEY:?}"
 echo "OK: $LATEST restores cleanly and matches live within tolerance."
 
 if [ -n "$HEARTBEAT_URL" ]; then

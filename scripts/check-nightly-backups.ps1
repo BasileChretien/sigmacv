@@ -13,6 +13,7 @@
     * a dump exists for EACH of the four streams (sigmacv, metabase, plausible,
       clickhouse) -- per stream, so one silently stopping is visible rather than
       hidden behind the other three
+    * every dump the server holds is encrypted
     * the Postgres verifier logged OK that day
     * the ClickHouse verifier logged OK that day
 
@@ -111,14 +112,20 @@ $listing = Invoke-Remote "ls -1 $RemoteDir 2>/dev/null"
 if ($null -eq $listing) { Say "=== check aborted ==="; exit 1 }
 
 foreach ($p in $Prefixes) {
-  $hit = @($listing | Where-Object { $_ -like "$p-$day-*" })
+  # Only the encrypted dump counts: its .sha256 alone is not a backup.
+  $hit = @($listing | Where-Object { $_ -like "$p-$day-*.gz.age" })
   if ($hit.Count -gt 0) {
     Say "  DUMP   OK      $($p.PadRight(11)) $($hit[-1])"
   } else {
-    $newest = @($listing | Where-Object { $_ -like "$p-*" } | Sort-Object)
+    $newest = @($listing | Where-Object { $_ -like "$p-*.gz.age" } | Sort-Object)
     $seen = if ($newest.Count) { $newest[-1] } else { "none at all" }
     Bad "  DUMP   MISSING $($p.PadRight(11)) nothing for $iso (newest: $seen)"
   }
+}
+
+$plain = @($listing | Where-Object { $_ -like "*.gz" })
+if ($plain.Count -gt 0) {
+  Bad "  DUMP   PLAIN   $($plain.Count) unencrypted dump(s) on the server, first: $($plain[0])"
 }
 
 # --- 2. Both verifiers logged a pass that day ---------------------------------

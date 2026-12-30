@@ -85,7 +85,7 @@ describe.skipIf(bash === null)("verify-backup.sh guards", () => {
 
   it("fails when the newest dump is older than the age limit", () => {
     const dir = backupDir();
-    writeDump(dir, "sigmacv-old.sql.gz", 50_000, 72);
+    writeDump(dir, "sigmacv-old.sql.gz.age", 50_000, 72);
     const { code, out } = run({ BACKUP_DIR: dir, MAX_AGE_HOURS: "36" });
     expect(code).toBe(1);
     expect(out).toMatch(/the backup cron has stopped producing dumps/i);
@@ -93,7 +93,7 @@ describe.skipIf(bash === null)("verify-backup.sh guards", () => {
 
   it("fails on a truncated dump", () => {
     const dir = backupDir();
-    writeDump(dir, "sigmacv-tiny.sql.gz", 10);
+    writeDump(dir, "sigmacv-tiny.sql.gz.age", 10);
     const { code, out } = run({ BACKUP_DIR: dir });
     expect(code).toBe(1);
     expect(out).toMatch(/almost certainly truncated/i);
@@ -103,8 +103,8 @@ describe.skipIf(bash === null)("verify-backup.sh guards", () => {
     // The classic silent failure: pg_dump errors partway and still writes a
     // valid-looking gzip, so only the size trend gives it away.
     const dir = backupDir();
-    writeDump(dir, "sigmacv-1.sql.gz", 1_000_000, 24);
-    writeDump(dir, "sigmacv-2.sql.gz", 100_000, 1);
+    writeDump(dir, "sigmacv-1.sql.gz.age", 1_000_000, 24);
+    writeDump(dir, "sigmacv-2.sql.gz.age", 100_000, 1);
     const { code, out } = run({ BACKUP_DIR: dir, MIN_SIZE_RATIO: "50" });
     expect(code).toBe(1);
     expect(out).toMatch(/shrank to 10% of the previous one/i);
@@ -112,9 +112,16 @@ describe.skipIf(bash === null)("verify-backup.sh guards", () => {
 
   it("accepts a fresh dump of comparable size (reaching the restore step)", () => {
     const dir = backupDir();
-    writeDump(dir, "sigmacv-1.sql.gz", 1_000_000, 24);
-    writeDump(dir, "sigmacv-2.sql.gz", 990_000, 1);
-    const { out } = run({ BACKUP_DIR: dir, PG_SERVICE: "definitely-not-a-service" });
+    writeDump(dir, "sigmacv-1.sql.gz.age", 1_000_000, 24);
+    writeDump(dir, "sigmacv-2.sql.gz.age", 990_000, 1);
+    // The one-time key its dump leaves for this check (scripts/lib/backup-crypt.sh).
+    const ram = backupDir();
+    writeFileSync(join(ram, "sigmacv-2.sql.gz.age.key"), "stand-in key\n");
+    const { out } = run({
+      BACKUP_DIR: dir,
+      BACKUP_RUN_DIR: ram,
+      PG_SERVICE: "definitely-not-a-service",
+    });
     // Age/size all pass, so it proceeds to the restore and only then fails, on
     // the stand-in docker — which is exactly how far this test can reach.
     expect(out).toMatch(/newest dump:/);

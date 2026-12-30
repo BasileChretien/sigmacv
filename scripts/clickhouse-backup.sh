@@ -35,15 +35,17 @@
 # Dictionaries get DDL only, deliberately: they hold no data of their own and
 # rebuild from their source table on creation.
 #
+# It is stored encrypted, as <prefix>-<time>.tar.gz.age: see
+# scripts/lib/backup-crypt.sh.
+#
 # Restore is documented in docs/SERVER-RUNBOOK.md §2b — and has been executed
 # against a scratch database, not just written down.
 set -euo pipefail
 export HOME=/root
-export PATH=/usr/local/bin:/usr/bin:/bin
+export PATH="${BACKUP_PATH:-/usr/local/bin:/usr/bin:/bin}"
 
 REPO_DIR="${REPO_DIR:-/root/sigmacv}"
 BACKUP_DIR="${BACKUP_DIR:-/root/sigmacv-backups}"
-KEEP="${KEEP:-14}"
 CH_SERVICE="${CH_SERVICE:-plausible_events_db}"
 CH_DB="${CH_DB:-plausible_events_db}"
 PREFIX="${PREFIX:-clickhouse}"
@@ -52,16 +54,20 @@ PREFIX="${PREFIX:-clickhouse}"
 # truncated dump without tripping on ordinary variation.
 MIN_SIZE_BYTES="${MIN_SIZE_BYTES:-50000}"
 
+# shellcheck source=scripts/lib/backup-crypt.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/backup-crypt.sh"
 cd "$REPO_DIR"
+umask 077
+crypt_ready
 mkdir -p "$BACKUP_DIR"
 
 TS=$(date +%Y%m%d-%H%M%S)
-OUT="$BACKUP_DIR/$PREFIX-$TS.tar.gz"
-STAGE="$BACKUP_DIR/.$PREFIX-staging-$TS"
+OUT="$BACKUP_RUN_DIR/$PREFIX-$TS.tar.gz"
+STAGE="$BACKUP_RUN_DIR/.$PREFIX-staging-$TS"
 
 # Always clear the staging directory, including on failure, so a broken run cannot
 # leave a partial copy of analytics data lying around next to the real backups.
-cleanup() { rm -rf "$STAGE"; }
+cleanup() { rm -rf "${STAGE:?}" "${OUT:?}"; }
 trap cleanup EXIT
 
 ch() { # ch <sql>  -> run a query, no TTY, fail loudly
@@ -225,8 +231,21 @@ if [ "$size" -lt "$MIN_SIZE_BYTES" ]; then
   exit 1
 fi
 
+# Before the new artefact, so that its one-time key is the one that stays.
+leftovers=ok
+encrypt_leftovers "$BACKUP_DIR" "$PREFIX" || leftovers=failed
+
+if ! encrypt_dump "$OUT" "$BACKUP_DIR" "$PREFIX" keep-key; then
+  echo "FAIL[$PREFIX]: artefact could not be encrypted — discarded, rotation skipped" >&2
+  exit 1
+fi
+
 # Rotation is reached only once this artefact is sound, so a broken run can never
 # age out a good one.
-ls -1t "$BACKUP_DIR/$PREFIX"-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | xargs -r rm -f
+rotate_backups "$BACKUP_DIR" "$PREFIX"
 
-echo "backup written: $OUT ($size bytes, gzip + tar verified, $count tables)"
+echo "backup written: $BACKUP_DIR/$PREFIX-$TS.tar.gz.age ($size bytes before encryption, gzip + tar + decryption verified, $count tables)"
+if [ "$leftovers" = failed ]; then
+  echo "FAIL[$PREFIX]: an older plain backup could not be encrypted" >&2
+  exit 1
+fi

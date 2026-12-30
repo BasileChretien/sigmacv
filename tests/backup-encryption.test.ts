@@ -1,0 +1,282 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { gzipSync, gunzipSync } from "node:zlib";
+import { afterEach, describe, expect, it } from "vitest";
+import { bash, bashFinds, runScript } from "./helpers/bashScript";
+
+/**
+ * The server's backups are stored encrypted (`scripts/lib/backup-crypt.sh`), to a
+ * key the server does not hold. Two mistakes would be silent for months: leaving a
+ * plain dump on the disk, and writing a backup nobody can open. These tests run
+ * the real `pg-backup.sh` and `verify-backup.sh` against a stand-in database.
+ *
+ * `age` is a stand-in too, because CI's runner has none: it keeps age's shape (a
+ * header naming who can open the file, then the content) and none of its secrecy.
+ * The last suite repeats the round trip with the real one, where it is installed.
+ */
+const scripts = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts");
+const MAINTAINER = `age1${"q".repeat(58)}`;
+const DUMP_SQL = "CREATE TABLE t (id int);\n".repeat(400);
+
+/** A path as bash writes it: `C:\a` is `/c/a` to Git Bash, in PATH above all. */
+const posix = (p: string) =>
+  p.replace(/^([A-Za-z]):/, (_, drive: string) => `/${drive.toLowerCase()}`).replace(/\\/g, "/");
+
+const FAKE_AGE = `#!/bin/bash
+mode="\${FAKE_AGE_MODE:-}"
+if [ "$1" = -d ]; then
+  pub="age1fake$(cut -d- -f5 "$3")"
+  head -c 400 "$4" | grep -aq "^-> X25519 $pub\\$" || { echo "no identity matched" >&2; exit 1; }
+  [ "$mode" != corrupt ] || printf x
+  tail -n +5 "$4"
+  exit
+fi
+[ "$mode" != fail ] || { echo "age: broken" >&2; exit 1; }
+owner="$(grep '^age1' "$2")"
+[ "$mode" != owner-missing ] || owner=""
+{
+  echo "age-encryption.org/v1"
+  if [ -n "$owner" ]; then echo "-> X25519 $owner"; else echo "-> nobody"; fi
+  echo "-> X25519 $4"
+  echo "---"
+  cat "$7"
+} >"$6"
+`;
+const FAKE_KEYGEN = `#!/bin/bash
+if [ "$1" = -o ]; then echo "AGE-SECRET-KEY-1-$RANDOM$RANDOM" >"$2"; exit; fi
+echo "age1fake$(cut -d- -f5 "$2")"
+`;
+/** Answers a dump with SQL, a restore by keeping what it was fed, a count with 7. */
+const FAKE_DOCKER = `#!/bin/bash
+here="$(dirname "$0")"
+case "$*" in
+  *pg_dump*) [ -z "\${DUMP_FAILS:-}" ] || exit 1; cat "$here/dump.sql" ;;
+  *"count("*) echo 7 ;;
+  *"-c "*) echo "$*" >>"$here/docker.calls" ;;
+  *psql*) cat >"$here/restored.sql" ;;
+esac
+`;
+
+const dirs: string[] = [];
+afterEach(() => {
+  while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+});
+
+function world({ realAge = false, recipient = MAINTAINER } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "sigmacv-crypt-"));
+  dirs.push(root);
+  const bin = join(root, "bin");
+  const backups = join(root, "backups");
+  const ram = join(root, "ram");
+  mkdirSync(bin);
+  mkdirSync(backups);
+  const tool = (name: string, body: string) =>
+    writeFileSync(join(bin, name), body, { mode: 0o755 });
+  tool("docker", FAKE_DOCKER);
+  if (!realAge) {
+    tool("age", FAKE_AGE);
+    tool("age-keygen", FAKE_KEYGEN);
+  }
+  writeFileSync(join(bin, "dump.sql"), DUMP_SQL);
+  const recipientFile = join(root, "recipient.txt");
+  writeFileSync(recipientFile, `# a comment\n${recipient}\n`);
+
+  const agePath = realAge
+    ? `:${execFileSync(bash!, ["-c", 'dirname "$(command -v age)"'], { encoding: "utf8" }).trim()}`
+    : "";
+  const env = {
+    REPO_DIR: posix(root),
+    BACKUP_DIR: posix(backups),
+    BACKUP_RUN_DIR: posix(ram),
+    BACKUP_RECIPIENT_FILE: posix(recipientFile),
+    BACKUP_PATH: `${posix(bin)}${agePath}:/usr/local/bin:/usr/bin:/bin`,
+    DUMPS: "postgres|sigmacv|||50\nmetabase_db|metabase|metabase|metabase|50",
+    MIN_SIZE_BYTES: "50",
+  };
+  const stored = (pattern: RegExp) =>
+    readdirSync(backups)
+      .filter((f) => pattern.test(f))
+      .sort();
+  return {
+    root,
+    bin,
+    backups,
+    ram,
+    stored,
+    backup: (extra: Record<string, string> = {}) =>
+      runScript(join(scripts, "pg-backup.sh"), { ...env, ...extra }),
+    verify: (extra: Record<string, string> = {}) =>
+      runScript(join(scripts, "verify-backup.sh"), { ...env, ...extra }),
+    inRam: () => (existsSync(ram) ? readdirSync(ram).sort() : []),
+    /** An older backup, dated `days` ago. */
+    older(name: string, days: number, content: Buffer | string = "old") {
+      const p = join(backups, name);
+      writeFileSync(p, content);
+      const t = new Date(Date.now() - days * 86_400_000);
+      utimesSync(p, t, t);
+      return p;
+    },
+  };
+}
+
+// A skip is silent, and CI is the one place these are guaranteed to run.
+it.runIf(process.env.CI)("has a bash to run the scripts with on CI", () => {
+  expect(bash).not.toBeNull();
+});
+
+describe.skipIf(bash === null)("pg-backup.sh stores encrypted backups only", () => {
+  it("writes an encrypted file and the dump's own hash, and no plain dump anywhere", () => {
+    const w = world();
+    const { code, out } = w.backup();
+    expect(out).toMatch(/summary: 2 database\(s\) backed up, 0 failed/);
+    expect(code).toBe(0);
+    expect(w.stored(/./).map((f) => f.replace(/\d{8}-\d{6}/, "T"))).toEqual([
+      "metabase-T.sql.gz.age",
+      "metabase-T.sql.gz.sha256",
+      "sigmacv-T.sql.gz.age",
+      "sigmacv-T.sql.gz.sha256",
+    ]);
+    // Only the database that is verified later keeps its one-time key.
+    expect(w.inRam().map((f) => f.replace(/\d{8}-\d{6}/, "T"))).toEqual([
+      "sigmacv-T.sql.gz.age.key",
+    ]);
+    const file = readFileSync(join(w.backups, w.stored(/^sigmacv.*age$/)[0]!));
+    const dump = file.subarray(file.indexOf("---\n") + 4);
+    expect(gunzipSync(dump).toString()).toBe(DUMP_SQL);
+    expect(readFileSync(join(w.backups, w.stored(/^sigmacv.*sha256$/)[0]!), "utf8").trim()).toBe(
+      createHash("sha256").update(dump).digest("hex"),
+    );
+    expect(file.toString("latin1")).toContain(MAINTAINER);
+  });
+
+  it.each([
+    ["fail", /could not encrypt/],
+    ["corrupt", /did not decrypt back to the same bytes/],
+    ["owner-missing", /locked to 1 of 2 keys/],
+  ])("keeps nothing and rotates nothing when encryption goes wrong (%s)", (mode, message) => {
+    const w = world();
+    w.older("sigmacv-old.sql.gz.age", 40);
+    const { code, out } = w.backup({ FAKE_AGE_MODE: mode });
+    expect(code).toBe(1);
+    expect(out).toMatch(message);
+    expect(w.stored(/./)).toEqual(["sigmacv-old.sql.gz.age"]);
+    expect(w.inRam()).toEqual([]);
+  });
+
+  it.each([
+    ["no key", "", /found 0/],
+    ["two keys", `${MAINTAINER}\n${MAINTAINER}`, /found 2/],
+    ["a private key", "AGE-SECRET-KEY-1QQQ", /found 0/],
+  ])("dumps nothing when the recipient file holds %s", (_, recipient, message) => {
+    const w = world({ recipient });
+    const { code, out } = w.backup();
+    expect(code).toBe(1);
+    expect(out).toMatch(message);
+    expect(w.stored(/./)).toEqual([]);
+  });
+
+  // Reachable only where the script's own lookup finds no age (CI's runner is one).
+  it.skipIf(bash === null || existsSync("/usr/bin/age"))("dumps nothing without age", () => {
+    const w = world();
+    rmSync(join(w.bin, "age"));
+    const { code, out } = w.backup();
+    expect(code).toBe(1);
+    expect(out).toMatch(/age is not installed/);
+    expect(w.stored(/./)).toEqual([]);
+  });
+
+  it("encrypts the plain backups an earlier version left, keeping their dates", () => {
+    const w = world();
+    const old = w.older("sigmacv-20261220-033001.sql.gz", 5, gzipSync("old dump"));
+    const dated = statSync(old).mtimeMs;
+    const { code, out } = w.backup();
+    expect(code).toBe(0);
+    expect(out).toMatch(/encrypted an older plain backup/);
+    expect(existsSync(old)).toBe(false);
+    expect(Math.abs(statSync(`${old}.age`).mtimeMs - dated)).toBeLessThan(2000);
+    expect(w.stored(/\.gz$/)).toEqual([]);
+    // The key that stays is the new dump's, not the old one's.
+    expect(w.inRam()).toHaveLength(1);
+    expect(w.inRam()[0]).not.toContain("20261220");
+  });
+
+  it("deletes backups past 13 days, of a database whose new dump is good only", () => {
+    const w = world();
+    for (const db of ["sigmacv", "metabase"]) {
+      w.older(`${db}-a.sql.gz.age`, 13);
+      w.older(`${db}-a.sql.gz.sha256`, 13);
+      w.older(`${db}-a.sql.gz.age.partial`, 13); // a run that was cut off
+      w.older(`${db}-b.sql.gz.age`, 12);
+    }
+    expect(w.backup().code).toBe(0);
+    expect(w.stored(/-[ab]\./)).toEqual(["metabase-b.sql.gz.age", "sigmacv-b.sql.gz.age"]);
+
+    const failing = world();
+    failing.older("sigmacv-a.sql.gz.age", 40);
+    expect(failing.backup({ DUMP_FAILS: "1" }).code).toBe(1);
+    expect(failing.stored(/./)).toEqual(["sigmacv-a.sql.gz.age"]);
+    expect(failing.inRam()).toEqual([]);
+  });
+});
+
+function restoresTheStoredFile(w: ReturnType<typeof world>) {
+  expect(w.backup().code).toBe(0);
+  const { code, out } = w.verify();
+  expect(out).toMatch(/^OK: .*sigmacv-.*\.sql\.gz\.age restores cleanly/m);
+  expect(code).toBe(0);
+  expect(readFileSync(join(w.bin, "restored.sql"), "utf8")).toBe(DUMP_SQL);
+  // From here on, nothing on the server opens that backup.
+  expect(w.inRam()).toEqual([]);
+  const again = w.verify();
+  expect(again.code).toBe(1);
+  expect(again.out).toMatch(/no one-time key for .*already been verified/);
+}
+
+describe.skipIf(bash === null)("verify-backup.sh restores what is stored", () => {
+  it("restores the encrypted file, then drops its one-time key", () => {
+    restoresTheStoredFile(world());
+  });
+
+  it("fails on a stored file that was damaged after the dump", () => {
+    const w = world();
+    expect(w.backup().code).toBe(0);
+    const stored = join(w.backups, w.stored(/^sigmacv.*age$/)[0]!);
+    writeFileSync(stored, readFileSync(stored).subarray(0, -20));
+    expect(w.verify().code).toBe(1);
+  });
+});
+
+describe.skipIf(bash === null || !bashFinds("age") || !bashFinds("age-keygen"))(
+  "with the real age",
+  () => {
+    it("the maintainer's key opens the backup, and the nightly check restores it", () => {
+      const keyDir = mkdtempSync(join(tmpdir(), "sigmacv-key-"));
+      dirs.push(keyDir);
+      const key = posix(join(keyDir, "maintainer.txt"));
+      const sh = (script: string, ...args: string[]) =>
+        execFileSync(bash!, ["-c", script, "bash", ...args], {
+          stdio: ["ignore", "pipe", "ignore"],
+        });
+      const recipient = sh('age-keygen -o "$1" && age-keygen -y "$1"', key).toString().trim();
+
+      const w = world({ realAge: true, recipient });
+      restoresTheStoredFile(w);
+      const stored = posix(join(w.backups, w.stored(/^sigmacv.*age$/)[0]!));
+      expect(sh('age -d -i "$1" "$2" | gunzip -c', key, stored).toString()).toBe(DUMP_SQL);
+    }, 180_000);
+  },
+);

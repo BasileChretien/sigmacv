@@ -1,0 +1,11 @@
+# Who can open SigmaCV's backups: the maintainer's age PUBLIC key.
+#
+# Public, so it is safe here: it can lock a backup, never open one. The private
+# half is in the maintainer's password manager and must never reach the server or
+# this repository. It is the same key as SIGMACV_BACKUP_AGE_RECIPIENT on the PC
+# that runs scripts/pull-backups.ps1.
+#
+# Exactly one key. Running your own copy of SigmaCV? Put YOUR key here
+# (`age-keygen -o key.txt` prints it), or point BACKUP_RECIPIENT_FILE at a file
+# that holds it: otherwise nobody but SigmaCV's maintainer can open your backups.
+age1jt49aqlsa2a5fqzuhqc9w7cx5l6j0umwn7qnfa4w7z7xjgn973nq7r68ns
