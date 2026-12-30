@@ -60,11 +60,17 @@ const FAKE_KEYGEN = `#!/bin/bash
 if [ "$1" = -o ]; then echo "AGE-SECRET-KEY-1-$RANDOM$RANDOM" >"$2"; exit; fi
 echo "age1fake$(cut -d- -f5 "$2")"
 `;
-/** Answers a dump with SQL, a restore by keeping what it was fed, a count with 7. */
+/** Answers a dump with SQL, a restore by keeping what it was fed, a count with 7. ClickHouse has one table. */
 const FAKE_DOCKER = `#!/bin/bash
 here="$(dirname "$0")"
 case "$*" in
   *pg_dump*) [ -z "\${DUMP_FAILS:-}" ] || exit 1; cat "$here/dump.sql" ;;
+  *"INSERT INTO"*) cat >"$here/restored.native" ;;
+  *loading_dependencies_table*) printf 'events\\t\\n' ;;
+  *"SELECT engine"*) echo MergeTree ;;
+  *"SHOW CREATE"*) echo "CREATE TABLE plausible_events_db.events" ;;
+  *"SELECT * FROM"*) cat "$here/dump.sql" ;;
+  *"count() FROM system.tables"*) echo 1 ;;
   *"count("*) echo 7 ;;
   *"-c "*) echo "$*" >>"$here/docker.calls" ;;
   *psql*) cat >"$here/restored.sql" ;;
@@ -91,6 +97,8 @@ function world({ realAge = false, recipient = MAINTAINER } = {}) {
     tool("age", FAKE_AGE);
     tool("age-keygen", FAKE_KEYGEN);
   }
+  // Git Bash has no flock; FLOCK_BUSY plays the run that never gets its turn.
+  tool("flock", `#!/bin/sh\n[ -z "$FLOCK_BUSY" ]\n`);
   writeFileSync(join(bin, "dump.sql"), DUMP_SQL);
   const recipientFile = join(root, "recipient.txt");
   writeFileSync(recipientFile, `# a comment\n${recipient}\n`);
@@ -121,7 +129,11 @@ function world({ realAge = false, recipient = MAINTAINER } = {}) {
       runScript(join(scripts, "pg-backup.sh"), { ...env, ...extra }),
     verify: (extra: Record<string, string> = {}) =>
       runScript(join(scripts, "verify-backup.sh"), { ...env, ...extra }),
-    inRam: () => (existsSync(ram) ? readdirSync(ram).sort() : []),
+    clickhouse: (script: "backup" | "verify-backup", extra: Record<string, string> = {}) =>
+      runScript(join(scripts, `clickhouse-${script}.sh`), { ...env, ...extra }),
+    inRam: () => (existsSync(ram) ? readdirSync(ram).filter((f) => f !== "lock") : []).sort(),
+    dockerCalls: () =>
+      existsSync(join(bin, "docker.calls")) ? readFileSync(join(bin, "docker.calls"), "utf8") : "",
     /** An older backup, dated `days` ago. */
     older(name: string, days: number, content: Buffer | string = "old") {
       const p = join(backups, name);
@@ -170,10 +182,13 @@ describe.skipIf(bash === null)("pg-backup.sh stores encrypted backups only", () 
   ])("keeps nothing and rotates nothing when encryption goes wrong (%s)", (mode, message) => {
     const w = world();
     w.older("sigmacv-old.sql.gz.age", 40);
+    // A plain dump goes only once its encrypted copy is proven, so it must survive this.
+    const plain = w.older("sigmacv-plain.sql.gz", 5, "the only copy");
     const { code, out } = w.backup({ FAKE_AGE_MODE: mode });
     expect(code).toBe(1);
     expect(out).toMatch(message);
-    expect(w.stored(/./)).toEqual(["sigmacv-old.sql.gz.age"]);
+    expect(w.stored(/./)).toEqual(["sigmacv-old.sql.gz.age", "sigmacv-plain.sql.gz"]);
+    expect(readFileSync(plain, "utf8")).toBe("the only copy");
     expect(w.inRam()).toEqual([]);
   });
 
@@ -214,13 +229,13 @@ describe.skipIf(bash === null)("pg-backup.sh stores encrypted backups only", () 
     expect(w.inRam()[0]).not.toContain("20261220");
   });
 
-  it("deletes backups past 13 days, of a database whose new dump is good only", () => {
+  it("deletes backups past 11 days, of a database whose new dump is good only", () => {
     const w = world();
     for (const db of ["sigmacv", "metabase"]) {
-      w.older(`${db}-a.sql.gz.age`, 13);
-      w.older(`${db}-a.sql.gz.sha256`, 13);
-      w.older(`${db}-a.sql.gz.age.partial`, 13); // a run that was cut off
-      w.older(`${db}-b.sql.gz.age`, 12);
+      w.older(`${db}-a.sql.gz.age`, 11);
+      w.older(`${db}-a.sql.gz.sha256`, 11);
+      w.older(`${db}-a.sql.gz.age.partial`, 11); // a run that was cut off
+      w.older(`${db}-b.sql.gz.age`, 10);
     }
     expect(w.backup().code).toBe(0);
     expect(w.stored(/-[ab]\./)).toEqual(["metabase-b.sql.gz.age", "sigmacv-b.sql.gz.age"]);
@@ -230,6 +245,64 @@ describe.skipIf(bash === null)("pg-backup.sh stores encrypted backups only", () 
     expect(failing.backup({ DUMP_FAILS: "1" }).code).toBe(1);
     expect(failing.stored(/./)).toEqual(["sigmacv-a.sql.gz.age"]);
     expect(failing.inRam()).toEqual([]);
+  });
+});
+
+describe.skipIf(bash === null)("one run at a time, nothing left in the clear", () => {
+  it("gives up without a dump, or a dropped scratch database, when another run holds the lock", () => {
+    const w = world();
+    expect(w.backup().code).toBe(0);
+    const before = w.stored(/./);
+    for (const run of [w.backup, w.verify]) {
+      const { code, out } = run({ FLOCK_BUSY: "1" });
+      expect(code).toBe(1);
+      expect(out).toMatch(/another backup or check still held/);
+    }
+    expect(w.stored(/./)).toEqual(before);
+    expect(w.dockerCalls()).toBe("");
+    expect(w.inRam()).toHaveLength(1); // the key the other run may be using
+  });
+
+  it("removes what a killed run left in RAM", () => {
+    const w = world();
+    mkdirSync(join(w.ram, "verify.abc"), { recursive: true });
+    mkdirSync(join(w.ram, ".clickhouse-staging-1"));
+    writeFileSync(join(w.ram, "verify.abc", "events.native"), "plain");
+    writeFileSync(join(w.ram, "metabase-1.sql.gz"), "plain");
+    writeFileSync(join(w.ram, "clickhouse-1.tar.gz.age.key"), "key");
+    expect(w.backup().code).toBe(0);
+    expect(w.inRam().map((f) => f.replace(/\d{8}-\d{6}/, "T"))).toEqual([
+      "clickhouse-1.tar.gz.age.key",
+      "sigmacv-T.sql.gz.age.key",
+    ]);
+  });
+});
+
+describe.skipIf(bash === null)("the analytics backup (ClickHouse)", () => {
+  it("is stored encrypted, encrypts older plain ones, and restores from the stored file", () => {
+    const w = world();
+    w.older("clickhouse-20261220-034001.tar.gz", 5, gzipSync("old"));
+    w.older("clickhouse-a.tar.gz.age", 12);
+    const made = w.clickhouse("backup");
+    expect(made.out).toMatch(/backup written: .*clickhouse-.*\.tar\.gz\.age/);
+    expect(made.code).toBe(0);
+    expect(w.stored(/\.gz$/)).toEqual([]);
+    expect(w.stored(/age$/)).toHaveLength(2);
+    expect(w.inRam()).toHaveLength(1);
+
+    const checked = w.clickhouse("verify-backup");
+    expect(checked.out).toMatch(/^OK: .*\.tar\.gz\.age restores cleanly/m);
+    expect(checked.code).toBe(0);
+    expect(readFileSync(join(w.bin, "restored.native"), "utf8")).toBe(DUMP_SQL);
+    expect(w.inRam()).toEqual([]);
+  });
+
+  it("keeps an older plain backup, and leaves nothing in RAM, when encryption fails", () => {
+    const w = world();
+    w.older("clickhouse-1.tar.gz", 5);
+    expect(w.clickhouse("backup", { FAKE_AGE_MODE: "corrupt" }).code).toBe(1);
+    expect(w.stored(/./)).toEqual(["clickhouse-1.tar.gz"]);
+    expect(w.inRam()).toEqual([]);
   });
 });
 

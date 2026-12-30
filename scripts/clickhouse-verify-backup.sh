@@ -47,7 +47,11 @@ cleanup() {
   [ -n "$WORK" ] && rm -rf "$WORK"
   return 0
 }
+# Before the trap: a run that gives up waiting must not drop the scratch database
+# of the check it was waiting for.
+crypt_lock
 trap cleanup EXIT
+
 
 ch() { docker compose exec -T "$CH_SERVICE" clickhouse-client -q "$1"; }
 

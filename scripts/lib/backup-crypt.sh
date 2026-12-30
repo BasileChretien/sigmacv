@@ -22,9 +22,11 @@
 BACKUP_RUN_DIR="${BACKUP_RUN_DIR:-/run/sigmacv-backup}"
 BACKUP_RECIPIENT_FILE="${BACKUP_RECIPIENT_FILE:-$(dirname "${BASH_SOURCE[0]}")/../backup-recipient.txt}"
 # A deleted account must be gone from every backup within 14 days (privacy notice,
-# `retention`). 13 here leaves the last day for the copy on the maintainer's PC,
-# which prunes once a day, some hours after the server does.
-BACKUP_KEEP_DAYS="${BACKUP_KEEP_DAYS:-13}"
+# `retention`). 11 here leaves room for a night or two when the dump fails, since
+# only a good new dump deletes the old ones, and for the copy on the maintainer's
+# PC, which prunes some hours after the server does.
+BACKUP_KEEP_DAYS="${BACKUP_KEEP_DAYS:-11}"
+BACKUP_LOCK_WAIT="${BACKUP_LOCK_WAIT:-1200}" # seconds
 
 crypt_fail() {
   echo "FAIL[encryption]: $*" >&2
@@ -50,7 +52,23 @@ crypt_ready() {
     crypt_fail "$BACKUP_RECIPIENT_FILE must hold exactly one age public key, found $keys; no backup was made"
     return 1
   }
-  mkdir -p "$BACKUP_RUN_DIR" && chmod 700 "$BACKUP_RUN_DIR"
+}
+
+# One backup or check at a time: auto-deploy.sh can start a dump in the middle of
+# the nightly one, or of the check that is using a one-time key. Waits its turn;
+# the lock goes when the script ends, however it ends.
+# With the lock held, any dump, staging folder or unpacked copy still in RAM is
+# what a killed run left in the clear, so it goes. One-time keys stay: the check
+# that needs the newest one may be next.
+crypt_lock() {
+  mkdir -p "$BACKUP_RUN_DIR" && chmod 700 "$BACKUP_RUN_DIR" || return 1
+  exec 8>"$BACKUP_RUN_DIR/lock" || return 1
+  flock -w "$BACKUP_LOCK_WAIT" 8 || {
+    crypt_fail "another backup or check still held $BACKUP_RUN_DIR/lock after ${BACKUP_LOCK_WAIT}s"
+    return 1
+  }
+  find "${BACKUP_RUN_DIR:?}" -mindepth 1 -maxdepth 1 \
+    ! -name lock ! -name '*.key' -exec rm -rf {} +
 }
 
 # Where the one-time key of a stored backup is, while it exists.

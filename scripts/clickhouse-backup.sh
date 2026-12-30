@@ -59,6 +59,7 @@ MIN_SIZE_BYTES="${MIN_SIZE_BYTES:-50000}"
 cd "$REPO_DIR"
 umask 077
 crypt_ready
+crypt_lock
 mkdir -p "$BACKUP_DIR"
 
 TS=$(date +%Y%m%d-%H%M%S)

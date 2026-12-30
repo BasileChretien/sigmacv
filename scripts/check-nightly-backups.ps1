@@ -99,9 +99,15 @@ Say "=== SigmaCV nightly backup check - $([DateTime]::UtcNow.ToString('yyyy-MM-d
 Say "  ssh: $Ssh"
 
 function Invoke-Remote([string]$Command) {
+  # Under "Stop", Windows PowerShell 5.1 crashes on the first line ssh writes to
+  # stderr, before the exit code below is read.
+  $ErrorActionPreference = "Continue"
   $out = & $Ssh -o BatchMode=yes -o ConnectTimeout=30 $RemoteHost $Command 2>&1
   if ($LASTEXITCODE -ne 0) {
-    Bad "  FAIL ssh exited $LASTEXITCODE : $($out | Select-Object -First 2)"
+    # Write-Host, not Bad: Bad's text would become this function's return value, and
+    # an unreachable server would then read as "every backup is missing".
+    Write-Host "  FAIL ssh exited $LASTEXITCODE : $($out | Select-Object -First 2)"
+    $script:Failed = $true
     return $null
   }
   return $out

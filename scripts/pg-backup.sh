@@ -65,6 +65,7 @@ plausible_db|plausible|postgres|plausible_db|50000}"
 cd "$REPO_DIR"
 umask 077
 crypt_ready
+crypt_lock
 mkdir -p "$BACKUP_DIR"
 
 TS=$(date +%Y%m%d-%H%M%S)
@@ -72,7 +73,8 @@ failures=0
 written=0
 leftovers=0
 
-# However the run ends (auto-deploy.sh stops a slow one), no plain dump stays behind.
+# No plain dump stays behind when a run is stopped. One that is killed outright
+# leaves its dump to the next run (crypt_lock).
 trap 'rm -f "${BACKUP_RUN_DIR:?}"/*-"${TS:?}".sql.gz' EXIT
 
 dump_one() { # <service> <prefix> <user> <db> <min-bytes>

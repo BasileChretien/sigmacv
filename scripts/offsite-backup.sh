@@ -26,7 +26,7 @@ set -euo pipefail
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/sigmacv}"
 BACKUP_GLOB="${BACKUP_GLOB:-*.gz.age}"
 RCLONE_REMOTE="${RCLONE_REMOTE:-}" # e.g. storagebox:sigmacv-backups
-RETENTION_DAYS="${RETENTION_DAYS:-13}" # the privacy notice promises 14 days
+RETENTION_DAYS="${RETENTION_DAYS:-11}" # the privacy notice promises 14 days
 MIN_KEEP="${MIN_KEEP:-7}" # never prune below this many remote copies
 MAX_AGE_HOURS="${MAX_AGE_HOURS:-36}"
 HEARTBEAT_URL="${HEARTBEAT_URL:-}"

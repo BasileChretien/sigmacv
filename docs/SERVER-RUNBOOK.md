@@ -119,12 +119,14 @@ ls -lht /root/sigmacv-backups/sigmacv-*.age | head -3
 the same ballpark as previous dumps (a sudden 10× shrink = broken dump).
 
 The stored files are encrypted to a key this server does not have ("Restoring for
-real", below), so test a dump made now. Its one-time key is in RAM until the check
-has passed:
+real", below). The one-time key of the newest dump is in RAM until a check has
+passed, so after a FAILED check it is still there. Do not make a new dump first: that
+deletes it, and with it the only way to look at the failed file on this server.
 
 ```bash
-# 2b. Make a dump, then restore it into a scratch database INSIDE the postgres container
-cd /root/sigmacv && ./scripts/pg-backup.sh
+# 2b. Restore the newest dump into a scratch database INSIDE the postgres container
+cd /root/sigmacv
+ls /run/sigmacv-backup/sigmacv-*.key || ./scripts/pg-backup.sh   # no key left: make a new dump
 LATEST=$(ls -1t /root/sigmacv-backups/sigmacv-*.sql.gz.age | head -1); echo "restoring $LATEST"
 KEY=/run/sigmacv-backup/$(basename "$LATEST").key
 docker compose exec -T postgres psql -U sigmacv -d postgres -c 'DROP DATABASE IF EXISTS restore_test;'
@@ -152,6 +154,7 @@ done
 ```bash
 # 2d. Clean up
 docker compose exec -T postgres psql -U sigmacv -d postgres -c 'DROP DATABASE restore_test;'
+rm -f "$KEY"      # once you are done with it: nothing here opens that file any more
 ```
 
 ### Backups are encrypted, and this server cannot open them
@@ -169,9 +172,10 @@ and the check loses the key, and the check then says so: run the dump again. The
 dump is only ever written in RAM too. Details: `scripts/lib/backup-crypt.sh`.
 
 **Setup on a new server, before the first backup:** `apt-get install -y age`. Without
-it no backup is made at all, and the log says why.
+it no backup is made at all, and the log says why. On your own copy of SigmaCV, put your
+own public key in `scripts/backup-recipient.txt` too.
 
-**Kept for 13 days**, then deleted by the next good backup of the same database. The
+**Kept for 11 days**, then deleted by the next good backup of the same database. The
 privacy notice promises that a deleted account is out of the backups within 14 days;
 the PC's copy is pruned some hours after the server's.
 
@@ -414,7 +418,7 @@ pwsh -File scripts\pull-backups.ps1 -RemoteHost root@sigmacv.org -MigratePlainte
 ```
 
 `-MigratePlaintext` encrypts dumps pulled before this existed. It deletes a plaintext
-file **only** where the server still holds the identical copy, so a mistyped recipient
+file **only** where the server still holds the identical dump, encrypted or not, so a mistyped recipient
 can never destroy the only copy; anything the server has already rotated away is
 encrypted but kept, and named in the log for manual removal once you have confirmed you
 can decrypt it.
@@ -473,17 +477,13 @@ a local deletion or a wiped disk straight to the offsite copy, which is the exac
 failure it exists to survive. It refuses to ship a **stale** dump (that would make the
 freshness check pass while the dump pipeline is already broken), prunes only **after**
 a successful verify, and never prunes below `MIN_KEEP`. Tunables: `RCLONE_REMOTE`,
-`BACKUP_DIR`, `BACKUP_GLOB`, `RETENTION_DAYS` (30), `MIN_KEEP` (7), `MAX_AGE_HOURS`,
+`BACKUP_DIR`, `BACKUP_GLOB`, `RETENTION_DAYS` (11), `MIN_KEEP` (7), `MAX_AGE_HOURS`,
 `HEARTBEAT_URL`.
 
 **To prove the offsite copy itself restores** — the guarantee that actually matters —
-pull the newest remote dump into a scratch directory and point the restore test at it:
-
-```bash
-mkdir -p /tmp/offsite-check && rclone copy "$RCLONE_REMOTE" /tmp/offsite-check --include '*.sql.gz' --max-age 2d
-BACKUP_DIR=/tmp/offsite-check ./scripts/verify-backup.sh
-rm -rf /tmp/offsite-check
-```
+fetch the newest `sigmacv-*.sql.gz.age` from the remote to the PC and follow "Restoring
+for real" in §2, into the scratch database `restore_test` instead of `sigmacv`. It has to
+start on the PC: only the maintainer's private key opens it.
 
 Worth doing monthly, and after any change to the remote.
 
@@ -638,9 +638,8 @@ docker inspect -f '{{.HostConfig.LogConfig}}' $(docker compose ps -q app)
 **Expect:** `{json-file map[max-file:5 max-size:20m]}`.
 
 Host logrotate (syslog etc.) is on by default on Ubuntu — nothing to do.
-Backup dir growth: cap it in the backup cron, e.g. append
-`find /var/backups/sigmacv -name '*.sql.gz' -mtime +14 -delete` (only once
-offsite copies exist, step 2).
+Backup dir growth: nothing to do either, the backup scripts delete what is older than
+11 days (§2).
 
 ---
 

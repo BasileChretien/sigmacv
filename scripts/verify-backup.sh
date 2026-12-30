@@ -64,6 +64,9 @@ cleanup() {
   docker compose exec -T "$PG_SERVICE" psql -qX -U "$PG_USER" -d postgres \
     -c "DROP DATABASE IF EXISTS \"$SCRATCH_DB\";" >/dev/null 2>&1 || true
 }
+# Before the trap: a run that gives up waiting must not drop the scratch database
+# of the check it was waiting for.
+crypt_lock
 trap cleanup EXIT
 
 echo "=== SigmaCV backup verification — $(date -Is) ==="

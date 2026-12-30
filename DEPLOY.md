@@ -56,7 +56,7 @@ the new folder under `prisma/migrations/`, and `migrate deploy` applies it on de
 SSH in (`ssh root@SERVER_IP`), then:
 
 ```bash
-apt-get update && apt-get install -y ca-certificates curl git ufw
+apt-get update && apt-get install -y ca-certificates curl git ufw age   # age encrypts the backups
 install -m 0755 -d /etc/apt/keyrings
 curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
 chmod a+r /etc/apt/keyrings/docker.asc

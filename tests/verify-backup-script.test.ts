@@ -36,7 +36,13 @@ afterEach(() => {
 /** Run the script behind a stand-in `docker`, and report what it sent there. */
 function run(env: Record<string, string>): { code: number; out: string; dockerCalls: string[] } {
   const stubDir = backupDir();
-  const result = runScript(script, { ...env, ...stubCommand(stubDir, "docker") });
+  // The lock (scripts/lib/backup-crypt.sh) has its own test; Git Bash has no flock.
+  writeFileSync(join(stubDir, "flock"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const result = runScript(script, {
+    BACKUP_RUN_DIR: join(stubDir, "ram"),
+    ...env,
+    ...stubCommand(stubDir, "docker"),
+  });
   return { ...result, dockerCalls: stubCalls(stubDir, "docker") };
 }
 

@@ -65,8 +65,8 @@ param(
   # still worked. Both failures would look healthy.
   [string[]]$Prefixes = @("sigmacv", "metabase", "plausible", "clickhouse"),
   # A deleted account must be gone from every backup within 14 days (privacy
-  # notice). This runs once a day, so a 13-day limit can overrun by up to one.
-  [int]$KeepDays = 13,
+  # notice). This runs once a day at most, so leave room for days the PC is off.
+  [int]$KeepDays = 11,
   [int]$MinKeep = 7,
   [int]$MaxAgeHours = 48,
   # age recipient (public key, "age1..."). Set SIGMACV_BACKUP_AGE_RECIPIENT once:
@@ -95,6 +95,16 @@ $SshOptions = @(
   "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"
 )
 
+# Run ssh, scp or age and return what it printed, errors included, as text. Judge it
+# by $LASTEXITCODE. In Windows PowerShell 5.1, a bare `2>&1` under "Stop" turns the
+# first line a program writes to stderr into a crash: the script ended there, with
+# nothing in the log, on every failed connection.
+function Invoke-Native {
+  param([scriptblock]$Command)
+  $ErrorActionPreference = "Continue"
+  & $Command 2>&1 | ForEach-Object { "$_" }
+}
+
 function Write-Log {
   param([string]$Message, [switch]$IsError)
   $line = "{0}  {1}" -f (Get-Date -Format "yyyy-MM-ddTHH:mm:ssK"), $Message
@@ -102,9 +112,35 @@ function Write-Log {
   try { Add-Content -LiteralPath $LogFile -Value $line -ErrorAction Stop } catch { }
 }
 
+# What counts as "a dump held locally" depends on whether they are encrypted:
+# the stored artefact is <name>.gz.age, and globbing *.gz would find none of them
+# and report every database as missing.
+$isDump = if ($AllowPlaintext) { "\.gz(\.age)?$" } else { "\.gz\.age$" }
+
+function Get-HeldDumps {
+  param([string]$Prefix)
+  Get-ChildItem -LiteralPath $LocalDir -Filter "$Prefix-*" -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match $isDump } | Sort-Object LastWriteTime -Descending
+}
+
+# Delete dumps past KeepDays, never below MinKeep, within one database's own set.
+function Remove-OldDumps {
+  param([string]$Prefix)
+  $cutoff = (Get-Date).AddDays(-$KeepDays)
+  foreach ($f in @(Get-HeldDumps $Prefix | Select-Object -Skip $MinKeep | Where-Object { $_.LastWriteTime -lt $cutoff })) {
+    Remove-Item -LiteralPath $f.FullName -Force
+    # The recorded plaintext hash is only meaningful next to its artefact.
+    $sidecar = ($f.FullName -replace '\.age$', '') + ".sha256"
+    if (Test-Path -LiteralPath $sidecar) { Remove-Item -LiteralPath $sidecar -Force }
+    Write-Log "  - pruned $($f.Name)"
+  }
+}
+
+# Old dumps go even when the pull cannot run: the 14 days do not wait for the server.
 function Fail {
   param([string]$Message)
   Write-Log "FAIL: $Message" -IsError
+  if ($MinKeep -ge 1) { foreach ($p in $Prefixes) { Remove-OldDumps $p } }
   exit 1
 }
 
@@ -120,6 +156,8 @@ if ($MinKeep -lt 1) { Fail "MinKeep must be >= 1 so pruning can never empty the 
 
 New-Item -ItemType Directory -Force -Path $LocalDir | Out-Null
 Write-Log "=== SigmaCV backup pull from $RemoteHost ==="
+# What a transfer that was cut off left behind; a new attempt starts from nothing.
+Get-ChildItem -LiteralPath $LocalDir -Filter "*.partial" -File | Remove-Item -Force
 
 # --- 0. Encryption preconditions ---------------------------------------------
 # Fail CLOSED. A pull that stops is visible in the scheduled task and recoverable;
@@ -149,7 +187,7 @@ function Protect-Dump {
   param([string]$PlainPath, [string]$Sha256)
   $agePath = "$PlainPath.age"
   if (Test-Path -LiteralPath $agePath) { Remove-Item -LiteralPath $agePath -Force }
-  & age -r $AgeRecipient -o $agePath $PlainPath 2>&1 | Out-Null
+  Invoke-Native { & age -r $AgeRecipient -o $agePath $PlainPath } | Out-Null
   if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $agePath)) {
     Write-Log "  ! age failed for $(Split-Path $PlainPath -Leaf)" -IsError
     return $false
@@ -182,7 +220,7 @@ function Protect-Dump {
 # Transfer is catch-all rather than one glob per prefix: a database added to pg-backup.sh is then copied offsite automatically instead of
 # being silently skipped until someone remembers to edit this script too. The
 # per-prefix guarantees are enforced below, on what actually arrived.
-$remoteList = & ssh @SshOptions $RemoteHost "ls -1 $RemoteDir" 2>&1
+$remoteList = Invoke-Native { & ssh @SshOptions $RemoteHost "ls -1 $RemoteDir" }
 if ($LASTEXITCODE -ne 0) {
   Fail "ssh to $RemoteHost failed: $remoteList"
 }
@@ -200,7 +238,7 @@ Write-Log "  server holds $($remoteFiles.Count) dump(s)"
 # The .sha256 files hold the hash of each dump BEFORE encryption; printing them in
 # the same format gives both kinds of hash from the one call.
 $hashCommand = "cd $RemoteDir && sha256sum -- `$(ls -1 | grep -E '[.]gz([.]age)?`$') && for f in *.sha256; do if [ -f `$f ]; then echo `$(cat `$f) `$f; fi; done"
-$hashOutput = & ssh @SshOptions $RemoteHost $hashCommand 2>&1
+$hashOutput = Invoke-Native { & ssh @SshOptions $RemoteHost $hashCommand }
 $hashExit = $LASTEXITCODE
 if ($hashExit -ne 0) {
   Fail "could not hash the dumps on the server (ssh exit ${hashExit}): $($hashOutput | Select-Object -First 3)"
@@ -250,7 +288,7 @@ foreach ($name in $remoteFiles) {
     # Under another name until it is proven, so a cut transfer is never counted as
     # a backup and never replaces a good copy.
     $partial = "$localPath.partial"
-    & scp -p @SshOptions "${RemoteHost}:${remotePath}" "$partial" 2>&1 | Out-Null
+    Invoke-Native { & scp -p @SshOptions "${RemoteHost}:${remotePath}" "$partial" } | Out-Null
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $partial)) {
       Write-Log "  ! scp failed for $name" -IsError
       $script:Failed = $true
@@ -290,7 +328,7 @@ foreach ($name in $remoteFiles) {
 
   # -p keeps the server's mtime, so the staleness check below measures the age of
   # the DUMP, not the age of the copy. Without it every pulled file looks fresh.
-  & scp -p @SshOptions "${RemoteHost}:${remotePath}" "$localPath" 2>&1 | Out-Null
+  Invoke-Native { & scp -p @SshOptions "${RemoteHost}:${remotePath}" "$localPath" } | Out-Null
   if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $localPath)) {
     Write-Log "  ! scp failed for $name" -IsError
     $script:Failed = $true
@@ -343,7 +381,9 @@ if ($Encrypt) {
       foreach ($f in $plain) {
         $h = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLower()
         if (-not (Protect-Dump -PlainPath $f.FullName -Sha256 $h)) { $script:Failed = $true; continue }
-        if ($remoteHashes.ContainsKey($f.Name) -and $remoteHashes[$f.Name] -eq $h) {
+        # Held there as it is, or encrypted with this hash recorded beside it.
+        if ($remoteHashes[$f.Name] -eq $h -or
+            ($remoteHashes["$($f.Name).age"] -and $remoteHashes["$($f.Name).sha256"] -eq $h)) {
           Remove-Item -LiteralPath $f.FullName -Force
           $migrated++
         } else {
@@ -361,14 +401,9 @@ if ($Encrypt) {
 # would let one database's dumps satisfy MinKeep and answer the staleness check
 # on behalf of another that had silently stopped being produced -- the pool would
 # look healthy while a database went unbacked-up.
-# What counts as "a dump held locally" depends on whether they are encrypted:
-# the stored artefact is <name>.gz.age, and globbing *.gz would find none of them
-# and report every database as missing.
-$heldPattern = if ($Encrypt) { "*.gz.age" } else { "*.gz*" }
-$isDump = if ($Encrypt) { "\.gz\.age$" } else { "\.gz(\.age)?$" }
 $totalHeld = 0
 foreach ($prefix in $Prefixes) {
-  $local = @(Get-ChildItem -LiteralPath $LocalDir -Filter "$prefix-$heldPattern" -File | Where-Object { $_.Name -match $isDump } | Sort-Object LastWriteTime -Descending)
+  $local = @(Get-HeldDumps $prefix)
 
   if ($local.Count -eq 0) {
     Write-Log "  ! [$prefix] no dumps present locally after the pull" -IsError
@@ -384,20 +419,9 @@ foreach ($prefix in $Prefixes) {
     $script:Failed = $true
   }
 
-  # Prune, never below MinKeep -- applied within this database's own set.
-  if ($local.Count -gt $MinKeep) {
-    $cutoff = (Get-Date).AddDays(-$KeepDays)
-    $stale = @($local | Select-Object -Skip $MinKeep | Where-Object { $_.LastWriteTime -lt $cutoff })
-    foreach ($f in $stale) {
-      Remove-Item -LiteralPath $f.FullName -Force
-      # The recorded plaintext hash is only meaningful next to its artefact.
-      $sidecar = ($f.FullName -replace '\.age$', '') + ".sha256"
-      if (Test-Path -LiteralPath $sidecar) { Remove-Item -LiteralPath $sidecar -Force }
-      Write-Log "  - pruned $($f.Name)"
-    }
-  }
+  Remove-OldDumps $prefix
 
-  $held = @(Get-ChildItem -LiteralPath $LocalDir -Filter "$prefix-$heldPattern" -File | Where-Object { $_.Name -match $isDump }).Count
+  $held = @(Get-HeldDumps $prefix).Count
   $totalHeld += $held
   Write-Log "  [$prefix] local copy holds $held dump(s)"
 }
