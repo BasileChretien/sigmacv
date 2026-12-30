@@ -261,3 +261,15 @@ describe("the updates SigmaCV makes while the owner is away", () => {
     expect(beforeSources).toContain(AUTOMATIC[loc] ?? "missing from AUTOMATIC");
   });
 });
+
+describe("visitors' IP addresses", () => {
+  it("are disclosed in every locale, with the basis and how long the counters are kept", () => {
+    for (const loc of SUPPORTED_LOCALES) {
+      const { security } = privacyStrings(loc);
+      expect(security, loc).toMatch(/\bIP\b/);
+      expect(security, loc).toContain("Art. 6(1)(f)");
+      expect(security, loc).toMatch(/14/);
+    }
+    expect(privacyStrings("en-US").security).toContain("within a few hours");
+  });
+});

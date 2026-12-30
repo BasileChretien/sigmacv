@@ -407,6 +407,8 @@ model DoiWithdrawal {
 // Persistent fixed-window rate-limit counters. Used ONLY when the app runs as
 // multiple instances and RATE_LIMIT_PERSIST=true (a single instance uses the
 // in-memory limiter). One row per limiter key; `resetAt` bounds the window.
+// An anonymous key holds the visitor's IP address, so expired rows are deleted on
+// every resync tick (`purgeExpiredRateLimits`), as the privacy notice says.
 model RateLimitWindow {
   key     String   @id
   count   Int

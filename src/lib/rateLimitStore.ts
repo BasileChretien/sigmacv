@@ -80,7 +80,21 @@ export async function enforceRateLimit(
   } catch (err) {
     // Don't fail open: degrade to the in-memory limiter so the route stays
     // throttled (conservatively) during a DB blip instead of becoming unbounded.
-    logger.warn("ratelimit.persist_failed_degraded", { key, err });
+    // Only the limit's name: the rest of the key is a visitor's IP address or an account id.
+    logger.warn("ratelimit.persist_failed_degraded", { limit: key.split(":", 1)[0], err });
     return rateLimit(key, max, windowMs, now);
+  }
+}
+
+/** Delete the counters whose window is over (the resync cron tick). They decide nothing any
+ *  more, and an anonymous one is keyed by an IP address, which the privacy notice says is
+ *  erased within a few hours. Fail-soft; returns how many went, or 0. */
+export async function purgeExpiredRateLimits(now: Date): Promise<number> {
+  try {
+    const { count } = await prisma.rateLimitWindow.deleteMany({ where: { resetAt: { lt: now } } });
+    return count;
+  } catch (err) {
+    logger.warn("ratelimit.purge_failed", { err });
+    return 0;
   }
 }

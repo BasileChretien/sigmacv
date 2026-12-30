@@ -5,18 +5,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // (`$queryRaw`) whose RETURNING row we stub per test.
 const mocks = vi.hoisted(() => ({
   queryRaw: vi.fn(),
+  deleteMany: vi.fn(),
   warn: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
-  prisma: { $queryRaw: mocks.queryRaw },
+  prisma: { $queryRaw: mocks.queryRaw, rateLimitWindow: { deleteMany: mocks.deleteMany } },
 }));
 vi.mock("@/lib/log", () => ({
   logger: { warn: mocks.warn, info: vi.fn(), error: vi.fn() },
 }));
 
 import { __resetRateLimits } from "@/lib/rateLimit";
-import { enforceRateLimit, rateLimitPersistenceEnabled } from "@/lib/rateLimitStore";
+import {
+  enforceRateLimit,
+  purgeExpiredRateLimits,
+  rateLimitPersistenceEnabled,
+} from "@/lib/rateLimitStore";
 
 beforeEach(() => {
   for (const m of Object.values(mocks)) m.mockReset();
@@ -109,7 +114,30 @@ describe("enforceRateLimit — persistent (Postgres)", () => {
     expect(denied.ok).toBe(false);
     expect(mocks.warn).toHaveBeenCalledWith(
       "ratelimit.persist_failed_degraded",
-      expect.objectContaining({ key: "degraded-key" }),
+      expect.objectContaining({ limit: "degraded-key" }),
     );
+  });
+
+  it("logs which limit could not be stored, never whose it is", async () => {
+    mocks.queryRaw.mockRejectedValue(new Error("db unreachable"));
+    await enforceRateLimit("pubpage:203.0.113.7", 5, 60_000, 1000);
+    await enforceRateLimit("search:2001:db8::1", 5, 60_000, 1000);
+    expect(mocks.warn.mock.calls.map((c) => c[1].limit)).toEqual(["pubpage", "search"]);
+    expect(JSON.stringify(mocks.warn.mock.calls)).not.toMatch(/203\.0|2001/);
+  });
+});
+
+describe("purgeExpiredRateLimits", () => {
+  it("deletes only the counters whose window is over, whether or not persistence is on", async () => {
+    mocks.deleteMany.mockResolvedValue({ count: 7 });
+    const now = new Date("2026-12-31T12:00:00Z");
+    expect(await purgeExpiredRateLimits(now)).toBe(7);
+    expect(mocks.deleteMany).toHaveBeenCalledWith({ where: { resetAt: { lt: now } } });
+  });
+
+  it("never throws: a failure is logged and nothing is counted", async () => {
+    mocks.deleteMany.mockRejectedValue(new Error("db unreachable"));
+    expect(await purgeExpiredRateLimits(new Date())).toBe(0);
+    expect(mocks.warn).toHaveBeenCalledWith("ratelimit.purge_failed", expect.anything());
   });
 });
