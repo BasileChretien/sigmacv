@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   isAuthorizedInternalRequest: vi.fn(),
   purgeExpiredOaiDeletions: vi.fn(),
   purgeExpiredLateAnswers: vi.fn(),
+  purgeExpiredRateLimits: vi.fn(),
 }));
 
 vi.mock("@/lib/cv/resync", () => ({ resyncDueCvs: mocks.resyncDueCvs }));
@@ -33,7 +34,10 @@ vi.mock("@/lib/cv/lateDatacite", () => ({
 vi.mock("@/lib/openalex/institutionRefresh", () => ({
   refreshInstitutionProfiles: mocks.refreshInstitutionProfiles,
 }));
-vi.mock("@/lib/rateLimitStore", () => ({ enforceRateLimit: mocks.enforceRateLimit }));
+vi.mock("@/lib/rateLimitStore", () => ({
+  enforceRateLimit: mocks.enforceRateLimit,
+  purgeExpiredRateLimits: mocks.purgeExpiredRateLimits,
+}));
 vi.mock("@/lib/security/internalAuth", () => ({
   isAuthorizedInternalRequest: mocks.isAuthorizedInternalRequest,
 }));
@@ -51,6 +55,7 @@ beforeEach(() => {
   mocks.drainPendingDoiWithdrawals.mockResolvedValue({ attempted: 1, withdrawn: 1 });
   mocks.purgeExpiredOaiDeletions.mockResolvedValue(3);
   mocks.purgeExpiredLateAnswers.mockResolvedValue(2);
+  mocks.purgeExpiredRateLimits.mockResolvedValue(4);
   mocks.refreshInstitutionProfiles.mockResolvedValue({
     candidates: 2,
     refreshed: 2,
@@ -87,6 +92,7 @@ describe("POST /api/internal/resync", () => {
       institutionProfiles: PROFILES_SUMMARY,
       oaiDeletionsPurged: 3,
       lateAnswersPurged: 2,
+      rateLimitsPurged: 4,
     });
     expect(mocks.drainPendingDoiWithdrawals).toHaveBeenCalledTimes(1);
     // The OAI deleted records past their 30 days go on the same tick.
@@ -125,6 +131,7 @@ describe("POST /api/internal/resync", () => {
     expect(mocks.refreshInstitutionProfiles).toHaveBeenCalledTimes(1);
     expect(mocks.purgeExpiredOaiDeletions).toHaveBeenCalledTimes(1);
     expect(mocks.purgeExpiredLateAnswers).toHaveBeenCalledTimes(1);
+    expect(mocks.purgeExpiredRateLimits).toHaveBeenCalledTimes(1);
   });
 
   it("does no work when unauthorized or when a scan ran too recently", async () => {

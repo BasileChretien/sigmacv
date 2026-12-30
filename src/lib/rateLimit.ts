@@ -12,7 +12,10 @@ interface Bucket {
   resetAt: number; // epoch ms
 }
 
-const buckets = new Map<string, Bucket>();
+// On `globalThis`, because Next can load this module once for pages and once for route
+// handlers: the resync tick (a route handler) must prune the pages' counters too.
+const globalForBuckets = globalThis as unknown as { rateLimitBuckets?: Map<string, Bucket> };
+const buckets = (globalForBuckets.rateLimitBuckets ??= new Map<string, Bucket>());
 const MAX_BUCKETS = 10_000; // safety cap against unbounded growth
 
 export interface RateLimitResult {
@@ -53,7 +56,9 @@ export function rateLimit(
   return { ok: true, retryAfterSec: 0 };
 }
 
-function pruneExpired(now: number): void {
+/** Drop the buckets whose window is over: at the size cap, and on every resync tick, so an
+ *  IP address used as a key does not stay in memory until the next restart. */
+export function pruneExpired(now: number): void {
   for (const [key, bucket] of buckets) {
     if (now >= bucket.resetAt) buckets.delete(key);
   }
