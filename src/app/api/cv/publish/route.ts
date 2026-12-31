@@ -42,7 +42,7 @@ const BodySchema = z.object({
    *  indexing; the state setter clears it on unpublish. Omitted = kept. */
   allowEmbedding: z.boolean().optional(),
   /** The sites allowed to frame it ([] = none, ["*"] = any https site). Each is normalised
-   *  by the state setter; one that is not a site is a 422. Omitted = kept. */
+   *  by the state setter; one that is not a site is a 422. Omitted = kept ("any website" is cleared when embedding ends). */
   embedOrigins: z.array(z.string().max(MAX_EMBED_ORIGIN_INPUT)).max(MAX_EMBED_ORIGINS).optional(),
 });
 // Six booleans, at most five 9-char ids and ten sites of at most 300 characters;

@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import PublishControls from "@/components/PublishControls";
 import { buildCanonicalCv } from "@/lib/canonical/build";
 import type { CanonicalCv } from "@/lib/canonical/schema";
+import { resolveEmbedding } from "@/lib/cv/embedConsent";
 import { NO_INSTITUTION_PAGE } from "@/lib/cv/institutionConsent";
 import { SUPPORTED_LOCALES } from "@/lib/i18n";
 import { embedControlsStrings } from "@/lib/i18n/embedControls";
@@ -69,10 +70,10 @@ beforeEach(() => {
   onPublishStateChange.mockReset();
   fetchMock.mockImplementation(async (_url: string, init: { body: string }) => {
     const body = JSON.parse(init.body);
-    stored = {
-      allowEmbedding: body.published && (body.allowEmbedding ?? stored.allowEmbedding),
-      embedOrigins: body.embedOrigins ?? stored.embedOrigins,
-    };
+    stored = resolveEmbedding(body.published, stored, {
+      allow: body.allowEmbedding,
+      origins: body.embedOrigins,
+    });
     return {
       ok: true,
       json: async () => ({
@@ -210,6 +211,14 @@ describe("the websites", () => {
     show({ allowEmbedding: true, embedOrigins: ["*"] });
     await click(screen.getByLabelText(s.onlyListed));
     expect(lastBody().embedOrigins).toEqual([]);
+  });
+
+  it("forgets any website when the switch goes off, and opens to none when it is on again", async () => {
+    show({ allowEmbedding: true, embedOrigins: ["*"] });
+    await click(screen.getByLabelText(s.allow));
+    await click(screen.getByLabelText(s.allow));
+    expect((screen.getByLabelText(s.onlyListed) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText(s.noneYet)).toBeTruthy();
   });
 
   it("never shows the stored any-website mark as a list entry", () => {
