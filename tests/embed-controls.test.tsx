@@ -33,7 +33,8 @@ const cv: CanonicalCv = buildCanonicalCv({
   now: "2026-06-02T00:00:00.000Z",
 } as never);
 
-/** The server: stores what it is sent, and answers the whole state. */
+/** The server: resolves a request as the real setter does (`resolveEmbedding`),
+ *  and answers the whole state. */
 let stored: { allowEmbedding: boolean; embedOrigins: string[] };
 
 function show(over: Partial<typeof stored> = {}, props: Record<string, unknown> = {}) {
