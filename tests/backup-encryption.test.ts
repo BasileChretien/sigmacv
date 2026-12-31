@@ -451,6 +451,19 @@ describe.skipIf(bash === null)("verify-backup.sh restores what is stored", () =>
     expect(readdirSync(w.ram).filter((f) => f.endsWith(".verified"))).toEqual([]);
   });
 
+  it("fails when no dump was made since the one an earlier night passed", () => {
+    const w = world();
+    expect(w.backup().code).toBe(0);
+    expect(w.verify().code).toBe(0);
+    const yesterday = new Date(Date.now() - 86_400_000); // inside the 36-hour limit
+    for (const f of w.stored(/^metabase.*age$/))
+      utimesSync(join(w.backups, f), yesterday, yesterday);
+    const { code, out } = w.verify();
+    expect(out).toMatch(/^FAIL\[metabase\]: no new dump since/m);
+    expect(out.match(/^OK: /gm)).toHaveLength(2);
+    expect(code).toBe(1);
+  });
+
   it("fails without the key of a dump that no run has passed", () => {
     const w = world();
     expect(w.backup().code).toBe(0);

@@ -115,7 +115,7 @@ A backup that has never been restored is a hope, not a backup.
 > `metabase`; or `plausible-*`, `plausible_db`, `postgres`, `plausible_db`. In 2c,
 > count the tables listed for that database in the script's `CHECKS` instead.
 >
-> The script can be run again after a failure: a database that already passed is
+> The script can be run again the same day: a database that already passed is
 > reported as such, and the failed one is checked again.
 
 ```bash

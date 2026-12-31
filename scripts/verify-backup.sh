@@ -131,7 +131,11 @@ verify_one() { # <service> <prefix> <user> <db> <critical tables> <reported tabl
   key="$(crypt_key_path "$latest")"
   verified="${key%.key}.verified"
   # A second run, after another database failed: this one has nothing left to prove.
+  # Only for a dump made today: one that passed on an earlier day means that no dump
+  # was made since, which the ${MAX_AGE_HOURS}h limit alone notices a night too late.
   if [ ! -s "$key" ] && [ -e "$verified" ]; then
+    [ "$(date -r "$latest" +%F)" = "$(date +%F)" ] ||
+      fail "no new dump since $latest, which already passed on an earlier day. Make a new one with ./scripts/pg-backup.sh, then run this again"
     echo "OK: $latest was already restored cleanly by an earlier run."
     return 0
   fi
