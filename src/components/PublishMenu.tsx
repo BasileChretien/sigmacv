@@ -4,6 +4,8 @@ import { ui } from "@/lib/i18n/ui";
 import { workspaceUi } from "@/lib/i18n/workspaceUi";
 import Popover from "./Popover";
 import PublishControls, { type PublishStateChange } from "./PublishControls";
+import type { CanonicalCv } from "@/lib/canonical/schema";
+import type { EmbeddingColumns } from "@/lib/cv/embedConsent";
 import type { InstitutionPageState } from "@/lib/cv/institutionConsent";
 
 interface PublicContactFlags {
@@ -22,6 +24,9 @@ interface PublishMenuProps {
   affiliationRorId?: string | null;
   /** Institution-page consent (pinned ROR ids + the picker + the re-ask). */
   institutionPage?: InstitutionPageState;
+  /** Which other websites may show a section, and the CV whose sections they choose from. */
+  embedding?: EmbeddingColumns;
+  cv?: CanonicalCv | null;
   publicContact: PublicContactFlags;
   onPublicContactChange: (next: PublicContactFlags) => void;
   /** Lifts publish/slug/indexing changes up so the bar's live-state indicator
@@ -46,6 +51,8 @@ export default function PublishMenu({
   listUnderAffiliation = false,
   affiliationRorId = null,
   institutionPage,
+  embedding,
+  cv = null,
   publicContact,
   onPublicContactChange,
   onPublishStateChange,
@@ -77,6 +84,8 @@ export default function PublishMenu({
           initialListUnderAffiliation={listUnderAffiliation}
           initialAffiliationRorId={affiliationRorId}
           initialInstitutionPage={institutionPage}
+          initialEmbedding={embedding}
+          cv={cv}
           locale={locale}
           publicContact={publicContact}
           onPublicContactChange={onPublicContactChange}

@@ -915,7 +915,7 @@ function researchSummaryBlock(cv: CanonicalCv): string {
  * so the displayed day never shifts with the render machine's timezone; falls
  * back to the raw ISO date if the value can't be parsed.
  */
-function formatSyncDate(iso: string | undefined, locale: string): string | undefined {
+export function formatSyncDate(iso: string | undefined, locale: string): string | undefined {
   if (!iso) return undefined;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso.slice(0, 10);

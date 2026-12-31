@@ -109,6 +109,10 @@ export default async function CvPage() {
         lapsedRorIds: publish.lapsedRorIds,
         shareReconciliationRows: publish.shareReconciliationRows,
       }}
+      publicEmbedding={{
+        allowEmbedding: publish.allowEmbedding,
+        embedOrigins: publish.embedOrigins,
+      }}
       signOutAction={handleSignOut}
     />
   );

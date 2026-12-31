@@ -104,6 +104,10 @@ export interface RenderStrings {
   liveVersionLabel: string;
   /** Public-page "living CV" line; "{date}" is the localized last-synced date. */
   livingNote: string;
+  /** Embedded section's footer link (`/p/<slug>/embed`); "{name}" is the owner. */
+  embedSource: string;
+  /** Embedded section's footer date; "{date}" is the localized last-synced date. */
+  embedUpdated: string;
   /** Public-page SERP description when the owner wrote no headline or summary
    *  (or one shorter than a search engine will show); "{who}" → the name, then
    *  the headline or the latest visible affiliation. */
@@ -414,6 +418,8 @@ const RENDER_I18N: Record<Locale, RenderStrings> = {
     madeWith: "Made with",
     liveVersionLabel: "Live version",
     livingNote: "Updated {date} · living CV, updates automatically",
+    embedSource: "From {name}’s CV",
+    embedUpdated: "updated {date}",
     metaDescriptionFallback:
       "{who} — academic CV on SigmaCV, built from open research data (ORCID, OpenAlex).",
     rorRecordTitle: "ROR organization record",
@@ -622,6 +628,8 @@ const RENDER_I18N: Record<Locale, RenderStrings> = {
     madeWith: "制作工具：",
     liveVersionLabel: "在线版本",
     livingNote: "更新于 {date} · 在线简历，自动更新",
+    embedSource: "摘自 {name} 的简历",
+    embedUpdated: "更新于 {date}",
     metaDescriptionFallback:
       "{who}——SigmaCV 上的学术简历，依据开放研究数据（ORCID、OpenAlex）生成。",
     rorRecordTitle: "ROR 机构记录",
@@ -836,6 +844,8 @@ const RENDER_I18N: Record<Locale, RenderStrings> = {
     madeWith: "Hecho con",
     liveVersionLabel: "Versión en línea",
     livingNote: "Actualizado el {date} · CV vivo, se actualiza solo",
+    embedSource: "Del CV de {name}",
+    embedUpdated: "actualizado el {date}",
     metaDescriptionFallback:
       "{who} — CV académico en SigmaCV, creado a partir de datos abiertos de investigación (ORCID, OpenAlex).",
     rorRecordTitle: "Ficha de la organización en ROR",
@@ -1057,6 +1067,8 @@ const RENDER_I18N: Record<Locale, RenderStrings> = {
     madeWith: "Créé avec",
     liveVersionLabel: "Version en ligne",
     livingNote: "Mis à jour le {date} · CV vivant, mis à jour automatiquement",
+    embedSource: "Extrait du CV de {name}",
+    embedUpdated: "mis à jour le {date}",
     metaDescriptionFallback:
       "{who} — CV académique sur SigmaCV, construit à partir de données de recherche ouvertes (ORCID, OpenAlex).",
     rorRecordTitle: "Fiche de l’organisation dans ROR",
@@ -1276,6 +1288,8 @@ const RENDER_I18N: Record<Locale, RenderStrings> = {
     madeWith: "Erstellt mit",
     liveVersionLabel: "Live-Version",
     livingNote: "Aktualisiert am {date} · lebender Lebenslauf, automatisch aktualisiert",
+    embedSource: "Aus dem Lebenslauf von {name}",
+    embedUpdated: "aktualisiert am {date}",
     metaDescriptionFallback:
       "{who} – akademischer Lebenslauf auf SigmaCV, erstellt aus offenen Forschungsdaten (ORCID, OpenAlex).",
     rorRecordTitle: "ROR-Organisationseintrag",
@@ -1492,6 +1506,8 @@ const RENDER_I18N: Record<Locale, RenderStrings> = {
     madeWith: "作成ツール：",
     liveVersionLabel: "オンライン版",
     livingNote: "{date} 更新 · 自動更新されるライブ CV",
+    embedSource: "{name} の CV より",
+    embedUpdated: "{date} 更新",
     metaDescriptionFallback:
       "{who} — SigmaCV のアカデミック CV。オープンな研究データ（ORCID、OpenAlex）から作成。",
     rorRecordTitle: "ROR 機関レコード",
@@ -1709,6 +1725,8 @@ const RENDER_I18N: Record<Locale, RenderStrings> = {
     madeWith: "Feito com",
     liveVersionLabel: "Versão online",
     livingNote: "Atualizado em {date} · currículo vivo, atualizado automaticamente",
+    embedSource: "Do currículo de {name}",
+    embedUpdated: "atualizado em {date}",
     metaDescriptionFallback:
       "{who} — currículo acadêmico no SigmaCV, criado a partir de dados abertos de pesquisa (ORCID, OpenAlex).",
     rorRecordTitle: "Registro da organização no ROR",
@@ -1929,6 +1947,8 @@ const RENDER_I18N: Record<Locale, RenderStrings> = {
     madeWith: "Creato con",
     liveVersionLabel: "Versione online",
     livingNote: "Aggiornato il {date} · CV vivo, si aggiorna da solo",
+    embedSource: "Dal CV di {name}",
+    embedUpdated: "aggiornato il {date}",
     metaDescriptionFallback:
       "{who} — CV accademico su SigmaCV, costruito a partire da dati di ricerca aperti (ORCID, OpenAlex).",
     rorRecordTitle: "Scheda dell’organizzazione su ROR",
@@ -2142,6 +2162,8 @@ const RENDER_I18N: Record<Locale, RenderStrings> = {
     madeWith: "제작 도구:",
     liveVersionLabel: "온라인 버전",
     livingNote: "{date} 업데이트 · 자동으로 갱신되는 라이브 CV",
+    embedSource: "{name}의 CV에서",
+    embedUpdated: "{date} 업데이트",
     metaDescriptionFallback: "{who} — SigmaCV의 학술 CV, 공개 연구 데이터(ORCID, OpenAlex)로 생성.",
     rorRecordTitle: "ROR 기관 레코드",
     institutionSiteTitle: "기관 웹사이트",
@@ -2355,6 +2377,8 @@ const RENDER_I18N: Record<Locale, RenderStrings> = {
     madeWith: "Создано с помощью",
     liveVersionLabel: "Онлайн-версия",
     livingNote: "Обновлено {date} · живое резюме, обновляется автоматически",
+    embedSource: "Из резюме: {name}",
+    embedUpdated: "обновлено {date}",
     metaDescriptionFallback:
       "{who} — академическое резюме на SigmaCV, составленное из открытых научных данных (ORCID, OpenAlex).",
     rorRecordTitle: "Запись организации в ROR",
