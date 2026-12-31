@@ -21,7 +21,8 @@ export const MAX_EMBED_ORIGIN_INPUT = 300;
 /** The owner's deliberate "any website" choice, stored as the list's only entry. */
 export const ANY_EMBED_SITE = "*";
 
-/** What the publish route forwards. An omitted field keeps the stored value. */
+/** What the publish route forwards. An omitted field keeps the stored value, except
+ *  that "any website" is cleared when embedding ends (`resolveEmbedding`). */
 export interface EmbeddingRequest {
   allow?: boolean;
   origins?: readonly string[];

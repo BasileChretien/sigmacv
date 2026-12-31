@@ -49,7 +49,8 @@ export default function EmbedControls({
   const stored = embedding.embedOrigins;
   const any = allowsAnySite(stored);
   const [list, setList] = useState(any ? "" : stored.join("\n"));
-  /** The last SAVED list, to go back to from "any website". */
+  /** The last SAVED list, to go back to from "any website" while this menu stays
+   *  open. On the server "any website" replaces the list. */
   const [savedList, setSavedList] = useState(any ? [] : stored);
   const [listError, setListError] = useState("");
   const [status, setStatus] = useState("");

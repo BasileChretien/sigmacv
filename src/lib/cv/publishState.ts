@@ -110,8 +110,8 @@ export async function getPublishState(userId: string): Promise<PublishState> {
  *  stored value is kept (subject to the same rule). `embedding` is a FIFTH,
  *  separate opt-in (other websites may show one section in an iframe): it
  *  stands only while published, does not depend on indexing, and each of its
- *  fields omitted keeps the stored value; an invalid site throws
- *  `EmbedOriginError` before anything is written (`resolveEmbedding`). */
+ *  fields omitted keeps the stored value, except that "any website" is
+ *  cleared when embedding ends; an invalid site throws `EmbedOriginError` before anything is written (`resolveEmbedding`). */
 export async function setPublishState(
   userId: string,
   published: boolean,
