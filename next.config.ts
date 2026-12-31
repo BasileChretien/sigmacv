@@ -1,5 +1,8 @@
 import type { NextConfig } from "next";
 
+/** Every path except `/p/<slug>/embed` (tests/next-config-headers.test.ts). */
+const ALL_BUT_EMBED = "/:path((?!p/[^/]+/embed$).*)";
+
 // Read from disk at runtime: the CSL styles + locales, and the citation worker thread.
 const CITEPROC_FILES = ["./src/lib/citeproc/assets/**/*", "./src/lib/citeproc/worker/**/*"];
 
@@ -41,6 +44,7 @@ const nextConfig: NextConfig = {
     "/api/cv/preview": [...CITEPROC_FILES],
     "/api/cv/export/[format]": [...CITEPROC_FILES, "./node_modules/playwright-core/browsers.json"],
     "/p/[slug]": [...CITEPROC_FILES],
+    "/p/[slug]/embed": [...CITEPROC_FILES],
     "/api/internal/resync": [...CITEPROC_FILES],
   },
 
@@ -48,7 +52,6 @@ const nextConfig: NextConfig = {
   async headers() {
     const base = [
       { key: "X-Content-Type-Options", value: "nosniff" },
-      { key: "X-Frame-Options", value: "DENY" },
       { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
       {
         key: "Permissions-Policy",
@@ -65,6 +68,9 @@ const nextConfig: NextConfig = {
     }
     return [
       { source: "/:path*", headers: base },
+      // Never framed, except the embed route (/p/<slug>/embed), which other
+      // websites may show and which sends its own `frame-ancestors` list.
+      { source: ALL_BUT_EMBED, headers: [{ key: "X-Frame-Options", value: "DENY" }] },
       // The address of a page a mailed link opens holds a token. For a key set
       // twice the last rule wins, and either replaces what the route itself sets.
       {

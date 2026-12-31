@@ -3,6 +3,12 @@ import { z } from "zod";
 import { auth } from "@/auth";
 import { CvNotFoundError, getPublishState, setPublishState } from "@/lib/cv/sync";
 import {
+  EmbedOriginError,
+  MAX_EMBED_ORIGINS,
+  MAX_EMBED_ORIGIN_INPUT,
+  type EmbeddingRequest,
+} from "@/lib/cv/embedConsent";
+import {
   InstitutionConsentError,
   MAX_CONSENTED_ROR_IDS,
   type InstitutionPageRequest,
@@ -32,10 +38,16 @@ const BodySchema = z.object({
    *  designated frozen version. Stands only while `showOnInstitutionPage`
    *  stands (the state setter clears it with that consent); omitted = kept. */
   shareReconciliationRows: z.boolean().optional(),
+  /** Let other websites show one section in an iframe — a consent separate from
+   *  indexing; the state setter clears it on unpublish. Omitted = kept. */
+  allowEmbedding: z.boolean().optional(),
+  /** The sites allowed to frame it ([] = none, ["*"] = any https site). Each is normalised
+   *  by the state setter; one that is not a site is a 422. Omitted = kept ("any website" is cleared when embedding ends). */
+  embedOrigins: z.array(z.string().max(MAX_EMBED_ORIGIN_INPUT)).max(MAX_EMBED_ORIGINS).optional(),
 });
-// Five booleans and at most five 9-char ids; reject anything larger early
-// (streamed, not by header).
-const MAX_BODY_BYTES = 2_000;
+// Six booleans, at most five 9-char ids and ten sites of at most 300 characters;
+// reject anything larger early (streamed, not by header).
+const MAX_BODY_BYTES = 6_000;
 
 /** The institution-page part of the body, or undefined when it is not mentioned. */
 function institutionPageRequest(
@@ -44,6 +56,16 @@ function institutionPageRequest(
   const { showOnInstitutionPage, consentedRorIds } = body;
   if (showOnInstitutionPage === undefined && consentedRorIds === undefined) return undefined;
   return { show: showOnInstitutionPage ?? true, rorIds: consentedRorIds ?? [] };
+}
+
+/** The embedding part of the body, or undefined when it is not mentioned. */
+function embeddingRequest(body: z.infer<typeof BodySchema>): EmbeddingRequest | undefined {
+  const { allowEmbedding, embedOrigins } = body;
+  if (allowEmbedding === undefined && embedOrigins === undefined) return undefined;
+  return {
+    ...(allowEmbedding !== undefined ? { allow: allowEmbedding } : {}),
+    ...(embedOrigins !== undefined ? { origins: embedOrigins } : {}),
+  };
 }
 
 export async function GET() {
@@ -83,7 +105,7 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         error:
-          "Expected { published: boolean, indexable?: boolean, listUnderAffiliation?: boolean, showOnInstitutionPage?: boolean, consentedRorIds?: string[] (ROR ids, max 5), shareReconciliationRows?: boolean }",
+          'Expected { published: boolean, indexable?: boolean, listUnderAffiliation?: boolean, showOnInstitutionPage?: boolean, consentedRorIds?: string[] (ROR ids, max 5), shareReconciliationRows?: boolean, allowEmbedding?: boolean, embedOrigins?: string[] (sites, max 10, or ["*"] for any) }',
       },
       { status: 422 },
     );
@@ -97,11 +119,18 @@ export async function POST(req: Request) {
       parsed.data.listUnderAffiliation ?? false,
       institutionPageRequest(parsed.data),
       parsed.data.shareReconciliationRows,
+      embeddingRequest(parsed.data),
     );
     return NextResponse.json(state);
   } catch (err) {
     if (err instanceof CvNotFoundError) {
       return NextResponse.json({ error: err.message }, { status: 409 });
+    }
+    if (err instanceof EmbedOriginError) {
+      return NextResponse.json(
+        { error: err.message, invalidOrigins: err.invalidOrigins },
+        { status: 422 },
+      );
     }
     if (err instanceof InstitutionConsentError) {
       return NextResponse.json(

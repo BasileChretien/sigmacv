@@ -17,6 +17,8 @@
  * across many distinct IPs is additionally bounded by the route's per-IP rate
  * limit; this cache neutralises a flood of a single (or few) published slug(s).
  */
+import { __resetEmbedCache, clearEmbedsFor } from "./embedCache";
+
 export interface PublicPageEntry {
   html: string;
   indexable: boolean;
@@ -264,12 +266,14 @@ export function dedupeOgImage(
 
 /** Drop a slug from the cache — call on any publish/unpublish/index change so
  *  the new state (including 404 after unpublish) takes effect immediately. Also
- *  clears the negative cache so a freshly-published slug appears at once. */
+ *  clears the negative cache so a freshly-published slug appears at once, and
+ *  every cached embed of the CV, so turning embedding off is immediate too. */
 export function invalidatePublicPage(slug: string): void {
   cache.delete(slug);
   inFlightRenders.delete(slug);
   missCache.delete(slug);
   ogImageStore.delete(slug);
+  clearEmbedsFor(slug);
 }
 
 // ─── Public institution pages (/i/<ror-id>) ──────────────────────────────────
@@ -324,4 +328,5 @@ export function __resetPublicPageCache(): void {
   missCache.clear();
   ogImageStore.clear();
   institutionCache.clear();
+  __resetEmbedCache();
 }

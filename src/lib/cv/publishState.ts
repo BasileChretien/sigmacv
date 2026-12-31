@@ -13,6 +13,7 @@ import {
   type InstitutionPageRequest,
   type InstitutionPageState,
 } from "@/lib/cv/institutionConsent";
+import { resolveEmbedding, type EmbeddingRequest } from "@/lib/cv/embedConsent";
 import { applyOaiDeletions } from "@/lib/cv/oaiDeletions";
 import { applySetCrossings, readSetFloor } from "@/lib/cv/oaiSetFloor";
 import { harvestRecord, harvestWrite } from "@/lib/cv/oaiState";
@@ -36,6 +37,12 @@ export interface PublishState extends InstitutionPageState {
   /** The bare ROR id of the visible current position the CV would be listed
    *  under, or null when none resolves (the opt-in is then not offered). */
   affiliationRorId: string | null;
+  /** Whether other websites may show one section of the public page in an
+   *  iframe (`/p/<slug>/embed`). A FIFTH separate consent: off by default,
+   *  cleared on unpublish, independent of indexing (see `embedConsent.ts`). */
+  allowEmbedding: boolean;
+  /** The sites allowed to frame it; empty = none, `["*"]` = any https site. */
+  embedOrigins: string[];
 }
 
 const NO_CONSENT: InstitutionConsentColumns = { showOnInstitutionPage: false, consentedRorIds: [] };
@@ -52,6 +59,8 @@ export async function getPublishState(userId: string): Promise<PublishState> {
       showOnInstitutionPage: true,
       consentedRorIds: true,
       shareReconciliationRows: true,
+      allowEmbedding: true,
+      embedOrigins: true,
       document: true,
     },
   });
@@ -64,6 +73,8 @@ export async function getPublishState(userId: string): Promise<PublishState> {
     indexable: publicIndexable,
     listUnderAffiliation: row?.listUnderAffiliation ?? false,
     affiliationRorId: row?.currentRorId ?? null,
+    allowEmbedding: row?.allowEmbedding ?? false,
+    embedOrigins: row?.embedOrigins ?? [],
     ...institutionPageState(
       parsed?.success ? parsed.data : null,
       row
@@ -96,7 +107,11 @@ export async function getPublishState(userId: string): Promise<PublishState> {
  *  SECOND institution opt-in (the per-work reconciliation export): it stands
  *  only while the institution-page consent stands — cleared with it, and so
  *  with indexing and on unpublish (`resolveReconciliationShare`); omitted, the
- *  stored value is kept (subject to the same rule). */
+ *  stored value is kept (subject to the same rule). `embedding` is a FIFTH,
+ *  separate opt-in (other websites may show one section in an iframe): it
+ *  stands only while published, does not depend on indexing, and each of its
+ *  fields omitted keeps the stored value, except that "any website" is
+ *  cleared when embedding ends; an invalid site throws `EmbedOriginError` before anything is written (`resolveEmbedding`). */
 export async function setPublishState(
   userId: string,
   published: boolean,
@@ -104,9 +119,15 @@ export async function setPublishState(
   listUnderAffiliation = false,
   institutionPage?: InstitutionPageRequest,
   shareReconciliationRows?: boolean,
+  embedding?: EmbeddingRequest,
 ): Promise<PublishState> {
   const row = await prisma.cv.findUnique({ where: { userId } });
   if (!row) throw new CvNotFoundError();
+  const embed = resolveEmbedding(
+    published,
+    { allowEmbedding: row.allowEmbedding, embedOrigins: row.embedOrigins },
+    embedding,
+  );
 
   const parsed = safeParseCanonicalCv(row.document);
   const cv = parsed.success ? parsed.data : null;
@@ -172,6 +193,7 @@ export async function setPublishState(
       institutionAggregates: aggregatesColumn(cv),
       ...consent,
       shareReconciliationRows: shareRows,
+      ...embed,
       ...harvest.columns,
     },
     select: {
@@ -204,6 +226,7 @@ export async function setPublishState(
     indexable: updated.publicIndexable,
     listUnderAffiliation: updated.listUnderAffiliation,
     affiliationRorId: updated.currentRorId,
+    ...embed,
     ...institutionPageState(cv, consent, {
       published: updated.published,
       publicIndexable: updated.publicIndexable,

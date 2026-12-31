@@ -136,6 +136,7 @@ export async function GET() {
   // owner's current affiliation for OAI-PMH harvesters (and the ROR key it lists
   // under), whether it opted in to the institution page and under which ROR
   // ids, whether it opted in a second time to share its reconciliation rows,
+  // whether other websites may show a section of it and which ones,
   // the counts-only aggregate of its listed works the institution page sums
   // (derived from the owner's own data), when it last synced and what that sync
   // changed, and when what its OAI-PMH records say last changed. Internal job
@@ -155,6 +156,8 @@ export async function GET() {
         showOnInstitutionPage: cv.showOnInstitutionPage,
         consentedRorIds: cv.consentedRorIds,
         shareReconciliationRows: cv.shareReconciliationRows,
+        allowEmbedding: cv.allowEmbedding,
+        embedOrigins: cv.embedOrigins,
         visibleCurrentRorIds: cv.visibleCurrentRorIds,
         institutionAggregates: cv.institutionAggregates,
         publicChangedAt: cv.publicChangedAt,

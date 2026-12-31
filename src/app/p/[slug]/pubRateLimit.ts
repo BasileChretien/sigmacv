@@ -6,7 +6,8 @@ import { publicNoticeResponse } from "./noticePage";
  * Shared rate-limit + client-IP helpers for the public living-page routes
  * (`/p/[slug]` and `/p/[slug]/og`). Both anonymous and render-heavy, so they
  * share ONE per-IP + global ceiling under the same `pubpage:` buckets — a flood
- * hitting either surface counts against the same limit.
+ * hitting either surface counts against the same limit. The embed route
+ * (`/p/[slug]/embed`) has the same ceilings under `embed:` buckets of its own.
  */
 
 // Anonymous + render-heavy: bound per-IP request rate so a flood (especially of
@@ -33,10 +34,24 @@ export async function enforcePubPageRateLimit(req: Request): Promise<PubRateLimi
  *  their own (`app/i/institutionRateLimit.ts`), so a scan of ROR ids can
  *  never spend this ceiling. */
 async function enforcePubPageRateLimitForIp(ip: string): Promise<PubRateLimitOutcome> {
-  const rl = await enforceRateLimit(`pubpage:${ip}`, PUBPAGE_MAX, PUBPAGE_WINDOW_MS);
+  return enforceBuckets("pubpage", ip);
+}
+
+/**
+ * The embed route's limit (`/p/[slug]/embed`): the same ceilings under buckets
+ * of its own. Embeds are shown on pages SigmaCV does not control, so a busy one
+ * must never spend the ceiling every public page shares.
+ */
+export async function enforceEmbedRateLimit(req: Request): Promise<PubRateLimitOutcome> {
+  return enforceBuckets("embed", clientIp(req));
+}
+
+/** Per-IP, then global, under one bucket prefix. */
+async function enforceBuckets(prefix: string, ip: string): Promise<PubRateLimitOutcome> {
+  const rl = await enforceRateLimit(`${prefix}:${ip}`, PUBPAGE_MAX, PUBPAGE_WINDOW_MS);
   if (!rl.ok) return { ok: false, retryAfterSec: rl.retryAfterSec };
   const grl = await enforceRateLimit(
-    "pubpage:global",
+    `${prefix}:global`,
     PUBPAGE_GLOBAL_MAX,
     PUBPAGE_GLOBAL_WINDOW_MS,
   );

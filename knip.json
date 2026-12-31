@@ -6,6 +6,7 @@
     "tests/fixtures/citation-worker/*.mjs"
   ],
   "ignoreDependencies": ["lint-staged"],
+  "ignoreBinaries": ["flock"],
   "ignoreExportsUsedInFile": {
     "interface": true,
     "type": true
