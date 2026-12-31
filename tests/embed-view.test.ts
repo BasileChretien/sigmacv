@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import { buildCanonicalCv } from "@/lib/canonical/build";
 import { addSection } from "@/lib/canonical/curate";
 import type { CanonicalCv } from "@/lib/canonical/schema";
-import { EMBED_MAX_LIMIT, embedCv, embedVariantKey, parseEmbedRequest } from "@/lib/cv/embed";
+import {
+  EMBED_MAX_LIMIT,
+  embeddableSections,
+  embedCv,
+  embedVariantKey,
+  parseEmbedRequest,
+} from "@/lib/cv/embed";
 import { projectCvForPublic } from "@/lib/cv/publicProjection";
 import { selectSections } from "@/lib/render/citationItems";
 import type { ResolvedAuthor } from "@/lib/openalex/resolveAuthor";
@@ -114,6 +120,28 @@ describe("embedCv", () => {
     const statement = cv.sections.find((s) => s.type === "statement")!;
     expect(embedCv(cv, { sectionId: statement.id, filters: {} })).toBeNull();
     expect(embedCv(cv, { sectionId: "publications", filters: { since: 3000 } })).toBeNull();
+  });
+
+  it("counts a narrative's contribution cards only when the page prints one", () => {
+    const withCards = (contributions: { id: string; title?: string; itemId?: string }[]) => {
+      const cv = publicCv();
+      return {
+        ...cv,
+        sections: cv.sections.map((s) =>
+          s.type === "narrative-knowledge" ? { ...s, body: "", contributions } : s,
+        ),
+      } as CanonicalCv;
+    };
+    const request = { sectionId: "narrative-knowledge", filters: {} };
+    const offered = (cv: CanonicalCv) => embeddableSections(cv).map((s) => s.id);
+    // Blank, or pointing to a work no longer on the record: the page skips both.
+    for (const card of [{ id: "c1" }, { id: "c1", itemId: "gone" }]) {
+      expect(embedCv(withCards([card]), request)).toBeNull();
+      expect(offered(withCards([card]))).not.toContain("narrative-knowledge");
+    }
+    const printable = withCards([{ id: "c1" }, { id: "c2", title: "A cohort" }]);
+    expect(embedCv(printable, request)).not.toBeNull();
+    expect(offered(printable)).toContain("narrative-knowledge");
   });
 
   it("applies the public page's filters", () => {

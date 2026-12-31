@@ -1,4 +1,5 @@
-import { isProseSectionType, proseSectionHasContent } from "@/lib/canonical/schema";
+import { isPrintableContribution } from "@/lib/canonical/contributions";
+import { isProseSectionType } from "@/lib/canonical/schema";
 import type { CanonicalCv, CvSection } from "@/lib/canonical/schema";
 import { selectSections } from "@/lib/render/citationItems";
 import { escapeHtml } from "@/lib/render/escape";
@@ -55,6 +56,15 @@ function publicationsCap(own: number | undefined, asked: number | undefined): nu
   return own && own > 0 ? Math.min(own, asked) : asked;
 }
 
+/** Whether a narrative section prints on the page: a body, or a contribution card
+ *  with a title (the renderer skips a card without one). */
+function proseSectionPrints(cv: CanonicalCv, section: CvSection): boolean {
+  return (
+    (section.body ?? "").trim().length > 0 ||
+    (section.contributions ?? []).some((c) => isPrintableContribution(cv, c))
+  );
+}
+
 /**
  * The public CV narrowed to the requested section, or null when that section is
  * not on the public page, or has nothing to show under the request's filters.
@@ -85,7 +95,7 @@ export function embedCv(cv: CanonicalCv, request: EmbedRequest): CanonicalCv | n
   /* v8 ignore next -- the target is visible, so selectSections always lists it */
   if (!listed) return null;
   const hasContent = isProseSectionType(listed.section.type)
-    ? proseSectionHasContent(listed.section)
+    ? proseSectionPrints(narrowed, listed.section)
     : listed.items.length > 0;
   return hasContent ? narrowed : null;
 }

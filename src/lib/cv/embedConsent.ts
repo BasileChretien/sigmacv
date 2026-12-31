@@ -171,8 +171,10 @@ export function normalizeEmbedOrigins(inputs: readonly string[]): string[] {
  * What the publish-state setter stores. Embedding stands only while the page is
  * published. The site list is replaced only when the request carries one, and it
  * is kept when the switch goes off: turning the switch back on must never widen
- * the owner's earlier "only these sites" to "any site". Throws `EmbedOriginError`
- * before anything is written.
+ * the owner's earlier "only these sites" to "any site". The "any site" choice
+ * itself is forgotten then, so turning embedding on again always opens it to no
+ * site the owner has not named. Throws `EmbedOriginError` before anything is
+ * written.
  */
 export function resolveEmbedding(
   published: boolean,
@@ -184,7 +186,10 @@ export function resolveEmbedding(
       ? normalizeEmbedOrigins(requested.origins)
       : [...stored.embedOrigins];
   const allowEmbedding = published && (requested?.allow ?? stored.allowEmbedding);
-  return { allowEmbedding, embedOrigins };
+  return {
+    allowEmbedding,
+    embedOrigins: !allowEmbedding && allowsAnySite(embedOrigins) ? [] : embedOrigins,
+  };
 }
 
 /**

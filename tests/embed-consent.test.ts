@@ -158,6 +158,17 @@ describe("resolveEmbedding", () => {
     expect(resolveEmbedding(true, unpublished, { allow: true })).toEqual(narrow);
   });
 
+  it("forgets the any-site choice when the switch goes off or the page is unpublished", () => {
+    const anySite = { allowEmbedding: true, embedOrigins: ["*"] };
+    expect(resolveEmbedding(true, anySite)).toEqual(anySite);
+    const switchedOff = resolveEmbedding(true, anySite, { allow: false });
+    const unpublished = resolveEmbedding(false, anySite);
+    for (const closed of [switchedOff, unpublished]) {
+      expect(closed).toEqual({ allowEmbedding: false, embedOrigins: [] });
+      expect(resolveEmbedding(true, closed, { allow: true }).embedOrigins).toEqual([]);
+    }
+  });
+
   it("stores an explicit empty list, and the any-site choice", () => {
     expect(resolveEmbedding(true, narrow, { origins: [] }).embedOrigins).toEqual([]);
     expect(resolveEmbedding(true, narrow, { origins: ["*"] }).embedOrigins).toEqual(["*"]);

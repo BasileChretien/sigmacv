@@ -31,9 +31,10 @@ interface EmbedControlsProps {
 
 /**
  * "Let other websites show a section of my CV": a consent of its own, off by
- * default. Turning it on opens it to NO website: the owner lists them, or
- * chooses "any website" on purpose. The list is sent only by its Save button and
- * only when every line is a website, so a half-typed address is never stored.
+ * default. Turning it on opens it to no website but those the owner had already
+ * listed: they list them, or choose "any website" on purpose. What is typed is
+ * sent only by the Save button and only when every line is a website, so a
+ * half-typed address is never stored.
  */
 export default function EmbedControls({
   locale,
@@ -48,17 +49,16 @@ export default function EmbedControls({
   const stored = embedding.embedOrigins;
   const any = allowsAnySite(stored);
   const [list, setList] = useState(any ? "" : stored.join("\n"));
+  /** The last SAVED list, to go back to from "any website". */
+  const [savedList, setSavedList] = useState(any ? [] : stored);
   const [listError, setListError] = useState("");
   const [status, setStatus] = useState("");
 
   const setMode = (toAny: boolean) => {
     setStatus("");
     setListError("");
-    // Back to a list: what is typed counts only if all of it is valid. Otherwise
-    // no website, rather than leaving "any" in place.
-    const typed = checkEmbedSites(list);
-    const usable = typed.invalid === undefined && !typed.tooMany;
-    void onChange({ origins: toAny ? [ANY_EMBED_SITE] : usable ? typed.sites : [] });
+    if (toAny) setSavedList(stored);
+    void onChange({ origins: toAny ? [ANY_EMBED_SITE] : savedList });
   };
 
   const saveList = async () => {

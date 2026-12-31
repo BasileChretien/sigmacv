@@ -46,8 +46,9 @@ CRITICAL down to INFO have been remediated.
   page ships a strict `default-src 'none'` CSP as an HTTP header.
 - **Framing** — every response is `X-Frame-Options: DENY` (next.config.ts) except
   the embed route, `/p/<slug>/embed`, which other websites may show when the
-  owner allows it. It sends `frame-ancestors 'self'` plus the owner's sites, or
-  `https:` when they named none; each site is normalised to a host source before
+  owner allows it. It sends `frame-ancestors 'self'` plus the owner's sites;
+  an empty list allows no other site, and `https:` is sent only when the owner
+  chose "any website". Each site is normalised to a host source before
   it is stored and checked again before it reaches the header
   (`src/lib/cv/embedConsent.ts`), so nothing the owner types can add a directive.
   The embed runs no script, submits no form and offers nothing to click but

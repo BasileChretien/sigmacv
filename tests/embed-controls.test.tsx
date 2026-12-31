@@ -191,10 +191,23 @@ describe("the websites", () => {
     expect(lastBody().embedOrigins).toEqual([SITE]);
   });
 
-  it("goes back to no website when what was typed is not a valid list", async () => {
+  it("goes back to the saved list, never to what was typed without Save", async () => {
     show({ allowEmbedding: true });
-    type("half a");
+    type("typed.example.org");
     await click(screen.getByLabelText(s.anyWebsite));
+    await click(screen.getByLabelText(s.onlyListed));
+    expect(lastBody().embedOrigins).toEqual([]);
+    // What was typed is still there to save.
+    expect(list().value).toBe("typed.example.org");
+    await click(screen.getByText(s.saveList));
+    type("other.example.org");
+    await click(screen.getByLabelText(s.anyWebsite));
+    await click(screen.getByLabelText(s.onlyListed));
+    expect(lastBody().embedOrigins).toEqual(["https://typed.example.org"]);
+  });
+
+  it("goes back to no website when any website was already stored on opening", async () => {
+    show({ allowEmbedding: true, embedOrigins: ["*"] });
     await click(screen.getByLabelText(s.onlyListed));
     expect(lastBody().embedOrigins).toEqual([]);
   });

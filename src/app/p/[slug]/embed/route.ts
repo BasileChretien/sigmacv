@@ -8,6 +8,7 @@ import {
 import { frameAncestors } from "@/lib/cv/embedConsent";
 import { getPublicCvForEmbed } from "@/lib/cv/publicEmbed";
 import { isKnownMiss, rememberMiss } from "@/lib/cv/publicPageCache";
+import { BibliographyTimeoutError } from "@/lib/citeproc/bibliographyWorker";
 import { CITATIONS_RETRY_AFTER_SEC, CitationsBusyError } from "@/lib/citeproc/warm";
 import { renderEmbedHtml } from "@/lib/render/embed";
 import { warmCitations } from "@/lib/render/warmCitations";
@@ -52,7 +53,10 @@ export async function GET(
     );
     return entry ? embedResponse(entry) : embedNoticeResponse(404);
   } catch (err) {
-    if (!(err instanceof CitationsBusyError)) throw err;
+    // A timeout is already logged by the worker; the framing page gets a notice.
+    const unavailable =
+      err instanceof CitationsBusyError || err instanceof BibliographyTimeoutError;
+    if (!unavailable) throw err;
     return embedNoticeResponse(503, { "Retry-After": CITATIONS_RETRY_AFTER_SEC });
   }
 }

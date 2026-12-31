@@ -9,6 +9,7 @@ vi.mock("@/lib/render/warmCitations", () => ({ warmCitations: mocks.warmCitation
 import { GET } from "@/app/p/[slug]/embed/route";
 import { buildCanonicalCv } from "@/lib/canonical/build";
 import type { CanonicalCv } from "@/lib/canonical/schema";
+import { BibliographyTimeoutError } from "@/lib/citeproc/bibliographyWorker";
 import { CitationsBusyError } from "@/lib/citeproc/warm";
 import { embedVariantKey } from "@/lib/cv/embed";
 import { getCachedEmbed } from "@/lib/cv/embedCache";
@@ -64,11 +65,15 @@ describe("formatting the citations of an embed", () => {
     expect(cached()).not.toBeNull();
   });
 
-  it("answers 503, still frameable, when too many are waiting", async () => {
-    mocks.warmCitations.mockRejectedValue(new CitationsBusyError());
+  it.each([
+    ["too many are waiting", new CitationsBusyError()],
+    ["they take too long", new BibliographyTimeoutError(5)],
+  ])("answers 503, still frameable, when %s", async (_why, failure) => {
+    mocks.warmCitations.mockRejectedValue(failure);
     const res = await get();
     expect(res.status).toBe(503);
     expect(res.headers.get("Retry-After")).toBe("30");
+    expect(await res.clone().text()).toContain("temporarily unavailable");
     expect(res.headers.get("Cache-Control")).toContain("no-store");
     expect(res.headers.get("Content-Security-Policy")).toContain("frame-ancestors 'self' https:");
     expect(cached()).toBeNull();

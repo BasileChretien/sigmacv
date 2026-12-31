@@ -38,21 +38,23 @@ export function embedResponse(entry: EmbedEntry): Response {
 const NOTICE_CSS =
   "body{margin:0;padding:12px 16px;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-size:14px;line-height:1.5;color:#5d646f}";
 
+const NOTICE_TEXT = {
+  404: "This content is not available.",
+  429: "Too many requests. Please try again in a moment.",
+  503: "This content is temporarily unavailable. Please try again in a moment.",
+} as const;
+
 /**
  * What a framing page shows when there is no embed to serve (no such CV, not
- * published, embedding off, no such section), the limit was hit, or too many
- * citations are waiting to be formatted: one neutral
- * line instead of a browser error. It names no one and links nowhere, so it may
- * be framed by any https site.
+ * published, embedding off, no such section), the limit was hit, or its
+ * citations cannot be formatted in time: one neutral line instead of a browser
+ * error. It names no one and links nowhere, so it may be framed by any https site.
  */
 export function embedNoticeResponse(
   status: 404 | 429 | 503,
   extraHeaders: Record<string, string> = {},
 ): Response {
-  const text =
-    status === 404
-      ? "This content is not available."
-      : "Too many requests. Please try again in a moment.";
+  const text = NOTICE_TEXT[status];
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>SigmaCV</title><style>${NOTICE_CSS}</style></head><body><p>${text}</p></body></html>`;
   return new Response(html, {
     status,
