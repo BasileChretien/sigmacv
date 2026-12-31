@@ -137,7 +137,7 @@ if ($plain.Count -gt 0) {
 # --- 2. The verifiers logged a pass that day for each database ----------------
 # Anchored on the run header's date, then the OK line that follows it: an OK from
 # a previous day must not be read as today's.
-$verify = Invoke-Remote "grep -E 'backup verification|^OK: |^FAIL' $VerifyLog | tail -40"
+$verify = Invoke-Remote "grep -E 'backup verification|^OK: |^FAIL' $VerifyLog | tail -120"
 if ($null -ne $verify) {
   $joined = ($verify -join "`n")
   foreach ($v in @(

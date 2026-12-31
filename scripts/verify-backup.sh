@@ -127,9 +127,15 @@ verify_one() { # <service> <prefix> <user> <db> <critical tables> <reported tabl
   # --- 4. Restore into a scratch database -------------------------------------
   # The stored file is encrypted to the maintainer, whose private key is not on this
   # server. What opens it here is the one-time key its dump left in RAM.
-  local key
+  local key verified
   key="$(crypt_key_path "$latest")"
-  [ -s "$key" ] || fail "no one-time key for $latest: it has already been verified, or the server restarted since the dump. Make a new one with ./scripts/pg-backup.sh, then run this again"
+  verified="${key%.key}.verified"
+  # A second run, after another database failed: this one has nothing left to prove.
+  if [ ! -s "$key" ] && [ -e "$verified" ]; then
+    echo "OK: $latest was already restored cleanly by an earlier run."
+    return 0
+  fi
+  [ -s "$key" ] || fail "no one-time key for $latest: the server restarted since the dump. Make a new one with ./scripts/pg-backup.sh, then run this again"
   note "restoring into scratch database \"$SCRATCH_DB\""
   docker compose exec -T "$svc" psql -qX -U "$user" -d postgres \
     -c "DROP DATABASE IF EXISTS \"$SCRATCH_DB\";" >/dev/null
@@ -169,8 +175,10 @@ verify_one() { # <service> <prefix> <user> <db> <critical tables> <reported tabl
     fi
     note "$t: live=$live restored=$rest"
     # The dump predates any writes since, so restored <= live is expected;
-    # restored being far BELOW live means the dump lost rows.
-    if [ "$live" -gt 0 ] && [ "$((rest * 100 / live))" -lt 90 ]; then
+    # restored being far BELOW live means the dump lost rows. One or two rows are
+    # not "far": in a table of five, a single new row is already under 90%.
+    if [ "$live" -gt 0 ] && [ "$((rest * 100 / live))" -lt 90 ] &&
+      { [ "$rest" -eq 0 ] || [ "$((live - rest))" -gt 2 ]; }; then
       echo "  $t: restored count is under 90% of live — the dump is missing rows" >&2
       problems=$((problems + 1))
     fi
@@ -182,6 +190,7 @@ verify_one() { # <service> <prefix> <user> <db> <critical tables> <reported tabl
 
   # Nothing on this server opens the file from here on.
   rm -f "${key:?}"
+  : >"$verified"
   echo "OK: $latest restores cleanly and matches live within tolerance."
 }
 

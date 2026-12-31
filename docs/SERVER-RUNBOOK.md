@@ -112,7 +112,11 @@ A backup that has never been restored is a hope, not a backup.
 > The manual steps below are for investigating by hand when it reports a failure.
 > They are written for the app's database. For the other two, change the file name,
 > the service, the user and the database: `metabase-*`, `metabase_db`, `metabase`,
-> `metabase`; or `plausible-*`, `plausible_db`, `postgres`, `plausible_db`.
+> `metabase`; or `plausible-*`, `plausible_db`, `postgres`, `plausible_db`. In 2c,
+> count the tables listed for that database in the script's `CHECKS` instead.
+>
+> The script can be run again after a failure: a database that already passed is
+> reported as such, and the failed one is checked again.
 
 ```bash
 # 2a. Locate the cron + the newest dump

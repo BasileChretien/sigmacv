@@ -140,7 +140,8 @@ function world({ realAge = false, realFlock = false, recipient = MAINTAINER } = 
       runScript(join(scripts, "verify-backup.sh"), { ...env, ...extra }),
     clickhouse: (script: "backup" | "verify-backup", extra: Record<string, string> = {}) =>
       runScript(join(scripts, `clickhouse-${script}.sh`), { ...env, ...extra }),
-    inRam: () => (existsSync(ram) ? readdirSync(ram).filter((f) => f !== "lock") : []).sort(),
+    inRam: () =>
+      (existsSync(ram) ? readdirSync(ram).filter((f) => !/^lock$|\.verified$/.test(f)) : []).sort(),
     dockerCalls: () =>
       existsSync(join(bin, "docker.calls")) ? readFileSync(join(bin, "docker.calls"), "utf8") : "",
     /** An older backup, dated `days` ago. */
@@ -384,8 +385,10 @@ function restoresTheStoredFile(w: ReturnType<typeof world>) {
   // From here on, nothing on the server opens that backup.
   expect(w.inRam()).toEqual([]);
   const again = w.verify();
-  expect(again.code).toBe(1);
-  expect(again.out).toMatch(/no one-time key for .*already been verified/);
+  expect(again.out.match(/^OK: .* was already restored cleanly by an earlier run/gm)).toHaveLength(
+    3,
+  );
+  expect(again.code).toBe(0);
 }
 
 describe.skipIf(bash === null)("verify-backup.sh restores what is stored", () => {
@@ -435,6 +438,36 @@ describe.skipIf(bash === null)("verify-backup.sh restores what is stored", () =>
     expect(code).toBe(1);
     expect(out).toMatch(message);
     expect(out).toMatch(/^FAIL\[metabase\]: 1 critical table/m);
+  });
+
+  it("can be run again after one database failed, until the next dump", () => {
+    const w = world();
+    expect(w.backup().code).toBe(0);
+    expect(w.verify({ RESTORE_ERROR: "metabase_db" }).code).toBe(1);
+    const again = w.verify();
+    expect(again.out).toMatch(/^OK: .*metabase-.* restores cleanly/m);
+    expect(again.code).toBe(0);
+    expect(w.backup().code).toBe(0);
+    expect(readdirSync(w.ram).filter((f) => f.endsWith(".verified"))).toEqual([]);
+  });
+
+  it("fails without the key of a dump that no run has passed", () => {
+    const w = world();
+    expect(w.backup().code).toBe(0);
+    rmSync(join(w.ram, w.inRam()[0]!));
+    const { code, out } = w.verify();
+    expect(code).toBe(1);
+    expect(out).toMatch(/^FAIL\[metabase\]: no one-time key/m);
+  });
+
+  it("allows a row or two added since the dump, not an emptied table", () => {
+    const count = (n: number) => `restore_test -c SELECT count(*) FROM "report_dashboard";=${n}`;
+    const w = world();
+    expect(w.backup().code).toBe(0);
+    const emptied = w.verify({ COUNTS_AS: count(0) }); // of 7
+    expect(emptied.out).toMatch(/report_dashboard: restored count is under 90%/);
+    expect(emptied.code).toBe(1);
+    expect(w.verify({ COUNTS_AS: count(5) }).code).toBe(0);
   });
 
   it("fails on a stored file that was damaged after the dump", () => {
