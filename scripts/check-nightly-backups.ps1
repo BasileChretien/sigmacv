@@ -14,7 +14,7 @@
       clickhouse) -- per stream, so one silently stopping is visible rather than
       hidden behind the other three
     * every dump the server holds is encrypted
-    * the Postgres verifier logged OK that day
+    * the Postgres verifier logged OK that day for EACH of its three databases
     * the ClickHouse verifier logged OK that day
 
 .PARAMETER WaitUntilUtc
@@ -134,14 +134,16 @@ if ($plain.Count -gt 0) {
   Bad "  DUMP   PLAIN   $($plain.Count) unencrypted dump(s) on the server, first: $($plain[0])"
 }
 
-# --- 2. Both verifiers logged a pass that day ---------------------------------
+# --- 2. The verifiers logged a pass that day for each database ----------------
 # Anchored on the run header's date, then the OK line that follows it: an OK from
 # a previous day must not be read as today's.
 $verify = Invoke-Remote "grep -E 'backup verification|^OK: |^FAIL' $VerifyLog | tail -40"
 if ($null -ne $verify) {
   $joined = ($verify -join "`n")
   foreach ($v in @(
-      @{ Name = "postgres"; Header = "=== SigmaCV backup verification - $iso" },
+      @{ Name = "sigmacv"; Header = "=== SigmaCV backup verification - $iso" },
+      @{ Name = "metabase"; Header = "=== SigmaCV backup verification - $iso" },
+      @{ Name = "plausible"; Header = "=== SigmaCV backup verification - $iso" },
       @{ Name = "clickhouse"; Header = "=== SigmaCV ClickHouse backup verification - $iso" })) {
     # The log uses an em dash; match loosely on the distinctive parts instead.
     $pattern = ($v.Header -replace '^=== ', '') -replace ' - .*$', ''
@@ -159,7 +161,8 @@ if ($null -ne $verify) {
     $tail = $joined.Substring($idx)
     $nextHeader = $tail.IndexOf("`n=== ")
     if ($nextHeader -ge 0) { $tail = $tail.Substring(0, $nextHeader) }
-    if ($tail -match "(?m)^OK: ") {
+    # The Postgres run logs one OK line per database, so the line must name this one.
+    if ($tail -match "(?m)^OK: \S*/$($v.Name)-") {
       Say "  VERIFY OK      $($v.Name.PadRight(11)) $iso"
     } else {
       Bad "  VERIFY FAILED  $($v.Name.PadRight(11)) ran on $iso but did not log OK"
@@ -194,5 +197,5 @@ if ($script:Failed) {
   Say "=== PROBLEMS FOUND - see the lines above ==="
   exit 1
 }
-Say "OK: all $($Prefixes.Count) dumps present for $iso, both verifiers passed."
+Say "OK: all $($Prefixes.Count) dumps present for $iso, all restore checks passed."
 exit 0

@@ -40,7 +40,7 @@ export PATH="${BACKUP_PATH:-/usr/local/bin:/usr/bin:/bin}"
 REPO_DIR="${REPO_DIR:-/root/sigmacv}"
 BACKUP_DIR="${BACKUP_DIR:-/root/sigmacv-backups}"
 # The databases whose newest dump verify-backup.sh restores later the same night.
-VERIFIED_PREFIXES="${VERIFIED_PREFIXES:-sigmacv}"
+VERIFIED_PREFIXES="${VERIFIED_PREFIXES:-sigmacv metabase plausible}"
 
 # One line per database: service | filename-prefix | user | db | min-bytes
 #

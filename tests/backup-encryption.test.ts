@@ -30,6 +30,7 @@ import { bash, bashFinds, runScript } from "./helpers/bashScript";
  */
 const scripts = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts");
 const MAINTAINER = `age1${"q".repeat(58)}`;
+const KEYS = ["metabase", "plausible", "sigmacv"].map((db) => `${db}-T.sql.gz.age.key`);
 const DUMP_SQL = "CREATE TABLE t (id int);\n".repeat(400);
 
 /** A path as bash writes it: `C:\a` is `/c/a` to Git Bash, in PATH above all. */
@@ -71,9 +72,16 @@ case "$*" in
   *"SHOW CREATE"*) echo "CREATE TABLE plausible_events_db.events" ;;
   *"SELECT * FROM"*) cat "$here/dump.sql" ;;
   *"count() FROM system.tables"*) echo 1 ;;
-  *"count("*) echo 7 ;;
+  *"count("*)
+    # COUNTS_AS: "<text in the call>=<answer>", for one count that differs; an empty answer is a missing table.
+    case "$*" in
+      *"\${COUNTS_AS%%=*}"*) [ -z "\${COUNTS_AS:-}" ] || { [ -n "\${COUNTS_AS##*=}" ] || exit 1; echo "\${COUNTS_AS##*=}"; exit; } ;;
+    esac
+    echo 7 ;;
   *"-c "*) echo "$*" >>"$here/docker.calls" ;;
-  *psql*) cat >"$here/restored.sql" ;;
+  *psql*)
+    cat >"$here/restored-$4.sql"
+    [ "\${RESTORE_ERROR:-}" != "$4" ] || echo "ERROR:  type citext does not exist" ;;
 esac
 `;
 
@@ -112,7 +120,8 @@ function world({ realAge = false, realFlock = false, recipient = MAINTAINER } = 
     BACKUP_RUN_DIR: posix(ram),
     BACKUP_RECIPIENT_FILE: posix(recipientFile),
     BACKUP_PATH: `${posix(bin)}${agePath}:/usr/local/bin:/usr/bin:/bin`,
-    DUMPS: "postgres|sigmacv|||50\nmetabase_db|metabase|metabase|metabase|50",
+    DUMPS:
+      "postgres|sigmacv|||50\nmetabase_db|metabase|metabase|metabase|50\nplausible_db|plausible|postgres|plausible_db|50",
     MIN_SIZE_BYTES: "50",
   };
   const stored = (pattern: RegExp) =>
@@ -154,18 +163,18 @@ describe.skipIf(bash === null)("pg-backup.sh stores encrypted backups only", () 
   it("writes an encrypted file and the dump's own hash, and no plain dump anywhere", () => {
     const w = world();
     const { code, out } = w.backup();
-    expect(out).toMatch(/summary: 2 database\(s\) backed up, 0 failed/);
+    expect(out).toMatch(/summary: 3 database\(s\) backed up, 0 failed/);
     expect(code).toBe(0);
     expect(w.stored(/./).map((f) => f.replace(/\d{8}-\d{6}/, "T"))).toEqual([
       "metabase-T.sql.gz.age",
       "metabase-T.sql.gz.sha256",
+      "plausible-T.sql.gz.age",
+      "plausible-T.sql.gz.sha256",
       "sigmacv-T.sql.gz.age",
       "sigmacv-T.sql.gz.sha256",
     ]);
-    // Only the database that is verified later keeps its one-time key.
-    expect(w.inRam().map((f) => f.replace(/\d{8}-\d{6}/, "T"))).toEqual([
-      "sigmacv-T.sql.gz.age.key",
-    ]);
+    // Every one is restored later the same night, so every one keeps its one-time key.
+    expect(w.inRam().map((f) => f.replace(/\d{8}-\d{6}/, "T"))).toEqual(KEYS);
     const file = readFileSync(join(w.backups, w.stored(/^sigmacv.*age$/)[0]!));
     const dump = file.subarray(file.indexOf("---\n") + 4);
     expect(gunzipSync(dump).toString()).toBe(DUMP_SQL);
@@ -225,20 +234,24 @@ describe.skipIf(bash === null)("pg-backup.sh stores encrypted backups only", () 
     expect(Math.abs(statSync(`${old}.age`).mtimeMs - dated)).toBeLessThan(2000);
     expect(w.stored(/\.gz$/)).toEqual([]);
     // The key that stays is the new dump's, not the old one's.
-    expect(w.inRam()).toHaveLength(1);
-    expect(w.inRam()[0]).not.toContain("20261220");
+    expect(w.inRam()).toHaveLength(3);
+    expect(w.inRam().join()).not.toContain("20261220");
   });
 
   it("deletes backups past 11 days, of a database whose new dump is good only", () => {
     const w = world();
-    for (const db of ["sigmacv", "metabase"]) {
+    for (const db of ["sigmacv", "metabase", "plausible"]) {
       w.older(`${db}-a.sql.gz.age`, 11);
       w.older(`${db}-a.sql.gz.sha256`, 11);
       w.older(`${db}-a.sql.gz.age.partial`, 11); // a run that was cut off
       w.older(`${db}-b.sql.gz.age`, 10);
     }
     expect(w.backup().code).toBe(0);
-    expect(w.stored(/-[ab]\./)).toEqual(["metabase-b.sql.gz.age", "sigmacv-b.sql.gz.age"]);
+    expect(w.stored(/-[ab]\./)).toEqual([
+      "metabase-b.sql.gz.age",
+      "plausible-b.sql.gz.age",
+      "sigmacv-b.sql.gz.age",
+    ]);
 
     const failing = world();
     failing.older("sigmacv-a.sql.gz.age", 40);
@@ -271,7 +284,7 @@ describe.skipIf(bash === null)("one run at a time, nothing left in the clear", (
     refusesEveryRun(w, { FLOCK_BUSY: "1" });
     expect(w.stored(/./)).toEqual(before);
     expect(w.dockerCalls()).toBe("");
-    expect(w.inRam()).toHaveLength(1); // the key the other run may be using
+    expect(w.inRam()).toHaveLength(3); // the keys the other run may be using
   });
 
   // Linux only (CI, the server): Git Bash has no flock.
@@ -318,8 +331,9 @@ describe.skipIf(bash === null)("one run at a time, nothing left in the clear", (
     expect(w.backup().code).toBe(0);
     expect(w.inRam().map((f) => f.replace(/\d{8}-\d{6}/, "T"))).toEqual([
       "clickhouse-1.tar.gz.age.key",
+      KEYS[0],
       "not-ours.txt",
-      "sigmacv-T.sql.gz.age.key",
+      ...KEYS.slice(1),
     ]);
   });
 });
@@ -352,12 +366,21 @@ describe.skipIf(bash === null)("the analytics backup (ClickHouse)", () => {
   });
 });
 
+const SERVICES = [
+  ["postgres", "sigmacv"],
+  ["metabase_db", "metabase"],
+  ["plausible_db", "plausible"],
+] as const;
+
 function restoresTheStoredFile(w: ReturnType<typeof world>) {
   expect(w.backup().code).toBe(0);
   const { code, out } = w.verify();
-  expect(out).toMatch(/^OK: .*sigmacv-.*\.sql\.gz\.age restores cleanly/m);
+  for (const [service, db] of SERVICES) {
+    expect(out).toMatch(new RegExp(`^OK: .*/${db}-.*\\.sql\\.gz\\.age restores cleanly`, "m"));
+    // Each into its own container.
+    expect(readFileSync(join(w.bin, `restored-${service}.sql`), "utf8")).toBe(DUMP_SQL);
+  }
   expect(code).toBe(0);
-  expect(readFileSync(join(w.bin, "restored.sql"), "utf8")).toBe(DUMP_SQL);
   // From here on, nothing on the server opens that backup.
   expect(w.inRam()).toEqual([]);
   const again = w.verify();
@@ -368,6 +391,50 @@ function restoresTheStoredFile(w: ReturnType<typeof world>) {
 describe.skipIf(bash === null)("verify-backup.sh restores what is stored", () => {
   it("restores the encrypted file, then drops its one-time key", () => {
     restoresTheStoredFile(world());
+  });
+
+  it.each(SERVICES)(
+    "a dump in %s that does not restore fails, and the others are still checked",
+    (service, db) => {
+      const w = world();
+      expect(w.backup().code).toBe(0);
+      const { code, out } = w.verify({ RESTORE_ERROR: service });
+      expect(code).toBe(1);
+      expect(out).toMatch(new RegExp(`^FAIL\\[${db}\\]: restore produced 1 ERROR`, "m"));
+      expect(out.match(/^OK: /gm)).toHaveLength(2);
+      // Its key stays, to look at the failed file with; the others' are gone.
+      expect(w.inRam()).toHaveLength(1);
+      expect(w.inRam()[0]).toMatch(new RegExp(`^${db}-`));
+      // No copy of the data is left in any of the three.
+      for (const [s] of SERVICES) {
+        const calls = w
+          .dockerCalls()
+          .split("\n")
+          .filter((c) => c.includes(` ${s} `));
+        expect(calls.at(-1)).toContain('DROP DATABASE IF EXISTS "restore_test"');
+      }
+    },
+  );
+
+  it.each([
+    [
+      "is missing from the copy",
+      'restore_test -c SELECT count(*) FROM "report_card";=',
+      /report_card: MISSING/,
+    ],
+    ["lost its rows", 'restore_test -c SELECT count(*) FROM "report_card";=1', /under 90% of live/],
+    [
+      "cannot be counted live",
+      'metabase -c SELECT count(*) FROM "report_card";=',
+      /report_card: could not count/,
+    ],
+  ])("fails when a table that matters %s", (_, counts, message) => {
+    const w = world();
+    expect(w.backup().code).toBe(0);
+    const { code, out } = w.verify({ COUNTS_AS: counts });
+    expect(code).toBe(1);
+    expect(out).toMatch(message);
+    expect(out).toMatch(/^FAIL\[metabase\]: 1 critical table/m);
   });
 
   it("fails on a stored file that was damaged after the dump", () => {
