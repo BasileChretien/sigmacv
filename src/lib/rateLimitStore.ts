@@ -16,7 +16,7 @@
  */
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/log";
-import { rateLimit, type RateLimitResult } from "@/lib/rateLimit";
+import { pruneExpired, rateLimit, type RateLimitResult } from "@/lib/rateLimit";
 
 /** Persistent fixed-window limiter. A single atomic `INSERT … ON CONFLICT DO
  *  UPDATE` so concurrent requests for the same key can't both slip past the cap.
@@ -80,7 +80,24 @@ export async function enforceRateLimit(
   } catch (err) {
     // Don't fail open: degrade to the in-memory limiter so the route stays
     // throttled (conservatively) during a DB blip instead of becoming unbounded.
-    logger.warn("ratelimit.persist_failed_degraded", { key, err });
+    // Only the limit's name: the rest of the key can be a visitor's IP address, an account
+    // id, or part of a token from an email link.
+    logger.warn("ratelimit.persist_failed_degraded", { limit: key.split(":", 1)[0], err });
     return rateLimit(key, max, windowMs, now);
+  }
+}
+
+/** Delete the counters whose window is over, in Postgres and in memory (the resync cron
+ *  tick). They decide nothing any
+ *  more, and a public page's is keyed by the visitor's IP address, which the privacy notice says is
+ *  erased within a few hours. Fail-soft; returns how many rows went, or 0. */
+export async function purgeExpiredRateLimits(now: Date): Promise<number> {
+  pruneExpired(now.getTime());
+  try {
+    const { count } = await prisma.rateLimitWindow.deleteMany({ where: { resetAt: { lt: now } } });
+    return count;
+  } catch (err) {
+    logger.warn("ratelimit.purge_failed", { err });
+    return 0;
   }
 }

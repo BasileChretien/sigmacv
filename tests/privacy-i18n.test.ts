@@ -276,3 +276,17 @@ describe("letting other websites show a section", () => {
     expect(privacyStrings("en-US").sharing).toContain("off by default, and separate from");
   });
 });
+
+describe("visitors' IP addresses", () => {
+  it("are disclosed in every locale, with the basis and how long the counters are kept", () => {
+    for (const loc of SUPPORTED_LOCALES) {
+      const { security } = privacyStrings(loc);
+      expect(security, loc).toMatch(/\bIP\b/);
+      expect(security, loc).toContain("Art. 6(1)(f)");
+      expect(security, loc).toMatch(/14/);
+    }
+    // The public pages count by address for signed-in visitors too.
+    expect(privacyStrings("en-US").security).toContain("whether or not you are signed in");
+    expect(privacyStrings("en-US").security).toContain("within a few hours");
+  });
+});

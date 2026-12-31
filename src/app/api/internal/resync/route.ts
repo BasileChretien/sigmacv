@@ -9,7 +9,7 @@ import {
   refreshInstitutionProfiles,
   type RefreshInstitutionProfilesSummary,
 } from "@/lib/openalex/institutionRefresh";
-import { enforceRateLimit } from "@/lib/rateLimitStore";
+import { enforceRateLimit, purgeExpiredRateLimits } from "@/lib/rateLimitStore";
 import { isAuthorizedInternalRequest } from "@/lib/security/internalAuth";
 
 export const runtime = "nodejs";
@@ -78,6 +78,9 @@ export async function POST(req: Request) {
     );
   }
 
+  // Before the scan, which can take a while: counters past their window (fail-soft).
+  const rateLimitsPurged = await purgeExpiredRateLimits(new Date());
+
   // Piggy-backed on the same cron tick: retry the snapshot-DOI withdrawals
   // that failed at account-deletion time (see cv/doiWithdrawals.ts). Runs even
   // when the resync throws — the retry must not depend on it — and never throws
@@ -97,6 +100,7 @@ export async function POST(req: Request) {
       institutionProfiles,
       oaiDeletionsPurged,
       lateAnswersPurged,
+      rateLimitsPurged,
     });
   } catch (err) {
     logger.error("api.internal_resync_failed", { err });
