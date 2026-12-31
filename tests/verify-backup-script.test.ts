@@ -23,6 +23,9 @@ import { bash, runScript, stubCalls, stubCommand } from "./helpers/bashScript";
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const script = join(repoRoot, "scripts", "verify-backup.sh");
 
+/** The app's line of the script's own table: these guards are the same for all three. */
+const APP_CHECK = "postgres|sigmacv|sigmacv|sigmacv|User Cv|Account";
+
 const dirs: string[] = [];
 function backupDir(): string {
   const d = mkdtempSync(join(tmpdir(), "sigmacv-bak-"));
@@ -40,6 +43,7 @@ function run(env: Record<string, string>): { code: number; out: string; dockerCa
   writeFileSync(join(stubDir, "flock"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const result = runScript(script, {
     BACKUP_RUN_DIR: join(stubDir, "ram"),
+    CHECKS: APP_CHECK,
     ...env,
     ...stubCommand(stubDir, "docker"),
   });
@@ -66,7 +70,6 @@ describe.skipIf(bash === null)("verify-backup.sh guards", () => {
     const dir = backupDir();
     const { code, out, dockerCalls } = run({
       BACKUP_DIR: dir,
-      PG_DB: "sigmacv",
       SCRATCH_DB: "sigmacv",
     });
     expect(code).toBe(1);
@@ -126,7 +129,7 @@ describe.skipIf(bash === null)("verify-backup.sh guards", () => {
     const { out } = run({
       BACKUP_DIR: dir,
       BACKUP_RUN_DIR: ram,
-      PG_SERVICE: "definitely-not-a-service",
+      CHECKS: APP_CHECK.replace("postgres|", "definitely-not-a-service|"),
     });
     // Age/size all pass, so it proceeds to the restore and only then fails, on
     // the stand-in docker — which is exactly how far this test can reach.

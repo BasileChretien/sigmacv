@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Prove that the newest ClickHouse backup actually restores.
 #
-# Counterpart to scripts/verify-backup.sh, which does the same for the app's
-# Postgres dump. "The dump cron ran" is not evidence: an artefact can be truncated,
+# Counterpart to scripts/verify-backup.sh, which does the same for the
+# three Postgres dumps. "The dump cron ran" is not evidence: an artefact can be truncated,
 # ordered so it cannot be applied, or missing the tables that matter. The only
 # proof is restoring it.
 #

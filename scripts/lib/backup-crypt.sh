@@ -108,7 +108,8 @@ encrypt_dump() { # <plain-file> <out-dir> <prefix> <keep-key|drop-key>
   partial="$out.partial"
   key="$(crypt_key_path "$out")"
 
-  rm -f "${BACKUP_RUN_DIR:?}/${prefix:?}"-*.key
+  # .verified: verify-backup.sh's note that the older dump passed.
+  rm -f "${BACKUP_RUN_DIR:?}/${prefix:?}"-*.key "${BACKUP_RUN_DIR:?}/${prefix:?}"-*.verified
   if ! age-keygen -o "$key" 2>/dev/null || ! once="$(age-keygen -y "$key")" ||
     ! age -R "$BACKUP_RECIPIENT_FILE" -r "$once" -o "$partial" "$plain"; then
     rm -f "${partial:?}" "${key:?}"

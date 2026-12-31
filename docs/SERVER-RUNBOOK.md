@@ -86,11 +86,12 @@ docker compose up -d plausible   # RECREATE (a plain restart keeps the old URL)
 A backup that has never been restored is a hope, not a backup.
 
 > **Automated:** `scripts/verify-backup.sh` performs everything in this section
-> unattended — newest dump, age, size (absolute and against the previous dump,
+> unattended, for each of the three Postgres databases (the app, Metabase,
+> Plausible) — newest dump, age, size (absolute and against the previous dump,
 > which is what catches a pg_dump that errored halfway and still wrote a valid
 > gzip), a real restore into a throwaway database, and a row-count comparison
-> against live. It only ever reads the live database, always drops the scratch
-> copy, and exits non-zero on any failure.
+> against live. It only ever reads the live databases, always drops the scratch
+> copy, and exits non-zero if any of them fails; the others are still checked.
 >
 > Install it on the server:
 >
@@ -104,10 +105,18 @@ A backup that has never been restored is a hope, not a backup.
 > Set `HEARTBEAT_URL` to a healthchecks.io (or UptimeRobot heartbeat) URL and it
 > pings **only on success**, so both a failed check and a check that stopped
 > running alert you — a verifier that quietly dies is the same risk as a backup
-> that quietly dies. Tunables: `BACKUP_DIR`, `BACKUP_GLOB`, `MAX_AGE_HOURS`,
-> `MIN_SIZE_RATIO`, `PG_SERVICE`, `PG_USER`, `PG_DB`, `SCRATCH_DB`.
+> that quietly dies. Tunables: `BACKUP_DIR`, `MAX_AGE_HOURS`, `MIN_SIZE_RATIO`,
+> `SCRATCH_DB`, and `CHECKS`, the list of databases and of the tables that must
+> come back.
 >
 > The manual steps below are for investigating by hand when it reports a failure.
+> They are written for the app's database. For the other two, change the file name,
+> the service, the user and the database: `metabase-*`, `metabase_db`, `metabase`,
+> `metabase`; or `plausible-*`, `plausible_db`, `postgres`, `plausible_db`. In 2c,
+> count the tables listed for that database in the script's `CHECKS` instead.
+>
+> The script can be run again the same day: a database that already passed is
+> reported as such, and the failed one is checked again.
 
 ```bash
 # 2a. Locate the cron + the newest dump
@@ -236,10 +245,11 @@ Two things worth knowing:
   sites, users and settings. Treat the traffic history as expendable until a ClickHouse
   backup exists.
 
-Only the **app** dump gets the full restore-verification in §2 above
-(`scripts/verify-backup.sh`, anchored to `sigmacv-*.sql.gz.age`): it restores into the
-`postgres` service and compares the `User`/`Cv` tables, so it is app-specific by
-construction. The other two get the gzip, size and decryption checks at dump time.
+All three get the full restore check in §2 above (`scripts/verify-backup.sh`), each in
+its own container, against the tables nothing else can recreate: `User`/`Cv` for the app;
+questions, dashboards, collections and users for Metabase; sites, users and goals for
+Plausible. If an upgrade of Metabase or Plausible renames one of those tables, the check
+reports it as missing: correct the name in the script's `CHECKS`.
 
 ### 2b. ClickHouse — Plausible's analytics events (`scripts/clickhouse-backup.sh`)
 
@@ -315,9 +325,11 @@ pwsh -File scripts\check-nightly-backups.ps1 -RemoteHost root@sigmacv.org
   DUMP   OK      metabase    metabase-20260903-033001.sql.gz.age
   DUMP   OK      plausible   plausible-20260903-033001.sql.gz.age
   DUMP   OK      clickhouse  clickhouse-20260903-034001.tar.gz.age
-  VERIFY OK      postgres    2026-09-03
+  VERIFY OK      sigmacv     2026-09-03
+  VERIFY OK      metabase    2026-09-03
+  VERIFY OK      plausible   2026-09-03
   VERIFY OK      clickhouse  2026-09-03
-OK: all 4 dumps present for 2026-09-03, both verifiers passed.
+OK: all 4 dumps present for 2026-09-03, all restore checks passed.
 ```
 
 Each stream is reported **separately** — one silently stopping must not hide behind
