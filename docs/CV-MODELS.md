@@ -39,9 +39,10 @@ those rules with each call. This note says how to read one and how to record it.
    is a rule the funder states.
 
 The editor prints "Checked against _documents_ on _date_" under a model with a
-record, and from `recheckBy` on adds that the funder may have changed its rules
-since. A model without a record prints nothing: it has not been read against a
-funder document, and the line never claims otherwise.
+record, one sentence for each day documents were read, and from a document's
+`recheckBy` on adds that the funder may have changed its rules since. A model
+without a record prints nothing: it has not been read against a funder
+document, and the line never claims otherwise.
 
 ## The monthly check
 
@@ -58,7 +59,9 @@ a different field:
   is gone (a 4xx such as 404). A redirect is not judged: a file moved to
   `www.` or a CDN redirects too, and the due date catches a withdrawn one. Find
   where the funder moved it: a withdrawn document usually means a new edition,
-  so read that one. Then update `url` or `listedOn`, and `lastVerified`.
+  so read that one, then update `url` and `lastVerified`. When only the listing
+  page moved and still links the same document, update `listedOn` alone:
+  `lastVerified` is the day the document was read, and it was not read again.
 - **`unlisted`** (fails): the listing page answers but no longer links to the
   document, so a revised version or a new edition has probably replaced it
   there. Read the version the page now links to, update the model if it
@@ -91,7 +94,8 @@ due date is what catches it.
 - **`fondation-arc`** — A PDF CV with no prescribed structure, an optional
   short CV (5,000 or 3,000 characters), and up to ten peer-reviewed
   publications entered by PMID, from the last five years for projects. No
-  position on metrics.
+  position on metrics. The 2027 post-doctoral notice, read on 2027-01-02, asks
+  for the same CV; it only stops accepting submitted articles in the list.
 - **`atip-avenir`** — A CV template in English with the headings Cursus,
   Professional experience, Grant, Teaching and supervision experience (sub-items
   "University teaching responsibilities" and "Supervision"), Awards and

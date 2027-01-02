@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CV_MODELS } from "@/lib/canonical/cvModels";
 import {
   cvModelSourceDueOn,
-  cvModelSourceNote,
+  cvModelReadings,
   cvModelSources,
   isCvModelSourceDue,
   verifiedCvModelSources,
@@ -91,26 +91,38 @@ describe("cvModelSourceDueOn / isCvModelSourceDue", () => {
   });
 });
 
-describe("cvModelSourceNote", () => {
-  it("is undefined for a model never read against a document", () => {
-    expect(cvModelSourceNote("nih", new Date("2026-10-16T00:00:00Z"))).toBeUndefined();
+describe("cvModelReadings", () => {
+  const source = (document: string, lastVerified: string, recheckBy: string): CvModelSource => ({
+    document,
+    url: `https://funder.example/${document}`,
+    lastVerified,
+    recheckBy,
+  });
+  const a = source("a", "2026-10-16", "2027-07-01");
+  const b = source("b", "2027-01-02", "2027-12-15");
+  const c = source("c", "2026-10-16", "2027-09-01");
+
+  it("is empty for a model never read against a document", () => {
+    expect(cvModelReadings(cvModelSources("nih"), new Date("2026-10-16T00:00:00Z"))).toEqual([]);
   });
 
-  it("lists the model's documents with the earliest reading, not yet due", () => {
-    const note = cvModelSourceNote("anr", new Date("2026-10-16T12:00:00Z"));
-    expect(note?.documents.map((d) => d.document)).toEqual(
-      cvModelSources("anr").map((d) => d.document),
-    );
-    const earliest = cvModelSources("anr")
-      .map((d) => d.lastVerified)
-      .sort()[0];
-    expect(note?.lastVerified).toBe(earliest);
-    expect(note?.due).toBe(false);
+  it("groups documents by the day they were read, in the table's order", () => {
+    expect(cvModelReadings([a, b, c], new Date("2027-01-03T12:00:00Z"))).toEqual([
+      {
+        lastVerified: "2026-10-16",
+        documents: [
+          { document: "a", url: a.url },
+          { document: "c", url: c.url },
+        ],
+        due: false,
+      },
+      { lastVerified: "2027-01-02", documents: [{ document: "b", url: b.url }], due: false },
+    ]);
   });
 
-  it("is due once any of its readings is", () => {
-    const due = cvModelSourceDueOn(cvModelSources("anr")[0]!);
-    expect(cvModelSourceNote("anr", new Date(`${due}T00:00:00Z`))?.due).toBe(true);
+  it("marks a reading due once any of its documents is, and no other reading", () => {
+    const readings = cvModelReadings([a, b, c], new Date("2027-07-01T00:00:00Z"));
+    expect(readings.map((r) => r.due)).toEqual([true, false]);
   });
 });
 

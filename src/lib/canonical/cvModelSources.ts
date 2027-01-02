@@ -53,7 +53,7 @@ const CV_MODEL_SOURCES: Partial<Record<CvModelId, readonly CvModelSource[]>> = {
       document: "AAPG 2027 — CV completion guide (v1.0)",
       url: "https://anr.fr/fileadmin/aap/2027/anr-aapg-2027-completion-CV-V1.0-en.pdf",
       listedOn:
-        "https://anr.fr/en/call-for-proposals-details/call/aapg-2027-generic-call-for-proposals-1/",
+        "https://anr.fr/en/call-for-proposals-details/call/aapg-2027-generic-call-for-proposals/",
       lastVerified: "2026-10-16",
       recheckBy: "2027-07-15",
     },
@@ -61,7 +61,7 @@ const CV_MODEL_SOURCES: Partial<Record<CvModelId, readonly CvModelSource[]>> = {
       document: "Guide de l'AAPG 2027 (v1.0)",
       url: "https://anr.fr/fileadmin/aap/2027/anr-aapg-2027-guide-v1.0.pdf",
       listedOn:
-        "https://anr.fr/en/call-for-proposals-details/call/aapg-2027-generic-call-for-proposals-1/",
+        "https://anr.fr/en/call-for-proposals-details/call/aapg-2027-generic-call-for-proposals/",
       lastVerified: "2026-10-16",
       recheckBy: "2027-07-15",
     },
@@ -80,7 +80,8 @@ const CV_MODEL_SOURCES: Partial<Record<CvModelId, readonly CvModelSource[]>> = {
       lastVerified: "2026-10-16",
     },
   ],
-  // Fondation ARC publishes its calls' notices in June.
+  // Fondation ARC publishes its notices in June; the post-doctoral call, which has two
+  // sessions a year, gets another in December for the spring one.
   "fondation-arc": [
     {
       document: "Projets Fondation ARC 2026 — notice",
@@ -90,10 +91,10 @@ const CV_MODEL_SOURCES: Partial<Record<CvModelId, readonly CvModelSource[]>> = {
       recheckBy: "2027-07-01",
     },
     {
-      document: "Post-doctorants en France 2026 — notice",
-      url: "https://www.fondation-arc.org/wp-content/uploads/2026/06/notice-aap-pdf-a2026_fr.pdf",
+      document: "Post-doctorants en France 2027 — notice",
+      url: "https://www.fondation-arc.org/wp-content/uploads/2026/12/notice-aap-pdf-p2027_fr.pdf",
       listedOn: "https://www.fondation-arc.org/appels-a-projets/post-doctorants-en-france/",
-      lastVerified: "2026-10-16",
+      lastVerified: "2027-01-02",
       recheckBy: "2027-07-01",
     },
   ],
@@ -124,25 +125,32 @@ export function cvModelSources(id: string): readonly CvModelSource[] {
   return SOURCES_BY_ID.get(id) ?? [];
 }
 
-/** What the editor prints under a model's description. */
-export interface CvModelSourceNote {
+/** The documents of one model that were read on the same day. */
+export interface CvModelReading {
   documents: ReadonlyArray<Pick<CvModelSource, "document" | "url">>;
-  /** The earliest day its documents were read (YYYY-MM-DD). */
+  /** The day they were read (YYYY-MM-DD). */
   lastVerified: string;
-  /** Whether any of those readings is due again at the time asked. */
+  /** Whether any of them is due to be read again at the time asked. */
   due: boolean;
 }
 
-/** The note for model `id` at `now`; undefined for a model never read against a document. */
-export function cvModelSourceNote(id: string, now: Date): CvModelSourceNote | undefined {
-  const sources = cvModelSources(id);
-  if (sources.length === 0) return undefined;
-  const earliest = Math.min(...sources.map((s) => Date.parse(`${s.lastVerified}T00:00:00Z`)));
-  return {
-    documents: sources.map(({ document, url }) => ({ document, url })),
-    lastVerified: new Date(earliest).toISOString().slice(0, 10),
-    due: sources.some((s) => isCvModelSourceDue(s, now)),
-  };
+/**
+ * `sources` grouped by reading day, in their order: a funder replaces its
+ * documents one at a time, and none may be shown with the day another was read.
+ */
+export function cvModelReadings(
+  sources: readonly CvModelSource[],
+  now: Date,
+): readonly CvModelReading[] {
+  const days = [...new Set(sources.map((s) => s.lastVerified))];
+  return days.map((lastVerified) => {
+    const read = sources.filter((s) => s.lastVerified === lastVerified);
+    return {
+      lastVerified,
+      documents: read.map(({ document, url }) => ({ document, url })),
+      due: read.some((s) => isCvModelSourceDue(s, now)),
+    };
+  });
 }
 
 /** Every model that has been read against a funder document, with its documents. */
