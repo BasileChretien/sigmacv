@@ -137,6 +137,10 @@ describe("CV-model catalog", () => {
       expect(CV_MODELS.some((m) => m.id === "frm-arc")).toBe(false);
       expect(model("frm").description).toContain("Synto");
       expect(model("fondation-arc").description).toContain("prescribes no structure");
+      // The calls its two recorded notices are for.
+      expect(model("fondation-arc").description).toContain(
+        "Projets Fondation ARC 2026, Post-doctorants 2027",
+      );
       // Fondation ARC states no position on metrics, so the owner's choice stands.
       expect(model("fondation-arc").display?.summaryBlockPosition).toBeUndefined();
       // "Publications ... dans les revues à comité de lecture", 1 to 10.

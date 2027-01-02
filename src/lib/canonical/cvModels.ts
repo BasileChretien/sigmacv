@@ -363,7 +363,7 @@ const CV_MODELS_SOURCE = [
     region: "FR",
     name: "Fondation ARC (France, cancer research)",
     description:
-      "PDF CV for the Fondation ARC application platform (Projets Fondation ARC 2026, Post-doctorants 2026), which prescribes no structure: career, funding and distinctions, then up to ten peer-reviewed publications, most recent first; for projects, only those of the last five years count, so check the dates. The form asks for those publications again by PMID and offers an optional short CV.",
+      "PDF CV for the Fondation ARC application platform (Projets Fondation ARC 2026, Post-doctorants 2027), which prescribes no structure: career, funding and distinctions, then up to ten peer-reviewed publications, most recent first; for projects, only those of the last five years count, so check the dates. The form asks for those publications again by PMID and offers an optional short CV.",
     sections: ["positions", "education", "grants", "awards", "supervision", "publications"],
     display: { ...TR10, pageFormat: "a4" },
   },

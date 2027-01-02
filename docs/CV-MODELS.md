@@ -91,7 +91,8 @@ due date is what catches it.
 - **`fondation-arc`** — A PDF CV with no prescribed structure, an optional
   short CV (5,000 or 3,000 characters), and up to ten peer-reviewed
   publications entered by PMID, from the last five years for projects. No
-  position on metrics.
+  position on metrics. The 2027 post-doctoral notice, read on 2027-01-02, asks
+  for the same CV; it only stops accepting submitted articles in the list.
 - **`atip-avenir`** — A CV template in English with the headings Cursus,
   Professional experience, Grant, Teaching and supervision experience (sub-items
   "University teaching responsibilities" and "Supervision"), Awards and
