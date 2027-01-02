@@ -42,6 +42,21 @@ describe("CvModelSourceLine", () => {
     );
   });
 
+  it("gives each document the day it was read, when they were read on different days", () => {
+    vi.useFakeTimers({ now: new Date("2027-01-03T09:00:00Z") });
+    render(
+      <CvModelSourceLine modelId="fondation-arc" locale="en-US" strings={editorUi("en-US")} />,
+    );
+    const [projects, postdocs] = cvModelSources("fondation-arc");
+    expect(screen.getByText(/Checked against/).textContent).toBe(
+      `Checked against ${projects!.document} on October 16, 2026. ` +
+        `Checked against ${postdocs!.document} on January 2, 2027.`,
+    );
+    expect(screen.getByRole("link", { name: postdocs!.document }).getAttribute("href")).toBe(
+      postdocs!.url,
+    );
+  });
+
   it("says the funder may have changed its rules once the reading is due", () => {
     vi.useFakeTimers({
       now: new Date(`${cvModelSourceDueOn(cvModelSources("anr")[0]!)}T08:00:00Z`),

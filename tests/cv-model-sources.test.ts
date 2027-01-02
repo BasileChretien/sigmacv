@@ -96,16 +96,22 @@ describe("cvModelSourceNote", () => {
     expect(cvModelSourceNote("nih", new Date("2026-10-16T00:00:00Z"))).toBeUndefined();
   });
 
-  it("lists the model's documents with the earliest reading, not yet due", () => {
+  it("lists the documents read on one day as one reading, not yet due", () => {
     const note = cvModelSourceNote("anr", new Date("2026-10-16T12:00:00Z"));
-    expect(note?.documents.map((d) => d.document)).toEqual(
-      cvModelSources("anr").map((d) => d.document),
-    );
-    const earliest = cvModelSources("anr")
-      .map((d) => d.lastVerified)
-      .sort()[0];
-    expect(note?.lastVerified).toBe(earliest);
+    expect(note?.readings).toEqual([
+      {
+        lastVerified: "2026-10-16",
+        documents: cvModelSources("anr").map(({ document, url }) => ({ document, url })),
+      },
+    ]);
     expect(note?.due).toBe(false);
+  });
+
+  it("keeps documents read on different days apart, each with its own day", () => {
+    const note = cvModelSourceNote("fondation-arc", new Date("2027-01-03T12:00:00Z"));
+    expect(note?.readings.map((r) => [r.lastVerified, r.documents.map((d) => d.document)])).toEqual(
+      cvModelSources("fondation-arc").map((s) => [s.lastVerified, [s.document]]),
+    );
   });
 
   it("is due once any of its readings is", () => {

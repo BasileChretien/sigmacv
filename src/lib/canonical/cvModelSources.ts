@@ -125,11 +125,20 @@ export function cvModelSources(id: string): readonly CvModelSource[] {
   return SOURCES_BY_ID.get(id) ?? [];
 }
 
+/** The documents of one model that were read on the same day. */
+export interface CvModelReading {
+  documents: ReadonlyArray<Pick<CvModelSource, "document" | "url">>;
+  /** The day they were read (YYYY-MM-DD). */
+  lastVerified: string;
+}
+
 /** What the editor prints under a model's description. */
 export interface CvModelSourceNote {
-  documents: ReadonlyArray<Pick<CvModelSource, "document" | "url">>;
-  /** The earliest day its documents were read (YYYY-MM-DD). */
-  lastVerified: string;
+  /**
+   * One per reading day, in the table's order: a funder replaces its documents
+   * one at a time, and none may be shown with the day another was read.
+   */
+  readings: readonly CvModelReading[];
   /** Whether any of those readings is due again at the time asked. */
   due: boolean;
 }
@@ -138,10 +147,14 @@ export interface CvModelSourceNote {
 export function cvModelSourceNote(id: string, now: Date): CvModelSourceNote | undefined {
   const sources = cvModelSources(id);
   if (sources.length === 0) return undefined;
-  const earliest = Math.min(...sources.map((s) => Date.parse(`${s.lastVerified}T00:00:00Z`)));
+  const days = [...new Set(sources.map((s) => s.lastVerified))];
   return {
-    documents: sources.map(({ document, url }) => ({ document, url })),
-    lastVerified: new Date(earliest).toISOString().slice(0, 10),
+    readings: days.map((lastVerified) => ({
+      lastVerified,
+      documents: sources
+        .filter((s) => s.lastVerified === lastVerified)
+        .map(({ document, url }) => ({ document, url })),
+    })),
     due: sources.some((s) => isCvModelSourceDue(s, now)),
   };
 }
