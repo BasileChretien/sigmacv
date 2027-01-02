@@ -88,8 +88,8 @@ describe("CvModelSourceLine", () => {
     [
       "both are due",
       "2027-12-15",
-      "Checked against Call A on October 16, 2026. Checked against Call B on January 2, 2027. " +
-        "The funder may have changed its rules since.",
+      "Checked against Call A on October 16, 2026. The funder may have changed its rules since. " +
+        "Checked against Call B on January 2, 2027. The funder may have changed its rules since.",
     ],
   ])("gives each document its own reading day when %s", (_case, today, text) => {
     vi.useFakeTimers({ now: new Date(`${today}T09:00:00Z`) });

@@ -67,8 +67,8 @@ export default function CvModelSourceLine({ modelId, locale, strings }: CvModelS
             locale={locale}
             template={strings.modelSourceChecked}
           />
-          {/* Once for a run of due readings, and never after one that is not due. */}
-          {reading.due && !readings[i + 1]?.due ? ` ${strings.modelSourceDue}` : null}
+          {/* After each due reading, repeated if need be: said once, it would leave the others looking current. */}
+          {reading.due ? ` ${strings.modelSourceDue}` : null}
         </Fragment>
       ))}
     </p>
