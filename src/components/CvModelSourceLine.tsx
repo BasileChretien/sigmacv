@@ -1,5 +1,9 @@
 import { Fragment } from "react";
-import { cvModelSourceNote, type CvModelReading } from "@/lib/canonical/cvModelSources";
+import {
+  cvModelReadings,
+  cvModelSources,
+  type CvModelReading,
+} from "@/lib/canonical/cvModelSources";
 import { fill } from "@/lib/i18n/fill";
 import type { EditorExtraStrings } from "@/lib/i18n/editorUi";
 
@@ -51,11 +55,11 @@ function ReadingSentence({
  * again. Nothing for a model never read against a document — no date it never had.
  */
 export default function CvModelSourceLine({ modelId, locale, strings }: CvModelSourceLineProps) {
-  const note = cvModelSourceNote(modelId, new Date());
-  if (!note) return null;
+  const readings = cvModelReadings(cvModelSources(modelId), new Date());
+  if (readings.length === 0) return null;
   return (
     <p className="muted metric-preset-note grant-presets-source">
-      {note.readings.map((reading, i) => (
+      {readings.map((reading, i) => (
         <Fragment key={reading.lastVerified}>
           {i > 0 ? " " : null}
           <ReadingSentence
@@ -63,9 +67,10 @@ export default function CvModelSourceLine({ modelId, locale, strings }: CvModelS
             locale={locale}
             template={strings.modelSourceChecked}
           />
+          {/* Once for a run of due readings, and never after one that is not due. */}
+          {reading.due && !readings[i + 1]?.due ? ` ${strings.modelSourceDue}` : null}
         </Fragment>
       ))}
-      {note.due ? ` ${strings.modelSourceDue}` : null}
     </p>
   );
 }

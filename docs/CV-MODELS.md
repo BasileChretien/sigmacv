@@ -39,9 +39,10 @@ those rules with each call. This note says how to read one and how to record it.
    is a rule the funder states.
 
 The editor prints "Checked against _documents_ on _date_" under a model with a
-record, one sentence for each day documents were read, and from `recheckBy` on adds that the funder may have changed its rules
-since. A model without a record prints nothing: it has not been read against a
-funder document, and the line never claims otherwise.
+record, one sentence for each day documents were read, and from a document's
+`recheckBy` on adds that the funder may have changed its rules since. A model
+without a record prints nothing: it has not been read against a funder
+document, and the line never claims otherwise.
 
 ## The monthly check
 

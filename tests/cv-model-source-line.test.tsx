@@ -2,8 +2,39 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import CvModelSourceLine from "@/components/CvModelSourceLine";
-import { cvModelSourceDueOn, cvModelSources } from "@/lib/canonical/cvModelSources";
+import {
+  cvModelSourceDueOn,
+  cvModelSources,
+  type CvModelSource,
+} from "@/lib/canonical/cvModelSources";
 import { editorUi } from "@/lib/i18n/editorUi";
+
+// A model whose two documents were read, and fall due, on different days: the
+// live table may at any time hold none.
+const { TWO_DAYS } = vi.hoisted(() => ({
+  TWO_DAYS: [
+    {
+      document: "Call A",
+      url: "https://funder.example/a",
+      lastVerified: "2026-10-16",
+      recheckBy: "2027-07-01",
+    },
+    {
+      document: "Call B",
+      url: "https://funder.example/b",
+      lastVerified: "2027-01-02",
+      recheckBy: "2027-12-15",
+    },
+  ],
+}));
+vi.mock("@/lib/canonical/cvModelSources", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/canonical/cvModelSources")>();
+  return {
+    ...real,
+    cvModelSources: (id: string): readonly CvModelSource[] =>
+      id === "two-days" ? TWO_DAYS : real.cvModelSources(id),
+  };
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -42,18 +73,30 @@ describe("CvModelSourceLine", () => {
     );
   });
 
-  it("gives each document the day it was read, when they were read on different days", () => {
-    vi.useFakeTimers({ now: new Date("2027-01-03T09:00:00Z") });
-    render(
-      <CvModelSourceLine modelId="fondation-arc" locale="en-US" strings={editorUi("en-US")} />,
-    );
-    const [projects, postdocs] = cvModelSources("fondation-arc");
-    expect(screen.getByText(/Checked against/).textContent).toBe(
-      `Checked against ${projects!.document} on October 16, 2026. ` +
-        `Checked against ${postdocs!.document} on January 2, 2027.`,
-    );
-    expect(screen.getByRole("link", { name: postdocs!.document }).getAttribute("href")).toBe(
-      postdocs!.url,
+  it.each([
+    [
+      "none is due",
+      "2027-01-03",
+      "Checked against Call A on October 16, 2026. Checked against Call B on January 2, 2027.",
+    ],
+    [
+      "only the first is due",
+      "2027-07-01",
+      "Checked against Call A on October 16, 2026. The funder may have changed its rules since. " +
+        "Checked against Call B on January 2, 2027.",
+    ],
+    [
+      "both are due",
+      "2027-12-15",
+      "Checked against Call A on October 16, 2026. Checked against Call B on January 2, 2027. " +
+        "The funder may have changed its rules since.",
+    ],
+  ])("gives each document its own reading day when %s", (_case, today, text) => {
+    vi.useFakeTimers({ now: new Date(`${today}T09:00:00Z`) });
+    render(<CvModelSourceLine modelId="two-days" locale="en-US" strings={editorUi("en-US")} />);
+    expect(screen.getByText(/Checked against/).textContent).toBe(text);
+    expect(screen.getByRole("link", { name: "Call B" }).getAttribute("href")).toBe(
+      "https://funder.example/b",
     );
   });
 
